@@ -47,7 +47,7 @@ Each decision below was proposed at PROPOSE with a pick; at gate P Christoph acc
 |---|---|---|
 | `core/events/emitter.ts` | `src/core/events/emitter.ts` | as is |
 | `core/settings/section.ts` | `src/core/settings/section.ts` | adapted: `read` also returns the names of fields that fell back (for the `plugin-settings` warn line) |
-| `core/settings/store.ts` | `src/core/settings/store.ts` | adapted: drop `commitMove`, `writeVersion` and the conversation move; `onListenerError` required (no `console` fallback) |
+| `core/settings/store.ts` | `src/core/settings/store.ts` | adapted: drop `commitMove`, `writeVersion` and the conversation move; takes `{ log }` and logs a throwing listener itself at error from `plugin-settings` (no `console` fallback) |
 | `core/settings/migrations.ts` | `src/core/settings/migrations.ts` | adapted: `SETTINGS_VERSION = 1`, no steps (D6) |
 | `core/settings/tab-sections.ts` | `src/core/settings/tab-groups.ts` | adapted: renamed to groups (Obsidian's term); same `id`, `heading`, `order` and sort |
 | `core/ports/settings-storage.ts` | `src/core/ports/settings-storage.ts` | adapted: `load` and `save` only (no backups) |
@@ -75,7 +75,7 @@ Each decision below was proposed at PROPOSE with a pick; at gate P Christoph acc
 
 - **Ports** in `src/core/ports/`: `SettingsStorage` (`load(): Promise<unknown>`, `save(data)`) and `LogSink` (`write`, `flush`, `close`). Core owns the store, the logger, the console sink and the diagnostics service.
 - **`src/adapters/obsidian/`**: `ObsidianSettingsStorage` (reads `<manifest.dir>/data.json` through the vault adapter, saves with `saveData`) and `VaultLogSink`, the mobile sink. Both use only `obsidian`'s `DataAdapter`.
-- **`src/adapters/desktop/`**: `file-log-sink.ts`, `log-paths.ts`, `shell.ts` and `index.ts`. They import Node built-ins, `electron` (through `require`, as Copilot Agents, untyped) and `rotating-file-stream`, and **not** `obsidian`: `main.ts` passes the facts (platform, env, home folder, vault name, vault base path from `FileSystemAdapter.getBasePath()`). This is ADR 0002's answer to the desktop half of L-4.
+- **`src/adapters/desktop/`**: `file-log-sink.ts`, `log-paths.ts`, `shell.ts` and `index.ts`. They import Node built-ins, `electron` (through `require`, as Copilot Agents, untyped) and `rotating-file-stream`, and **not** `obsidian`: `main.ts` passes the vault facts (plugin id, vault name, vault base path from `FileSystemAdapter.getBasePath()`); the adapter reads the machine's platform, environment and home folder itself (injectable for tests), because `process` is banned outside the adapter (D8). This is ADR 0002's answer to the desktop half of L-4.
 - **`src/ui/settings/`**: `settings-tab.ts` (the `PluginSettingTab`), `context.ts` (what a group may use), `diagnostics-group.ts`. Groups reach plugin services only through the context.
 - **`src/main.ts`** wires it: creates the logger first (it buffers), opens the store, starts the diagnostics service with the platform's sink, registers the tab, reports settings issues with a notice.
 
