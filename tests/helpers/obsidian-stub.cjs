@@ -33,4 +33,13 @@ Notice.shown = [];
 // A desktop app by default; tests set `Platform.isDesktopApp` for mobile.
 const Platform = { isDesktopApp: true };
 
-module.exports = { Plugin, PluginSettingTab, Notice, Platform };
+// Records every request in `requestUrl.calls`; `requestUrl.respond` (set by a test) answers one:
+// it returns { status, headers, arrayBuffer } or throws to simulate a network error.
+function requestUrl(params) {
+  requestUrl.calls.push(params);
+  return Promise.resolve().then(() => requestUrl.respond(params));
+}
+requestUrl.calls = [];
+requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+
+module.exports = { Plugin, PluginSettingTab, Notice, Platform, requestUrl };
