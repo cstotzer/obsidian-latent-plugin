@@ -4,7 +4,7 @@ Port from Copilot Agents (`~/Projects/obsidian-github-copilot-integration`, read
 
 Known gaps this change touches (register kept outside this repo):
 - L-9 (`AGENTS.md` calls `docs/architecture.md` "target until the first changes land"): **fixed** by 6.2.
-- L-4 (ADR 0001 silent on `obsidian` in `src/adapters/desktop/`): **partly fixed**, desktop half, by ADR 0002 (Proposed) and 4.3. Embedding half stays with L2.
+- L-4 (ADR 0001 silent on `obsidian` in `src/adapters/desktop/`): **partly fixed**, desktop half, by ADR 0002 (Accepted, Christoph, 2026-12-05) and 4.3. Embedding half stays with L2.
 - L-5 (ADR 0001 "Also" bullets vs `src/main.ts`'s lint row): **unchanged**, stays with L2 / L11.
 - L-6, L-7 (borrowed dev instance): **unchanged**; 7.1 uses it.
 - New: the mobile log file can reach other devices through file sync, and two mobile devices on one synced vault write the same file (`design.md` D10; Q7 accepted: the name stays `latent.log`).
@@ -30,7 +30,7 @@ Known gaps this change touches (register kept outside this repo):
 
 - [ ] 4.1 Add `rotating-file-stream` `3.2.10` (exact, `dependencies`) and its license banner in `build.js` (as Copilot Agents); port `src/adapters/desktop/log-paths.ts`, `file-log-sink.ts` and `shell.ts` (each with `/// <reference types="node" />`, no `obsidian`); port `tests/log-paths.test.cjs` (platform as a parameter: macOS, Windows, Linux with and without `XDG_STATE_HOME`, same-name vaults, sanitised names, plugin id `latent`) and `tests/file-log-sink.test.cjs` (rotation at open and at size with a fake stream, custom folder not created, failure once, drop count, close waits).
 - [ ] 4.2 Add `src/adapters/desktop/index.ts`, the one lazily loaded module: builds the default path from the facts `main.ts` passes and returns `resolvePath`, `openSink`, `openFolder`; test that it needs no `obsidian` mock.
-- [ ] 4.3 Lint (D8): desktop block bans `obsidian` and turns `obsidianmd/no-nodejs-modules` off; `no-restricted-globals` (`process`, `Buffer`, `global`, `__dirname`, `__filename`, `setImmediate`) in `src/` except `src/adapters/desktop/`; fixture lines (`import { Plugin } from 'obsidian';` in `src/adapters/desktop/forbidden.ts`, `process.env` in `src/core/forbidden.ts`, a `process` use in `src/adapters/desktop/allowed.ts`) and their lines in `tests/architecture-rules.test.cjs`, which passes.
+- [ ] 4.3 Lint (D8): desktop block bans `obsidian` and turns `obsidianmd/no-nodejs-modules` off; `no-restricted-globals` (`process`, `Buffer`, `global`, `__dirname`, `__filename`, `setImmediate`) in `src/` except `src/adapters/desktop/`; fixture lines (`import { Plugin } from 'obsidian';` in `src/adapters/desktop/forbidden.ts`, `process.env` in `src/core/forbidden.ts`, a `process` use in `src/adapters/desktop/allowed.ts`) and their lines in `tests/architecture-rules.test.cjs`, which passes. In `eslint.config.mjs` the `node` lint message and the comment above the `src/main.ts` block say `Platform.isDesktopApp` instead of `Platform.isDesktop` (D3).
 - [ ] 4.4 Rewrite `tests/bundle.test.cjs` per D7: static reach from `src/main.ts` finds no Node built-in or `electron`; only `src/adapters/desktop/` and packages reached only from it import them, and edges into that folder are `dynamic-import` from `src/main.ts` only; the release bundle loads in a `node:vm` sandbox whose `require` knows only `obsidian`. Prove the test bites: a temporary static `import` of the desktop adapter in `main.ts` makes it fail (record the check in this file, revert); then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 5. Settings tab and wiring
@@ -41,8 +41,8 @@ Known gaps this change touches (register kept outside this repo):
 
 ## 6. Docs
 
-- [ ] 6.1 Update `docs/architecture.md`: the folders and ports this change adds (mark them **exists**), sections "Settings" and "Logging" (store, versions, tab groups, logger, sinks per platform, lazy desktop load, the bundle test's three checks), `rotating-file-stream` moved from "proposed" to "chosen"; link ADR 0002. Check every path named there exists.
-- [ ] 6.2 Update `AGENTS.md` (L-9 wording; Status line; pitfalls made concrete: how to add a settings section and group, a migration step, a log source and its tests; content keys and "no note content in messages"; `rotating-file-stream` 3.2.x classical mode only; the bundle test's desktop exception and `no-restricted-globals` as the mobile guard for globals) and `README.md` (a line on the diagnostics log under planned v1, or status); then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [ ] 6.1 Update `docs/architecture.md`: the folders and ports this change adds (mark them **exists**), sections "Settings" and "Logging" (store, versions, tab groups, logger, sinks per platform, lazy desktop load, the bundle test's three checks), `rotating-file-stream` moved from "proposed" to "chosen"; link ADR 0002; the `src/adapters/desktop/` table row and the Node built-ins paragraph say `Platform.isDesktopApp` instead of `Platform.isDesktop` (D3). Add ADR 0001's pointer line under its "Also" bullet on Node built-ins, without rewriting that bullet (design.md, "ADR 0001"). Check every path named there exists.
+- [ ] 6.2 Update `AGENTS.md` (L-9 wording; Status line; the "Desktop vs mobile" pitfall says `Platform.isDesktopApp` instead of `Platform.isDesktop` (D3); pitfalls made concrete: how to add a settings section and group, a migration step, a log source and its tests; content keys and "no note content in messages"; `rotating-file-stream` 3.2.x classical mode only; the bundle test's desktop exception and `no-restricted-globals` as the mobile guard for globals) `openspec/config.yaml` (the platform rule says `Platform.isDesktopApp` instead of `Platform.isDesktop`, D3) and `README.md` (a line on the diagnostics log under planned v1, or status); then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 7. Manual checks (VERIFY runs them)
 
@@ -58,5 +58,4 @@ Known gaps this change touches (register kept outside this repo):
 
 - (human, mobile), after the merge, with a BRAT pre-release: the "Diagnostics" group on a phone shows "Log level" and "Copy log", not "Log-file path" or "Open log folder"; "Copy log" copies lines and shows a notice; `logs/latent.log` exists in Latent's plugin folder.
 - (human, mobile), after the merge: with Obsidian Sync including community plugins, does `logs/latent.log` from the phone appear on a second device? Report the answer for the known-gaps register (`design.md` D10).
-- Christoph decides ADR 0002; once 0002 is accepted, ADR 0001 gets its pointer line.
 - Verify, then archive per `AGENTS.md`.

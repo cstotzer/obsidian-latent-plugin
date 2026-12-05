@@ -12,7 +12,7 @@ Every later Latent capability needs settings (index scope rules in `index-scope`
 - Desktop: a rotating log file in the operating system's log folder, outside the vault (5 MB, three old files), with "Log-file path" and "Open log folder". It is the first file in `src/adapters/desktop/`, loaded lazily behind `Platform.isDesktopApp`; the bundle test is relaxed for that adapter only and proves the lazy load.
 - Mobile: a small log file in the plugin's own folder (1 MB, one old file) through Obsidian's vault adapter, with "Copy log".
 - Errors and warnings mirrored to the developer console, everything when the log file cannot be written.
-- A Proposed ADR 0002, "Settings and logging follow Copilot Agents", which also fills ADR 0001's silence on `obsidian` in `src/adapters/desktop/` and says how the lazy load is allowed.
+- ADR 0002 (Accepted, Christoph, 2026-12-05), "Settings and logging follow Copilot Agents", which also fills ADR 0001's silence on `obsidian` in `src/adapters/desktop/` and says how the lazy load is allowed.
 - Docs: `docs/architecture.md`, `AGENTS.md`, `README.md`.
 
 Out of scope:
@@ -40,11 +40,11 @@ None (no main specs exist yet).
 - **Public API (public-api):** no change. `api.v1` and the `obsidian-latent` types package are untouched.
 - **Code:** new `src/core/settings/`, `src/core/diagnostics/`, `src/core/events/`, `src/core/ports/`, `src/adapters/obsidian/`, `src/adapters/desktop/`, `src/ui/settings/`; `src/main.ts` wiring; `eslint.config.mjs`, the architecture fixtures and `tests/bundle.test.cjs`; `build.js` (license banner for the bundled library).
 - **Dependencies:** `rotating-file-stream` `3.2.10` (exact; runtime, bundled, desktop adapter only). No other runtime dependency.
-- **Docs:** `docs/architecture.md`, `AGENTS.md`, `README.md`, `docs/adr/0002-…` (Proposed).
+- **Docs:** `docs/architecture.md`, `AGENTS.md`, `README.md`, `docs/adr/0002-…` (Accepted), one pointer line in `docs/adr/0001-…` (its decision unchanged).
 
 Known gaps (register kept outside this repo; statuses as they will be after this change merges):
 - **L-9** `AGENTS.md` calls `docs/architecture.md` "target until the first changes land": **fixed** (reworded).
-- **L-4** ADR 0001 silent on `obsidian` in `src/adapters/embedding/` and `src/adapters/desktop/`: **partly fixed**, the desktop half: ADR 0002 (Proposed) bans `obsidian` in `src/adapters/desktop/`, and this change adds the lint rule and fixture line for it. The embedding half stays with `embedding-runtime` (L2).
+- **L-4** ADR 0001 silent on `obsidian` in `src/adapters/embedding/` and `src/adapters/desktop/`: **partly fixed**, the desktop half: ADR 0002 (Accepted) bans `obsidian` in `src/adapters/desktop/`, and this change adds the lint rule and fixture line for it. The embedding half stays with `embedding-runtime` (L2).
 - **L-5** ADR 0001's "Also" bullets vs `src/main.ts`'s lint row: **unchanged**. This change imports neither `@huggingface/transformers` nor `@modelcontextprotocol/sdk`; it stays with L2 and L11.
 - **L-6, L-7** UI checks borrow Copilot Agents' dev instance: **unchanged**; the manual checks are planned around it.
 - **New, found here:** the mobile log file sits in the vault's config folder; file-sync tools that copy the whole vault (iCloud, Syncthing, Dropbox) carry it to other devices, and two phones on one synced vault write the same file. Obsidian's own documentation does not say whether Obsidian Sync copies other files in a plugin folder. See `design.md` D10 and Q7 (accepted: the file name stays `latent.log`).

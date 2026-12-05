@@ -1,6 +1,6 @@
 # 0002. Settings and logging follow Copilot Agents
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-05)
 - Date: 2026-12-05
 - Capabilities: plugin-settings, diagnostics-logging; every capability that owns settings or logs (index-scope, embedding-model, vault-index, retrieval, public-api, mcp-endpoint, query-view)
 

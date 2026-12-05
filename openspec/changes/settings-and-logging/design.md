@@ -20,10 +20,10 @@ Christoph, 2026-12-05, settings-and-logging BRIEF thread (21:35Z: one change, ab
 | A6 | Desktop log file as in Copilot Agents (OS log folder, `<vault>-<id>.log`, `logFilePath`, 5 MB × 3, `rotating-file-stream` 3.2.x classical mode, one notice then console) |
 | A7 | Mobile log file `<configDir>/plugins/latent/logs/latent.log` through the vault adapter, 1 MB × 1, "Copy log"; path and "Open log folder" desktop only |
 | A8 | The desktop sink is the first file in `src/adapters/desktop/`, loaded lazily behind `Platform.isDesktop` (D3: the gate is `Platform.isDesktopApp`); the bundle test is relaxed for it only |
-| A9 | One Proposed ADR 0002 "Settings and logging follow Copilot Agents" |
+| A9 | One ADR 0002 "Settings and logging follow Copilot Agents" (drafted Proposed; accepted by Christoph on 2026-12-05 at the second gate P) |
 | A10 | Docs: architecture, AGENTS.md (L-9), README |
 
-The cross-capability decisions are in [ADR 0002](../../../docs/adr/0002-settings-and-logging-follow-copilot-agents.md) (**Proposed**); this file does not repeat them. Below are the decisions inside this change.
+The cross-capability decisions are in [ADR 0002](../../../docs/adr/0002-settings-and-logging-follow-copilot-agents.md) (**Accepted**, by Christoph on 2026-12-05); this file does not repeat them. Below are the decisions inside this change.
 
 ## Goals / Non-Goals
 
@@ -39,7 +39,7 @@ The cross-capability decisions are in [ADR 0002](../../../docs/adr/0002-settings
 
 ## Decisions
 
-Each decision below was proposed at PROPOSE with a pick; at gate P Christoph accepted every pick as proposed (D1 to D10 and Q7): accepted by Christoph on 2026-12-05 ("go", 21:53Z). ADR 0002 is not part of that and stays **Proposed**.
+Each decision below was proposed at PROPOSE with a pick; at gate P Christoph accepted every pick as proposed (D1 to D10 and Q7): accepted by Christoph on 2026-12-05 ("go", 21:53Z). ADR 0002 was not part of that; Christoph accepted it separately at the second gate P: accepted by Christoph on 2026-12-05 ("go", 22:00Z).
 
 ### D1. Port scope (Q1) — Accepted
 
@@ -205,7 +205,7 @@ No other runtime dependency.
 
 ## ADR 0001
 
-ADR 0001 is Accepted and is not edited by this change. Once Christoph accepts ADR 0002, ADR 0001 gets one line under its "Also" bullet on Node built-ins: "How the desktop adapter is loaded and tested, and that it does not import `obsidian`: see [0002](0002-settings-and-logging-follow-copilot-agents.md)." (A later change or the archive step adds it; this change does not.)
+ADR 0001 is Accepted and its decision is not edited: its "Also" bullet on Node built-ins keeps `Platform.isDesktop` as written. Since Christoph accepted ADR 0002 (2026-12-05), task 6.1 adds one line under that bullet: "How the desktop adapter is loaded and tested, and that it does not import `obsidian`: see [0002](0002-settings-and-logging-follow-copilot-agents.md); ADR 0002 sets the gate to `Platform.isDesktopApp`." The other places that still say `Platform.isDesktop` (`AGENTS.md`, `docs/architecture.md`, `eslint.config.mjs`, `openspec/config.yaml`) are changed to `Platform.isDesktopApp` by tasks 4.3, 6.1 and 6.2 (D3).
 
 ## Evidence
 
