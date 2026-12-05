@@ -1,25 +1,184 @@
-// The empty plugin loads and unloads with the obsidian stub, and manifest.json says what
-// the scaffold promises: desktop and mobile.
+// The plugin loads and unloads with the obsidian stub: on mobile (no desktop import is
+// attempted) and on desktop (the import is stubbed); settings problems give one notice; unload
+// starts writing the pending log lines. manifest.json says what the scaffold promises: desktop
+// and mobile.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadSource } = require('./helpers/load-source.cjs');
 const obsidianStub = require('./helpers/obsidian-stub.cjs');
+const { memoryAdapter } = require('./helpers/memory-adapter.cjs');
 
-const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
+const manifest = { ...JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8')), dir: '.obsidian/plugins/latent' };
+const DATA = `${manifest.dir}/data.json`;
+const LOG = `${manifest.dir}/logs/latent.log`;
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+class FileSystemAdapter {}
+
+/** A fake desktop adapter module that records what main.ts asked of it. */
+function fakeDesktopModule() {
+  const state = { facts: null, sinks: [], opened: 0 };
+  const module = {
+    createDesktopLogging(facts) {
+      state.facts = facts;
+      return {
+        defaultLogPath: '/logs/Notes-abc123.log',
+        resolvePath: (setting) => (setting.trim() === '' ? { path: '/logs/Notes-abc123.log', createFolder: true } : { path: setting, createFolder: false }),
+        openSink(logPath, createFolder, handlers) {
+          const sink = { path: logPath, createFolder, handlers, records: [], closed: 0, write(record) { sink.records.push(record.line); }, flush: async () => {}, close: async () => { sink.closed++; } };
+          state.sinks.push(sink);
+          return sink;
+        },
+        openFolder: async (file) => ({ kind: 'opened', folder: file }),
+      };
+    },
+  };
+  return { module, state };
+}
+
+/** Loads the plugin with a platform, vault files and an optional desktop module; returns it with the tab and notices. */
+async function loadPlugin({ desktop, files = {}, mkdirError = null } = {}) {
+  obsidianStub.Platform.isDesktopApp = Boolean(desktop);
+  obsidianStub.Notice.shown.length = 0;
+  const fake = desktop ? fakeDesktopModule() : null;
+  let desktopImports = 0;
+  const mocks = {
+    obsidian: { ...obsidianStub, FileSystemAdapter },
+    get './adapters/desktop'() { desktopImports++; return fake ? fake.module : {}; },
+  };
+  // The plugin's own timers are window's (Obsidian popout windows); the stub window never fires them.
+  globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
+  const { default: LatentPlugin } = loadSource('main.ts', mocks);
+  const adapter = memoryAdapter({ files });
+  const app = { vault: { adapter, getName: () => 'Notes' } };
+  const plugin = new LatentPlugin(app, manifest);
+  const saved = [];
+  plugin.saveData = async (data) => { saved.push(structuredClone(data)); adapter.files[DATA] = JSON.stringify(data); };
+  const tabs = [];
+  plugin.addSettingTab = (tab) => tabs.push(tab);
+  if (mkdirError) adapter.fail.mkdir = mkdirError;
+  await plugin.onload();
+  return { plugin, adapter, tabs, saved, fake, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
+}
+
+test.afterEach(() => { delete globalThis.window; obsidianStub.Platform.isDesktopApp = true; });
 
 test('manifest.json: id latent, loads on mobile', () => {
   assert.equal(manifest.id, 'latent');
   assert.equal(manifest.isDesktopOnly, false);
 });
 
-test('main.ts: the plugin constructs, loads and unloads', async () => {
-  const { default: LatentPlugin } = loadSource('main.ts', { obsidian: obsidianStub });
-  const app = {};
-  const plugin = new LatentPlugin(app, manifest);
-  assert.equal(plugin.app, app);
-  assert.equal(plugin.manifest.id, 'latent');
-  await plugin.onload();
-  await plugin.onunload();
+test('mobile: loads and unloads, never imports the desktop adapter, writes the log in the plugin folder', async () => {
+  const { plugin, adapter, tabs, desktopImports, notices } = await loadPlugin({ files: {} });
+  assert.equal(desktopImports(), 0, 'no desktop import is attempted on mobile');
+  assert.equal(tabs.length, 1);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(adapter.calls.filter((c) => c[0] === 'mkdir'), [['mkdir', `${manifest.dir}/logs`]]);
+  await tabs[0].setControlValue('logLevel', 'debug'); // logs "Log level changed …" at info
+  await plugin.diagnostics.close();
+  assert.match(adapter.files[LOG], / INFO {2}\[diagnostics-logging\] Log level changed from info to debug\n/);
+  plugin.onunload();
+});
+
+test('mobile: the Diagnostics group shows Log level and Copy log, and Copy log copies the file', async () => {
+  const { tabs, plugin } = await loadPlugin({});
+  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group');
+  assert.deepEqual(group.items.filter((i) => i.visible !== false).map((i) => i.name), ['Log level', 'Copy log']);
+  await tabs[0].setControlValue('logLevel', 'warn');
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (text) => { copied.push(text); } } }, configurable: true });
+  const buttons = [];
+  group.items.find((i) => i.name === 'Copy log').render({ addButton: (configure) => { configure({ setButtonText() { return this; }, onClick(handler) { buttons.push(handler); return this; } }); } });
+  buttons[0]();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /Log level changed from info to warn/);
+  assert.ok(obsidianStub.Notice.shown.some((m) => /^Copied 1 log line to the clipboard\.$/.test(m)));
+  await plugin.diagnostics.close();
+});
+
+test('desktop: loads the adapter once with the vault facts, opens the sink with the buffered lines, shows the path rows', async () => {
+  const { plugin, tabs, fake, desktopImports } = await loadPlugin({ desktop: true, files: { [DATA]: JSON.stringify({ logLevel: 'bogus' }) } });
+  assert.equal(desktopImports(), 1);
+  assert.deepEqual(fake.state.facts, { pluginId: 'latent', vaultName: 'Notes', vaultBasePath: null });
+  assert.equal(fake.state.sinks.length, 1);
+  assert.equal(fake.state.sinks[0].path, '/logs/Notes-abc123.log');
+  // The warning from loading the settings (before the sink opened) is the first line in it.
+  assert.match(fake.state.sinks[0].records[0], / WARN {2}\[plugin-settings\] Setting fell back to its default: logLevel$/);
+  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group');
+  assert.deepEqual(group.items.filter((i) => i.visible !== false).map((i) => i.name), ['Log level', 'Log-file path', 'Open log folder']);
+  assert.equal(group.items.find((i) => i.name === 'Log-file path').control.placeholder, '/logs/Notes-abc123.log');
+  await plugin.diagnostics.close();
+});
+
+test('desktop: a changed path switches the file one second after the last change', async () => {
+  const { plugin, tabs, fake } = await loadPlugin({ desktop: true });
+  const timers = [];
+  globalThis.window.setTimeout = (callback, ms) => { timers.push({ callback, ms }); return timers.length; };
+  await tabs[0].setControlValue('logFilePath', '/tmp/custom.log');
+  assert.equal(timers.at(-1).ms, 1000);
+  timers.at(-1).callback();
+  await settle();
+  assert.deepEqual(fake.state.sinks.map((s) => s.path), ['/logs/Notes-abc123.log', '/tmp/custom.log']);
+  await plugin.diagnostics.close();
+});
+
+test('data from a newer version: one notice, the row in the tab, nothing written', async () => {
+  const { tabs, saved, notices, plugin } = await loadPlugin({ files: { [DATA]: JSON.stringify({ settingsVersion: 2, logLevel: 'debug' }) } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /settings were saved by a newer version of Latent \(version 2; this version reads up to 1\)\. Changes in this session will not be saved\./);
+  assert.equal(tabs[0].getSettingDefinitions()[0].visible(), true);
+  assert.equal(plugin.diagnostics.currentPath !== null, true);
+  await tabs[0].setControlValue('logLevel', 'error');
+  assert.deepEqual(saved, []);
+  await plugin.diagnostics.close();
+});
+
+test('data that is not valid JSON: one notice that the settings could not be read, nothing written', async () => {
+  const { saved, notices, tabs, plugin } = await loadPlugin({ files: { [DATA]: '{ broken' } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /settings could not be read/);
+  await tabs[0].setControlValue('logLevel', 'error');
+  assert.deepEqual(saved, []);
+  await plugin.diagnostics.close();
+});
+
+test('newer data arriving during the session: one notice and the row appear when the user changes a setting', async () => {
+  const { tabs, adapter, saved, notices, plugin } = await loadPlugin({ files: { [DATA]: JSON.stringify({ logLevel: 'info' }) } });
+  assert.deepEqual(notices, []);
+  adapter.files[DATA] = JSON.stringify({ settingsVersion: 2 });
+  await tabs[0].setControlValue('logLevel', 'error');
+  assert.deepEqual(saved, []);
+  assert.equal(notices.length, 1);
+  assert.equal(tabs[0].getSettingDefinitions()[0].visible(), true);
+  await plugin.diagnostics.close();
+});
+
+test('an unwritable log file on mobile: one notice names the path and the reason, the console takes over', async () => {
+  const printed = [];
+  const original = console.info;
+  console.info = (...args) => printed.push(args.join(' '));
+  try {
+    const { plugin, notices, tabs } = await loadPlugin({ mkdirError: new Error('EACCES: permission denied') });
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], new RegExp(`${manifest.dir}/logs/latent\\.log.*EACCES: permission denied`));
+    await tabs[0].setControlValue('logLevel', 'debug');
+    assert.equal(notices.length, 1, 'no second notice');
+    assert.ok(printed.some((line) => line.includes('Log level changed from info to debug')), 'info lines reach the developer console now');
+    await plugin.diagnostics.close();
+  } finally {
+    console.info = original;
+  }
+});
+
+test('unload starts writing the pending lines (Obsidian does not await it)', async () => {
+  const { plugin, adapter, tabs } = await loadPlugin({});
+  await tabs[0].setControlValue('logLevel', 'warn'); // queued: the stub window never fires the one-second timer
+  assert.equal(adapter.files[LOG], undefined, 'nothing written yet');
+  plugin.onunload(); // returns at once; the write follows
+  for (let i = 0; i < 10 && adapter.files[LOG] === undefined; i++) await settle();
+  assert.match(adapter.files[LOG], /Log level changed from info to warn/);
 });
