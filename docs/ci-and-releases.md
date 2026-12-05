@@ -9,21 +9,21 @@ Runs on every pull request, on pushes to `main`, by hand, and from the release w
 | Job | Runs | What |
 |---|---|---|
 | `repo` | always | Tests and runs `.github/scripts/check-versions.mjs`: `package.json` and `manifest.json` carry the same **stable** version, and `versions.json` maps it to `manifest.json`'s `minAppVersion` |
-| `check` | once `package.json` exists | `npm ci`, `npm run lint`, `npm run typecheck`, `npm run api:check` (if the script exists), `npm run build:release`, and that `dist/main.js` exists |
-| `test (ubuntu/windows/macos)` | once `package.json` exists | `npm ci`, `npm test` on all three desktop systems, none optional |
+| `check` | since the scaffold (`package.json` exists) | `npm ci`, `npm run lint`, `npm run typecheck`, `npm run api:check` (if the script exists), `npm run build:release`, and that `dist/main.js` exists |
+| `test (ubuntu/windows/macos)` | since the scaffold | `npm ci`, `npm test` on all three desktop systems, none optional |
 | `dependency review` | pull requests | Fails a PR that adds a dependency with a known vulnerability |
 | `result` | always | Passes when every job above passed or was skipped: the one required check, `CI / result` |
 
 Mobile (iOS, Android) cannot run in CI; those checks stay "(human, mobile)" in a change's `tasks.md`. Node comes from `.nvmrc`; the plugin itself runs on Obsidian's Electron, so there is no Node version matrix.
 
-### What the scaffold must provide
+### What the scaffold provides
 
-Before the `scaffold` change, `check` and `test` are skipped and CI is green. The scaffold turns them on and must give them:
+The `scaffold` change has landed, so `check` and `test` run (before it they were skipped and CI was green). It gives them:
 
 - `package.json` with the scripts `lint`, `typecheck`, `test` (`node --test tests/`) and `build:release`, and a committed `package-lock.json` (`npm ci` and the npm cache need it).
 - `npm run build:release` writes `dist/main.js`; `styles.css` (optional) and `manifest.json` stay at the repo root.
 - `manifest.json` and `package.json` with the same stable version (for example `0.0.1`), and `versions.json` with that version mapped to `minAppVersion`.
-- From `public-api-v1` on, `npm run api:check` (api-extractor) and the conformance suite inside `npm test`.
+- Not there yet: `npm run api:check` (api-extractor) and the conformance suite inside `npm test` arrive with `public-api-v1`; until then `check` skips `api:check` (`--if-present`).
 
 ## Releases (`.github/workflows/release.yml`)
 

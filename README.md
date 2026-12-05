@@ -12,3 +12,7 @@ Planned for v1:
 - An MCP endpoint with a bearer token, off by default (desktop)
 - Fine-grained rules for what gets indexed: excluded content never leaves Latent
 - Desktop and mobile; the embedding model runs on your device
+
+## License
+
+[MIT](LICENSE)
