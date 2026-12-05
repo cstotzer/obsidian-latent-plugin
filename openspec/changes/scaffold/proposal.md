@@ -18,7 +18,7 @@ Planning for Latent lives in the maintainer's planning folder (`latent/`: produc
 - A `node:test` harness that transpiles `src/` like Copilot Agents' `load-source.cjs`, with a minimal `obsidian` stub.
 - Local dev setup: `copy-to-obsidian.sh.sample` (copies to `<vault>/.obsidian/plugins/latent`), `npm run build` builds and copies, `npm run dev` watches and copies, and a shared `.mcp.json` (`obsidian-ui`) for UI checks through Copilot Agents' dev Obsidian instance.
 - Dependabot keeps TypeScript below 6.1 (typescript-eslint 8 supports `<6.1.0`).
-- Docs: `docs/architecture.md`, `AGENTS.md`, `README.md`, `docs/ci-and-releases.md` where they change; one Proposed ADR for the layer rules.
+- Docs: `docs/architecture.md`, `AGENTS.md`, `README.md`, `docs/ci-and-releases.md` where they change; one ADR for the layer rules (accepted by Christoph on 2026-12-05).
 
 ## Capabilities
 

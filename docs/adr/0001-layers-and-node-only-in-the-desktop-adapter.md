@@ -1,6 +1,6 @@
 # 0001. Layers enforced by lint; Node and Electron only in the desktop adapter
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-05)
 - Date: 2026-12-05
 - Capabilities: all (plugin-settings, diagnostics-logging, index-scope, embedding-model, vault-index, retrieval, public-api, mcp-endpoint, query-view)
 
@@ -31,7 +31,7 @@ Also:
 - Node built-ins mean every name in `node:module`'s `builtinModules`, with and without the `node:` prefix. They are loaded only in `src/adapters/desktop/`, and only lazily behind `Platform.isDesktop`: the composition root reaches the desktop adapter through a dynamic load, never a top-level import. How that lazy load is bundled is decided in the change that adds the first desktop adapter (L11).
 - `@huggingface/transformers` is used only in `src/adapters/embedding/`; `@modelcontextprotocol/sdk` only in `src/adapters/desktop/`.
 - `no-console` is an error in `src/` and `packages/`: everything logs through the logger.
-- Three more guards back the lint rule for mobile: the plugin's `tsconfig.json` has `types: []` (no Node globals in plugin code), esbuild bundles with `platform: browser` with Node built-ins external, and a test fails if the bundle imports a Node built-in or `electron` from outside the desktop adapter.
+- Two more guards back the lint rule for mobile: the plugin's `tsconfig.json` has `types: []` (no Node globals in plugin code), and a test fails if the bundle imports a Node built-in or `electron` from outside the desktop adapter. esbuild's `platform: browser` sets the target environment but is not a guard: every Node built-in is external, so esbuild never rejects one.
 - Folder rules resolve relative imports against the importing file (a local ESLint rule, adapted from Copilot Agents' `folder-boundaries`); package bans use `@typescript-eslint/no-restricted-imports`.
 
 A new folder under `src/` gets a lint block and a case in the architecture tests in the change that adds it.
