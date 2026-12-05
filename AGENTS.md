@@ -6,7 +6,7 @@ Guidance for AI coding agents (Claude Code, GitHub Copilot, Codex, …) working 
 
 **Latent** (plugin id `latent`): an Obsidian plugin that keeps a semantic index of the vault and offers it to other plugins through a stable, versioned API (`api.v1`, npm types package `obsidian-latent`), to agents outside Obsidian through an MCP endpoint (desktop), and to the user through a simple query view. Desktop (Windows, macOS, Linux) and mobile (iOS, Android). Its first consumer is the Copilot Agents plugin.
 
-Status: planning. No code yet; the first OpenSpec change (`scaffold`) creates the build, lint, tests and release setup. Commands below apply once it is merged.
+Status: the `scaffold` change has landed: an empty plugin that loads and unloads, with the build, lint rules, tests and CI setup. No capability code yet.
 
 ## Where things are
 
@@ -20,18 +20,21 @@ Status: planning. No code yet; the first OpenSpec change (`scaffold`) creates th
 
 The product spec (goals, capabilities, build order) and the known-gaps register live outside this repo, in the maintainer's planning folder, and are updated there after each merge. A change does not edit them: it lists the known gaps it fixes, partly fixes or finds in its proposal and `tasks.md`.
 
-## Commands (after `scaffold`)
+## Commands
 
 ```bash
 npm install              # Install dependencies
 npm test                 # node --test tests/ (also runs in CI)
-npm run lint             # ESLint: architecture rules (errors) + recommended rules
-npm run typecheck        # tsc --noEmit
-npm run api:check        # API report of the obsidian-latent types package (fails on unplanned API changes)
-npm run build            # Build + copy to the local dev vault
+npm run lint             # ESLint: layer rules (errors) + eslint-plugin-obsidianmd recommended rules (runs in CI)
+npm run typecheck        # tsc --noEmit for the plugin and for packages/obsidian-latent (runs in CI)
+npm run build            # Build + copy to the local dev vault (needs copy-to-obsidian.sh)
 npm run build:release    # Production build only (used by CI)
 npm run dev              # Watch mode with auto-copy to the vault
 ```
+
+`npm run api:check` (API report of the `obsidian-latent` types package, fails on unplanned API changes) does not exist yet; the `public-api-v1` change adds it, and CI runs it only if it exists.
+
+Local setup: copy `copy-to-obsidian.sh.sample` to `copy-to-obsidian.sh` (git-ignored) and set the vault path. Use a dedicated dev vault, never a personal one.
 
 ## Pitfalls
 
@@ -41,12 +44,23 @@ npm run dev              # Watch mode with auto-copy to the vault
 - **Desktop vs mobile.** Node and Electron APIs (`http`, `fs`, `crypto`, `electron`) are desktop only: load them only in `src/adapters/desktop/` behind `Platform.isDesktop`, never at module top level of shared code. The MCP endpoint and file logging are desktop only.
 - **Model download.** Fetch model files through Obsidian's `requestUrl` (OS proxy and certificate store), verify SHA-256, and load them from the local cache; transformers.js never downloads on its own (`allowRemoteModels` off). A copied offline model folder must work.
 - **Embeddings run in a worker** so indexing never blocks the editor.
+- **TypeScript stays below 6.1** (`~6.0`): typescript-eslint 8 supports `<6.1.0`, and TypeScript 7 has no JavaScript API yet. Dependabot ignores `>=6.1.0`; drop that rule when typescript-eslint supports the next line.
+- **`eslint-plugin-obsidianmd` on ESLint 10:** three plugins it bundles do not declare ESLint 10 yet. `npm install` prints `ERESOLVE overriding peer dependency` warnings and `npm ls` exits non-zero; linting works. Do not add `legacy-peer-deps` to hide it. If `npm ci` itself ever fails on a peer conflict, stop and decide (ESLint 9.39 is the fallback).
+- **Typed lint needs a tsconfig:** a `.ts` file that is in no `tsconfig.json` fails with "was not found by the project service". Node scripts (`build.js`, `tests/**/*.cjs`, `eslint-rules/`, `.github/scripts/`) are linted without type information. A new `src/` folder needs a lint block in `eslint.config.mjs`, a fixture under `tests/fixtures/architecture/` and its lines in `tests/architecture-rules.test.cjs` ([ADR 0001](docs/adr/0001-layers-and-node-only-in-the-desktop-adapter.md)).
+- **Mobile guards:** esbuild's `platform: 'browser'` is not one. Lint, `tsconfig.json`'s `types: []` and `tests/bundle.test.cjs` are; do not add `@types/node` to `types` for plugin code.
 - **Logging:** log through `logger.forSource('<capability>')`, never `console.*` in `src/`. Never log note content, snippets or the MCP token.
 - **Settings versions:** renaming, moving or removing a stored setting needs a migration step, a raised settings version and a test. A new setting with a default needs neither.
 
 ## Manual checks in Obsidian
 
-Agents run manual checks themselves in a dedicated dev vault (never a personal vault), following the Copilot Agents setup (`../obsidian-github-copilot-integration/docs/ui-checks.md`) until this repo has its own. Mobile checks are marked "(human, mobile)". Record what was checked and how in the change's `tasks.md`.
+Agents run manual checks themselves in a dedicated dev vault (never a personal vault): `/Users/chrigu/Projects/data-engineering-wiki-latent`, the one `copy-to-obsidian.sh` copies into. Latent has no dev-instance script of its own yet; it uses the one of Copilot Agents (`../obsidian-github-copilot-integration/docs/ui-checks.md` for setup and risks) with `DEV_OBSIDIAN_VAULT` pointing at the dev vault:
+
+1. `npm run build` here (copies into `<vault>/.obsidian/plugins/latent/`).
+2. `DEV_OBSIDIAN_VAULT=<dev vault> npm --prefix ~/Projects/obsidian-github-copilot-integration run dev:obsidian -- start` (if a dev instance already runs with another vault, stop and ask; if the vault is open in the normal Obsidian, ask the human to close it).
+3. Click, look and screenshot with the `obsidian-ui` tools from `.mcp.json` (screenshots to `.ui-checks/`, git-ignored); reload with `... run dev:obsidian -- reload`; `browser_console_messages` for errors.
+4. `... run dev:obsidian -- stop` when done.
+
+Mobile checks are marked "(human, mobile)". Record what was checked and how in the change's `tasks.md`.
 
 ## Workflow (OpenSpec)
 

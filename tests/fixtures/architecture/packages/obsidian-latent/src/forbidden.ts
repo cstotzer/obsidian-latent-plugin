@@ -1,0 +1,13 @@
+import { Plugin } from 'obsidian';
+import { readFile } from 'node:fs';
+import { createServer } from 'http';
+import { BrowserWindow } from 'electron';
+import { pipeline } from '@huggingface/transformers';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { EditorState } from '@codemirror/state';
+import { value } from '../../../src/core/allowed';
+import type { Handle } from '../../../src/api/allowed';
+export * from '../../../src/ui/allowed';
+import { main } from '../../../src/main';
+console.log('not through the logger');
+import { own } from './allowed';

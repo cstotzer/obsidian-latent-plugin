@@ -1,0 +1,12 @@
+import { readFile } from 'node:fs';
+import { createServer } from 'http';
+import { BrowserWindow } from 'electron';
+import { pipeline } from '@huggingface/transformers';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { thing } from '../adapters/obsidian/allowed';
+import type { Thing } from '../adapters/obsidian/allowed';
+import { all } from '../adapters';
+export * from '../adapters/embedding/allowed';
+type T = import('../adapters/obsidian/allowed').Thing;
+console.log('not through the logger');
+import { main } from '../main';
