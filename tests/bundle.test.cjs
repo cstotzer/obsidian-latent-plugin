@@ -1,15 +1,24 @@
-// The mobile-safe bundle (design.md Decisions 2 and 7 of the scaffold change): builds the release
-// bundle in memory with build.js's options and checks it never reaches for Node or Electron.
-// One of three guards, next to lint (ADR 0001) and tsconfig's `types: []`. esbuild's
-// `platform: 'browser'` is no guard: every Node built-in is external, so esbuild rejects none.
+// The mobile-safe bundle (design D7 of settings-and-logging, ADR 0002): builds the release bundle
+// in memory with build.js's options and checks that nothing on the path a phone takes reaches for
+// Node or Electron. Three checks, next to lint (ADR 0001, ADR 0002) and tsconfig's `types: []`:
+//   1. static reach from src/main.ts finds no Node built-in or `electron`, and the desktop
+//      adapter is reached by a dynamic import from src/main.ts only;
+//   2. only src/adapters/desktop/ and the packages reached only from it import them;
+//   3. the bundle loads in a sandbox whose `require` knows only `obsidian`.
+// esbuild's `platform: 'browser'` is no guard: every Node built-in is external, so esbuild
+// rejects none.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const vm = require('node:vm');
 const { builtinModules } = require('node:module');
 const esbuild = require('esbuild');
 const { EXTERNALS, buildOptions } = require('../build.js');
+const obsidianStub = require('./helpers/obsidian-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
+const MAIN = 'src/main.ts';
+const DESKTOP = 'src/adapters/desktop/';
 
 // Every Node built-in with and without the `node:` prefix.
 function nodeBuiltinSpecifiers() {
@@ -18,6 +27,8 @@ function nodeBuiltinSpecifiers() {
 }
 
 const isForbidden = (specifier) => specifier === 'electron' || nodeBuiltinSpecifiers().includes(specifier);
+const inDesktop = (input) => input.startsWith(DESKTOP);
+const STATIC_KINDS = new Set(['import-statement', 'require-call']);
 
 async function buildReleaseInMemory() {
   return esbuild.build({ ...buildOptions(true), absWorkingDir: ROOT, write: false, metafile: true, logLevel: 'silent' });
@@ -31,22 +42,76 @@ test('EXTERNALS: obsidian, electron, the CodeMirror and Lezer packages, every No
   assert.equal(new Set(EXTERNALS).size, EXTERNALS.length, 'no duplicates');
 });
 
-test('the release bundle: no input imports a Node built-in or electron', async () => {
+test('check 1: static reach from main.ts finds no Node or electron; the desktop adapter is a dynamic import from main.ts only', async () => {
   const { metafile } = await buildReleaseInMemory();
   const offenders = [];
-  for (const [input, info] of Object.entries(metafile.inputs)) {
-    for (const imported of info.imports) {
-      if (isForbidden(imported.path)) offenders.push(`${input} imports ${imported.path} (${imported.kind})`);
+  const seen = new Set([MAIN]);
+  const queue = [MAIN];
+  while (queue.length > 0) {
+    const input = queue.shift();
+    for (const imported of metafile.inputs[input].imports) {
+      if (!STATIC_KINDS.has(imported.kind)) continue;
+      if (isForbidden(imported.path)) offenders.push(`${input} statically imports ${imported.path}`);
+      else if (metafile.inputs[imported.path] && !seen.has(imported.path)) {
+        seen.add(imported.path);
+        queue.push(imported.path);
+      }
     }
   }
-  // L0 has no desktop adapter, so nothing may import them. L11 allows lazy loads under
-  // src/adapters/desktop/ only, and changes this test and ADR 0001 together.
+  // Every edge into the desktop folder from outside it is a dynamic import, and from main.ts.
+  for (const [input, info] of Object.entries(metafile.inputs)) {
+    if (inDesktop(input)) continue;
+    for (const imported of info.imports) {
+      if (!inDesktop(imported.path)) continue;
+      if (imported.kind !== 'dynamic-import') offenders.push(`${input} imports ${imported.path} (${imported.kind}), not dynamically`);
+      else if (input !== MAIN) offenders.push(`${input} imports ${imported.path} dynamically; only ${MAIN} may`);
+    }
+  }
   assert.deepEqual(offenders, []);
 });
 
-test('the release bundle: the only require() in the output is obsidian', async () => {
+test('check 2: only src/adapters/desktop/ and packages reached only from it import a Node built-in or electron', async () => {
+  const { metafile } = await buildReleaseInMemory();
+  // Everything reachable from main.ts without entering the desktop folder is shared code.
+  const shared = new Set([MAIN]);
+  const queue = [MAIN];
+  while (queue.length > 0) {
+    const input = queue.shift();
+    for (const imported of metafile.inputs[input].imports) {
+      const target = metafile.inputs[imported.path] ? imported.path : null;
+      if (!target || inDesktop(target) || shared.has(target)) continue;
+      shared.add(target);
+      queue.push(target);
+    }
+  }
+  const offenders = [];
+  for (const input of shared) {
+    for (const imported of metafile.inputs[input].imports) {
+      if (isForbidden(imported.path)) offenders.push(`${input} imports ${imported.path} (${imported.kind})`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+  // The test sees the desktop adapter and its library at all: they are in the bundle, and they
+  // import Node built-ins, so the checks above are not vacuous.
+  const importers = Object.entries(metafile.inputs)
+    .filter(([, info]) => info.imports.some((imported) => isForbidden(imported.path)))
+    .map(([input]) => input);
+  for (const input of importers) assert.ok(!shared.has(input), input);
+});
+
+test('check 3: the release bundle loads where only obsidian can be required, as on a phone', async () => {
   const result = await buildReleaseInMemory();
   const js = result.outputFiles.find((file) => file.path.endsWith('main.js')).text;
-  const required = [...js.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]);
+  const required = [];
+  const sandboxRequire = (id) => {
+    required.push(id);
+    if (id === 'obsidian') return obsidianStub;
+    throw new Error(`require('${id}') at load: not available on mobile`);
+  };
+  const module = { exports: {} };
+  const sandbox = vm.createContext({ module, exports: module.exports, require: sandboxRequire, TextEncoder, console });
+  new vm.Script(js, { filename: 'main.js' }).runInContext(sandbox);
   assert.deepEqual([...new Set(required)], ['obsidian']);
+  assert.equal(typeof module.exports.default, 'function', 'module.exports.default is the plugin class');
+  assert.equal(module.exports.default.prototype instanceof obsidianStub.Plugin, true);
 });
