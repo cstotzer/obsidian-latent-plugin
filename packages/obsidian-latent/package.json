@@ -1,0 +1,8 @@
+{
+  "name": "obsidian-latent",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Types and helpers for the Latent plugin API (api.v1)",
+  "license": "MIT",
+  "author": "Christoph Stotzer"
+}
