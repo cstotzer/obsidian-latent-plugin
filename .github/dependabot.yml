@@ -22,6 +22,14 @@ updates:
       # Stays on 3.2.x: 4.x needs Node >= 22, newer than older Obsidian installers.
       - dependency-name: rotating-file-stream
         update-types: [version-update:semver-major]
+      # Stays below 6.1: typescript-eslint 8 supports typescript <6.1.0 (and eslint-plugin-obsidianmd
+      # needs typescript-eslint). TypeScript 7 has no JavaScript API yet. Drop this rule when
+      # typescript-eslint supports the next line.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
+      # The types follow .nvmrc's Node (24), not the newest major.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
     groups:
       # The embedding runtime alone: its PRs need the model checks run locally
       # (desktop and phone), a "(human)" check.
