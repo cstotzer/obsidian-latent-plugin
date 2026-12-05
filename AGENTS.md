@@ -13,6 +13,7 @@ Status: planning. No code yet; the first OpenSpec change (`scaffold`) creates th
 | Document | Answers |
 |---|---|
 | `docs/architecture.md` | How the code is built (target until the first changes land) |
+| `docs/ci-and-releases.md` | What CI checks, what the workflows expect from the repo, how a release is cut |
 | `docs/adr/` | Why: decisions that span capabilities or constrain future changes |
 | `openspec/specs/` | What the plugin does, one spec per capability |
 | `openspec/config.yaml` | Capability names and rules for OpenSpec artifacts |
@@ -59,4 +60,4 @@ Agents run manual checks themselves in a dedicated dev vault (never a personal v
 
 ## Releases
 
-BRAT pre-releases first (`x.y.z-beta.N`), community plugin list later. The plugin version and the API version are independent: the plugin can go to 2.x while the API stays v1. Do not bump versions inside OpenSpec changes.
+BRAT pre-releases first (`x.y.z-beta.N`), community plugin list later. The plugin version and the API version are independent: the plugin can go to 2.x while the API stays v1. Do not bump versions inside OpenSpec changes. `main` only ever carries a stable version; a BRAT pre-release is cut by hand with the Release workflow and its version lives only in the released `manifest.json` (`docs/ci-and-releases.md`). CI (`CI / result`) must be green before a merge; it runs the tests on Windows, macOS and Linux, so keep tests free of OS-specific paths and line endings.

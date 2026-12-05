@@ -1,0 +1,54 @@
+# Dependency updates: weekly on Monday, grouped, with a cooldown so freshly published
+# versions wait a few days (supply-chain guard). No auto-merge: the maintainer merges.
+# The npm entry starts working once the scaffold adds package.json; until then
+# Dependabot reports that it found no manifest for npm.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+    labels: [dependencies]
+    commit-message:
+      prefix: chore(deps)
+      prefix-development: chore(deps-dev)
+    ignore:
+      # Stays on 3.2.x: 4.x needs Node >= 22, newer than older Obsidian installers.
+      - dependency-name: rotating-file-stream
+        update-types: [version-update:semver-major]
+    groups:
+      # The embedding runtime alone: its PRs need the model checks run locally
+      # (desktop and phone), a "(human)" check.
+      embedding-runtime:
+        patterns: ["@huggingface/transformers", "onnxruntime-*"]
+      mcp-sdk:
+        patterns: ["@modelcontextprotocol/sdk"]
+      dev-minor-patch:
+        dependency-type: development
+        update-types: [minor, patch]
+        exclude-patterns: ["@huggingface/transformers", "onnxruntime-*", "@modelcontextprotocol/sdk"]
+      prod-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+        exclude-patterns: ["@huggingface/transformers", "onnxruntime-*", "@modelcontextprotocol/sdk"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
