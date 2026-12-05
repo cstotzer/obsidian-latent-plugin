@@ -1,0 +1,21 @@
+#!/bin/bash
+# Sample script for copying the built plugin into a dev vault for local development.
+# Copy it to copy-to-obsidian.sh (git-ignored) and set OBSIDIAN_PLUGIN_DIR to a dedicated dev
+# vault's plugin folder, never a personal vault. `npm run build` runs it after building;
+# `npm run dev` runs it after every rebuild.
+set -euo pipefail
+
+PLUGIN_SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
+PLUGIN_DIST_DIR="$PLUGIN_SRC_DIR/dist"
+OBSIDIAN_PLUGIN_DIR="/path/to/your/dev/vault/.obsidian/plugins/latent"
+
+mkdir -p "$OBSIDIAN_PLUGIN_DIR"
+
+cp "$PLUGIN_SRC_DIR/manifest.json" "$OBSIDIAN_PLUGIN_DIR/"
+cp "$PLUGIN_DIST_DIR/main.js" "$OBSIDIAN_PLUGIN_DIR/main.js"
+# styles.css is optional.
+if [ -f "$PLUGIN_SRC_DIR/styles.css" ]; then
+  cp "$PLUGIN_SRC_DIR/styles.css" "$OBSIDIAN_PLUGIN_DIR/"
+fi
+
+echo "Copied plugin files to $OBSIDIAN_PLUGIN_DIR"
