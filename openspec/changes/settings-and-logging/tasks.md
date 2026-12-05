@@ -24,7 +24,7 @@ Known gaps this change touches (register kept outside this repo):
 
 ## 3. Mobile sink
 
-- [ ] 3.1 Add `src/adapters/obsidian/vault-log-sink.ts` (D5: queued `append` at most once a second or at 32 KB, one write at a time, 1 MB queue limit with a dropped count, `mkdir` when missing, rotation to `latent.log.1` at 1 MB without splitting a line, failure once through the handlers, warning for a failed remove, `close()` writes the queue); `tests/vault-log-sink.test.cjs` runs it against an in-memory `DataAdapter` fake for each of these; then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 3.1 Add `src/adapters/obsidian/vault-log-sink.ts` (D5: queued `append` at most once a second or at 32 KB, one write at a time, 1 MB queue limit with a dropped count, `mkdir` when missing, rotation to `latent.log.1` at 1 MB without splitting a line, failure once through the handlers, warning for a failed remove, `close()` writes the queue); `tests/vault-log-sink.test.cjs` runs it against an in-memory `DataAdapter` fake for each of these; then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 4. Desktop sink, lint and bundle guard
 
