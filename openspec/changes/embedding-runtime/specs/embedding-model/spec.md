@@ -11,7 +11,7 @@ Latent SHALL know every file the default model and its runtime need (the model, 
 
 #### Scenario: The default model's files are known
 - **WHEN** Latent needs the default model
-- **THEN** it looks for exactly the pinned files (`onnx/model_quantized.onnx` of 97,858,099 bytes, `tokenizer.json` of 25,301,671 bytes, `tokenizer_config.json`, `config.json`, and the ONNX Runtime `.wasm` of the runtime version it was built with), each with its pinned SHA-256 checksum
+- **THEN** it looks for exactly the pinned model, tokenizer and configuration files and the runtime binary of the runtime version it was built with, each with its pinned size and checksum
 
 #### Scenario: The runtime binary matches the runtime code
 - **WHEN** Latent is built with a given ONNX Runtime version
@@ -28,23 +28,23 @@ Latent SHALL fetch model and runtime files only through Obsidian's own request f
 - **WHEN** the embedding runtime attempts any network request while loading or running the model
 - **THEN** the request is refused without reaching the network, the attempt is logged with the host it targeted, and loading continues from the cached files or fails with an error naming the missing file
 
-### Requirement: Hosts are tried in a fixed order
-Latent SHALL try each file's addresses in order: first Latent's own mirror (a pinned release of the Latent GitHub repository), then the upstream host (Hugging Face at a pinned commit for model files, jsDelivr at the exact runtime version for the `.wasm`). A host that fails for any reason is abandoned for that file and the next one is tried from the start.
+### Requirement: A file's addresses are tried in order
+Latent SHALL try a file's pinned addresses in their pinned order. For the default model each file has one address, its upstream source pinned to an exact revision (Hugging Face at a pinned commit for the model, tokenizer and configuration files; jsDelivr at the exact runtime version for the runtime binary); Latent hosts no copy of its own. An address that fails for any reason is abandoned for that file, and the next address, if there is one, is tried from the start.
 
-#### Scenario: The mirror is reachable
-- **WHEN** a file is missing from the cache and Latent's mirror answers
-- **THEN** the file is downloaded from the mirror and no upstream host is contacted for it
+#### Scenario: The file's address answers
+- **WHEN** a file is missing from the cache and its first address delivers it with the pinned size and checksum
+- **THEN** the file is downloaded from that address and no later address is contacted for it
 
-#### Scenario: The mirror is blocked
-- **WHEN** the mirror cannot be reached, answers with an error status, or delivers content whose checksum does not match
-- **THEN** Latent downloads the file from the upstream host instead and logs why the mirror was abandoned
+#### Scenario: An address fails and another follows
+- **WHEN** a file has more than one address and an address cannot be reached, answers with an error status, or delivers content whose checksum does not match
+- **THEN** Latent downloads the file from the next address instead and logs why the failed address was abandoned
 
-#### Scenario: Every host fails
-- **WHEN** no host delivers a file with the pinned size and checksum
-- **THEN** the download of that file fails with an error that names the file and, for each host, the reason it failed (unreachable, HTTP status, wrong size, checksum mismatch), and nothing of that file stays in the cache
+#### Scenario: Every address fails
+- **WHEN** no address delivers a file with the pinned size and checksum
+- **THEN** the download of that file fails with an error that names the file and, for each address, its host and the reason it failed (unreachable, HTTP status, wrong size, checksum mismatch), and nothing of that file stays in the cache
 
 ### Requirement: Large files are downloaded in parts
-Latent SHALL download a file in consecutive byte ranges of at most 8 MB each, and SHALL accept a host that ignores the range request and sends the whole file at once, as long as the size and checksum match. A part that fails ends the download from that host; there is no retry of the same host.
+Latent SHALL download a file in consecutive byte ranges, parts of a bounded size, and SHALL accept a host that ignores the range request and sends the whole file at once, as long as the size and checksum match. A part that fails ends the download from that host; there is no retry of the same host.
 
 #### Scenario: The host supports ranges
 - **WHEN** a host answers range requests with partial content
@@ -56,7 +56,7 @@ Latent SHALL download a file in consecutive byte ranges of at most 8 MB each, an
 
 #### Scenario: A part fails
 - **WHEN** one part cannot be fetched (network error, error status, or a part of the wrong length)
-- **THEN** the download from that host ends, its partial data is discarded, and the next host is tried
+- **THEN** the download from that host ends, its partial data is discarded, and the next address, if there is one, is tried
 
 ### Requirement: Files are verified before use
 Latent SHALL check each downloaded file's size and SHA-256 checksum against the pinned values before storing it as complete. A file that does not match SHALL be discarded and never loaded.
@@ -67,7 +67,7 @@ Latent SHALL check each downloaded file's size and SHA-256 checksum against the 
 
 #### Scenario: Content was altered on the way
 - **WHEN** a downloaded file's checksum differs from the pinned checksum (for example, a proxy replaced it)
-- **THEN** the file is discarded, the mismatch is logged with the expected and actual checksum and the host, and the next host is tried
+- **THEN** the file is discarded, the mismatch is logged with the expected and actual checksum and the host, and the next address, if there is one, is tried
 
 ### Requirement: Files are cached on the device outside the vault
 Latent SHALL keep complete files in the app's own browser storage on the device, outside the vault and outside the plugin folder, so that file sync never copies them; one copy serves every vault on the device. A file already complete in the cache SHALL NOT be downloaded again. If the cache was cleared or evicted, the next use SHALL download the files again.
@@ -149,14 +149,14 @@ Latent SHALL offer the command "Test the embedding model" on desktop and mobile.
 - **THEN** a notice says a test is already running and no second test starts
 
 ### Requirement: The self-test measures speed
-The self-test SHALL report, for the device it runs on: the platform, the time to load the model, the time of the first batch and of the following batches, the time per section and the sections per second for sections of 256 tokens, in batches of 8.
+The self-test SHALL report, for the device it runs on: the platform, the time to load the model, the time of the first batch and of the following batches, the time per section and the sections per second for sections of 256 tokens.
 
 #### Scenario: Measurements are reported
 - **WHEN** the self-test finishes
 - **THEN** the log has one line with the platform, load time, per-batch times, time per section and sections per second at 256 tokens, and the notice shows load time and sections per second
 
 ### Requirement: The self-test checks retrieval quality
-The self-test SHALL embed a fixed set of 20 sections built from the dev vault (with 5 German and 15 English sections) and 10 fixed queries (5 German, 5 English), each with one expected section, rank the sections for each query by similarity, and count the queries whose expected section is among the top 3. The set ships with the plugin.
+The self-test SHALL embed a fixed set of German and English sections, taken from or translated from the dev vault, and 10 fixed queries (5 German, 5 English), each with one expected section among them, rank the sections for each query by similarity, and count the queries whose expected section is among the top 3. The set ships with the plugin.
 
 #### Scenario: Smoke test scored
 - **WHEN** the self-test runs the smoke test

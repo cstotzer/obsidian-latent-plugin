@@ -1,6 +1,6 @@
 # 0003. Model and runtime files come only through `requestUrl`, verified and cached; the worker never touches the network
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-05)
 - Date: 2026-12-06
 - Capabilities: embedding-model; vault-index, retrieval and query-view (they depend on embeddings on every device); every capability that later downloads files
 
@@ -18,7 +18,7 @@ Obsidian's `requestUrl` sends requests through Obsidian's own network path: on d
 
 **Where files come from**
 - Every byte of a model or runtime file is fetched through `requestUrl`, on the main thread, by an adapter in `src/adapters/obsidian/`. No other HTTP client is used for them: never Node's `http`/`https`, never `fetch` or `XMLHttpRequest`, and never from the worker.
-- Each file is described in a catalog in `src/core/` with its exact size, its SHA-256 checksum and its ordered list of addresses. The addresses are, in this order: a pinned release of the Latent GitHub repository (the mirror), then the upstream source pinned to an exact revision (Hugging Face at a commit for model files; jsDelivr at the exact ONNX Runtime version for the `.wasm`). A host that fails in any way (unreachable, error status, wrong size, checksum mismatch) is abandoned for that file and the next is tried.
+- Each file is described in a catalog in `src/core/` with its exact size, its SHA-256 checksum and its ordered list of addresses. Each address is the file's upstream source pinned to an exact revision: Hugging Face at a commit for model files (`huggingface.co`, which redirects large files to `us.aws.cdn.hf.co`), jsDelivr at the exact ONNX Runtime version for the `.wasm`. Latent hosts no copy of its own. The list keeps its order so that a later change can put another address in front (`model-download`'s custom mirror URL setting, for networks that block these hosts). An address that fails in any way (unreachable, error status, wrong size, checksum mismatch) is abandoned for that file and the next, if there is one, is tried.
 - A file is complete only when its size and SHA-256 match the pinned values. A mismatch discards everything received for it. A changed checksum means a new catalog entry, never an accepted file.
 - The ONNX Runtime `.wasm` is handled exactly like a model file. Its pinned checksum is the one of the `.wasm` in the installed `onnxruntime-web` package, which is the build its glue code expects; a test fails when they differ.
 
@@ -38,7 +38,7 @@ Obsidian's `requestUrl` sends requests through Obsidian's own network path: on d
 - **Let transformers.js download** (`allowRemoteModels` on, its Cache Storage): uses `fetch` from the worker, bypasses Obsidian's request path, hits `huggingface.co` and `cdn.jsdelivr.net` only, and verifies nothing.
 - **Node `https` on desktop:** its own CA list fails behind TLS inspection unless the user exports certificates; does not exist on mobile.
 - **`fetch` in the worker:** subject to CORS and the page's network context; no single code path for the OS proxy on both platforms.
-- **Upstream hosts only:** `huggingface.co` and CDN hosts are often blocked in companies; anyone who installed Latent through BRAT already reaches GitHub.
+- **A Latent-hosted mirror tried before the upstream hosts** (a release of the Latent GitHub repository, or a separate assets repository): rejected by Christoph on 2026-12-05. Latent is community-driven, so it does not rely on hosting owned by one maintainer, and Hugging Face is reachable in his company network. A non-plugin release in the plugin repository would also have been offered by BRAT as the newest plugin version (BRAT orders releases by a loose `semver.coerce` of the tag). Networks that block the upstream hosts are served by `model-download`'s custom mirror URL setting, which lets a company or community host its own copy; the pinned checksums hold for every address.
 - **Trust the host's own integrity (HTTPS, Hugging Face ETags):** a TLS-inspecting proxy is a man in the middle by design; only a checksum pinned in the code that ships with the plugin detects a swapped file.
 - **The plugin folder or an OS cache folder as the cache:** the plugin folder is inside the vault (copied by iCloud, Git, Obsidian Sync); an OS folder needs Node and does not exist on mobile.
 - **Inline the `.wasm` into `main.js`:** a 14 MB (19 MB as base64) `main.js` loaded on every start, on every device, also where the model is never used.
@@ -46,9 +46,8 @@ Obsidian's `requestUrl` sends requests through Obsidian's own network path: on d
 
 ## Consequences
 
-- The download works wherever Obsidian itself can reach GitHub (or the upstream hosts), including behind TLS-inspecting proxies, on desktop and mobile, with one code path.
-- Updating transformers.js or ONNX Runtime means updating the catalog's `.wasm` entry and the mirror release; a test fails until both are done. Updating the model means a new catalog entry and a new mirror release.
-- The maintainer creates each mirror release by hand with the command `scripts/mirror-assets.mjs` prints; until it exists, every download falls back to the upstream hosts.
+- The download works wherever Obsidian itself can reach `huggingface.co`, `us.aws.cdn.hf.co` and `cdn.jsdelivr.net`, including behind TLS-inspecting proxies, on desktop and mobile, with one code path. Where a firewall blocks them, the download fails and names each host's reason until `model-download` adds the custom mirror URL setting and offline import.
+- Updating transformers.js or ONNX Runtime means updating the catalog's `.wasm` entry (its jsDelivr URL, size and checksum); a test fails until that is done. Updating the model means a new catalog entry pinned to a new commit.
 - `requestUrl` buffers whole responses, so files are fetched in ranges to bound memory and to show progress; `model-download` (L3) builds resume, retry, progress UI, offline import and a custom mirror URL on the same path.
 - The worker cannot be handed a URL to load from; everything it reads comes from IndexedDB or the host.
-- Once accepted, ADR 0001 gets one pointer line to this ADR (its decision unchanged), next to the bullet on `@huggingface/transformers`.
+- ADR 0001 gets one pointer line to this ADR (its decision unchanged), next to the bullet on `@huggingface/transformers`.
