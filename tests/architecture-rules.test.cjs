@@ -20,6 +20,7 @@ const ARCHITECTURE_RULES = new Set([
   '@typescript-eslint/no-restricted-imports',
   'no-restricted-syntax',
   'no-console',
+  'no-restricted-globals',
 ]);
 
 // Every fixture file, by path relative to tests/fixtures/architecture/. `forbidden` lines must
@@ -56,6 +57,7 @@ const FILES = {
       "const required = require('./other');",
       "console.log('not through the logger');",
       "import { main } from '../main';",
+      "const env = process.env;",
     ],
     allowed: [
       "import type { Other } from './other';",
@@ -206,6 +208,7 @@ const FILES = {
   },
   'src/adapters/desktop/forbidden.ts': {
     forbidden: [
+      "import { Plugin } from 'obsidian';",
       "import { pipeline } from '@huggingface/transformers';",
       "import { thing } from '../obsidian/allowed';",
       "import { other } from '../embedding/allowed';",
@@ -225,6 +228,7 @@ const FILES = {
       "import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';",
       "import { value } from '../../core/allowed';",
       "export const server = [readFile, readdir, createServer, BrowserWindow, McpServer, value];",
+      "export const platform = process.platform;",
     ],
   },
   'src/main.ts': {
@@ -378,6 +382,21 @@ test('src and packages: console.* is reported by no-console', () => {
     const line = lineOf(r, "console.log('not through the logger');");
     assert.ok(r.errors.some((e) => e.line === line && e.ruleId === 'no-console'), file);
   }
+});
+
+test('Node globals are reported by no-restricted-globals outside src/adapters/desktop/ and allowed inside it', () => {
+  const core = results['src/core/forbidden.ts'];
+  const line = lineOf(core, 'const env = process.env;');
+  assert.ok(core.errors.some((e) => e.line === line && e.ruleId === 'no-restricted-globals'));
+  const desktop = results['src/adapters/desktop/allowed.ts'];
+  assert.ok(desktop.lines.includes('export const platform = process.platform;'));
+  assert.deepEqual(desktop.errors.filter((e) => e.ruleId === 'no-restricted-globals'), []);
+});
+
+test('the desktop adapter must not import obsidian', () => {
+  const r = results['src/adapters/desktop/forbidden.ts'];
+  const errors = r.errors.filter((e) => e.line === lineOf(r, "import { Plugin } from 'obsidian';"));
+  assert.ok(errors.some((e) => e.ruleId === '@typescript-eslint/no-restricted-imports' && /ADR 0002/.test(e.message)));
 });
 
 test('src/flat.ts: a file directly in src/ is reported', () => {

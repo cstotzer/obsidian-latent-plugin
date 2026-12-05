@@ -8,7 +8,7 @@
 //
 // The bundle must load on desktop and on mobile. esbuild's `platform: 'browser'` only sets the
 // target environment; it is not a guard, because every Node built-in is external. The guards are
-// lint (ADR 0001), tsconfig's `types: []` and tests/bundle.test.cjs.
+// lint (ADR 0001, ADR 0002), tsconfig's `types: []` and tests/bundle.test.cjs.
 const esbuild = require('esbuild');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,7 +19,7 @@ const production = process.argv.includes('--production');
 const watch = process.argv.includes('--watch');
 
 // Every Node built-in with and without the `node:` prefix, so a mistaken import fails in the
-// bundle test, not at load time on a phone. Latent's desktop adapter loads them lazily (L11).
+// bundle test, not at load time on a phone. Only the desktop adapter loads them, lazily (ADR 0002).
 const nodeBuiltins = [
   ...new Set(builtinModules.flatMap((name) => (name.startsWith('node:') ? [name, name.slice(5)] : [name, `node:${name}`]))),
 ].sort();
@@ -42,6 +42,10 @@ function buildOptions(isProduction = production) {
     outfile: 'dist/main.js',
     sourcemap: isProduction ? false : 'inline',
     minify: isProduction,
+    // Licence notices of bundled code that carries no /*! comment for esbuild to keep.
+    banner: {
+      js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */',
+    },
     metafile: true,
     logLevel: 'info',
   };

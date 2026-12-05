@@ -9,8 +9,9 @@ import { builtinModules } from 'node:module';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import obsidianmd from 'eslint-plugin-obsidianmd';
 // The recommended config's own bans (HTTP libraries, moment): the blocks below replace the
-// @typescript-eslint/no-restricted-imports options of their folders, so they repeat these.
-import { restrictedImportsOptions } from 'eslint-plugin-obsidianmd/dist/lib/ruleOptions.js';
+// @typescript-eslint/no-restricted-imports options of their folders, so they repeat these (and
+// the no-restricted-globals options, which the block for src/ extends).
+import { restrictedGlobalsOptions, restrictedImportsOptions } from 'eslint-plugin-obsidianmd/dist/lib/ruleOptions.js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import folderBoundaries from './eslint-rules/folder-boundaries.mjs';
@@ -23,7 +24,8 @@ const nodeBuiltins = builtinModules.filter((name) => !name.startsWith('node:') &
 
 const message = {
   obsidian: 'This layer must not import obsidian (ADR 0001): define a port in src/core/ and implement it in src/adapters/obsidian/.',
-  node: 'Node built-ins do not exist on mobile (ADR 0001). Only src/adapters/desktop/ loads them, lazily behind Platform.isDesktop.',
+  obsidianDesktop: 'src/adapters/desktop/ must not import obsidian (ADR 0002): main.ts passes the facts it needs.',
+  node: 'Node built-ins do not exist on mobile (ADR 0001). Only src/adapters/desktop/ loads them, lazily behind Platform.isDesktopApp (ADR 0002).',
   electron: 'electron does not exist on mobile (ADR 0001). Only src/adapters/desktop/ may use it.',
   transformers: '@huggingface/transformers is used only in src/adapters/embedding/ (ADR 0001).',
   mcp: '@modelcontextprotocol/sdk is used only in src/adapters/desktop/ (ADR 0001).',
@@ -32,6 +34,7 @@ const message = {
 
 const ban = {
   obsidian: [{ name: 'obsidian', message: message.obsidian }],
+  obsidianDesktop: [{ name: 'obsidian', message: message.obsidianDesktop }],
   node: nodeBuiltins.map((name) => ({ name, message: message.node })),
   electron: [{ name: 'electron', message: message.electron }],
   transformers: [{ name: '@huggingface/transformers', message: message.transformers }],
@@ -82,6 +85,23 @@ export default defineConfig([
     rules: { 'no-console': 'off' },
   },
 
+  // Node globals do not exist on mobile. With the desktop adapter's `/// <reference types="node" />`
+  // the type program knows them everywhere, so lint is the guard (ADR 0002, design D8).
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/adapters/desktop/**'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        ...restrictedGlobalsOptions,
+        ...['process', 'Buffer', 'global', '__dirname', '__filename', 'setImmediate'].map((name) => ({
+          name,
+          message: `${name} is a Node global and does not exist on mobile. Only src/adapters/desktop/ may use it (ADR 0002).`,
+        })),
+      ],
+    },
+  },
+
   // --- Layer rules (ADR 0001) ----------------------------------------------
   {
     files: ['src/core/**/*.ts'],
@@ -113,8 +133,14 @@ export default defineConfig([
     rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'mcp') },
   },
   {
+    // The desktop adapter loads Node built-ins and electron, so the Node rule of the
+    // recommended config is off here (the folder rule and tests/bundle.test.cjs guard it), and it
+    // does not import obsidian (ADR 0002).
     files: ['src/adapters/desktop/**/*.ts'],
-    rules: { '@typescript-eslint/no-restricted-imports': restrict('transformers') },
+    rules: {
+      '@typescript-eslint/no-restricted-imports': restrict('obsidianDesktop', 'transformers'),
+      'obsidianmd/no-nodejs-modules': 'off',
+    },
   },
   {
     files: ['src/api/**/*.ts'],
@@ -134,7 +160,7 @@ export default defineConfig([
   },
   {
     // The composition root imports everything, but never a Node built-in or electron
-    // statically: the desktop adapter is loaded lazily behind Platform.isDesktop.
+    // statically: the desktop adapter is loaded lazily behind Platform.isDesktopApp.
     files: ['src/main.ts'],
     rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron') },
   },

@@ -26,4 +26,5 @@ const lazy = import('./other');
 const required = require('./other');
 console.log('not through the logger');
 import { main } from '../main';
+const env = process.env;
 import type { Other } from './other';
