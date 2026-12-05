@@ -31,7 +31,7 @@ export default defineConfig([
   // Node scripts (the build, the tests, the local ESLint rules, the CI scripts) are not plugin
   // code and in no tsconfig: Node globals, no type information.
   {
-    files: ['build.js', 'tests/**/*.cjs'],
+    files: ['build.js'],
     languageOptions: { sourceType: 'commonjs', globals: globals.node },
   },
   {
@@ -43,6 +43,12 @@ export default defineConfig([
       'obsidianmd/rule-custom-message': 'off',
       'no-implicit-globals': 'off',
     },
+  },
+  {
+    // The plugin's config already treats .cjs as CommonJS; sourceType commonjs here would
+    // make no-redeclare report a stub's `Plugin` class against the browser global.
+    files: ['tests/**/*.cjs'],
+    languageOptions: { globals: globals.node },
   },
   {
     files: ['eslint-rules/**/*.mjs', '.github/scripts/**/*.mjs'],
