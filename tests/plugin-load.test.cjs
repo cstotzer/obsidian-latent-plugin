@@ -39,14 +39,18 @@ function fakeDesktopModule() {
 }
 
 /** Loads the plugin with a platform, vault files and an optional desktop module; returns it with the tab and notices. */
-async function loadPlugin({ desktop, files = {}, mkdirError = null } = {}) {
-  obsidianStub.Platform.isDesktopApp = Boolean(desktop);
+async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirError = null } = {}) {
+  obsidianStub.Platform.isDesktopApp = Boolean(desktop) || desktopFails;
   obsidianStub.Notice.shown.length = 0;
   const fake = desktop ? fakeDesktopModule() : null;
   let desktopImports = 0;
   const mocks = {
     obsidian: { ...obsidianStub, FileSystemAdapter },
-    get './adapters/desktop'() { desktopImports++; return fake ? fake.module : {}; },
+    get './adapters/desktop'() {
+      desktopImports++;
+      if (desktopFails) throw new Error('Cannot find module node:fs');
+      return fake ? fake.module : {};
+    },
   };
   // The plugin's own timers are window's (Obsidian popout windows); the stub window never fires them.
   globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
@@ -97,6 +101,27 @@ test('mobile: the Diagnostics group shows Log level and Copy log, and Copy log c
   assert.match(copied[0], /Log level changed from info to warn/);
   assert.ok(obsidianStub.Notice.shown.some((m) => /^Copied 1 log line to the clipboard\.$/.test(m)));
   await plugin.diagnostics.close();
+});
+
+test('desktop: an adapter that cannot be loaded is logged at error, reported once, and logging goes to the console', async () => {
+  const lines = [];
+  const saved = { error: console.error, warn: console.warn, info: console.info, debug: console.debug, log: console.log };
+  for (const name of Object.keys(saved)) console[name] = (...args) => lines.push(args.join(' '));
+  try {
+    const { plugin, tabs, desktopImports, notices } = await loadPlugin({ desktopFails: true });
+    assert.equal(desktopImports(), 1);
+    assert.equal(tabs.length, 1, 'the plugin still loads and registers its tab');
+    const loadErrors = lines.filter((l) => /\[diagnostics-logging\] The desktop log module could not be loaded/.test(l));
+    assert.equal(loadErrors.length, 1);
+    assert.match(loadErrors[0], / ERROR {1,2}\[diagnostics-logging\]/);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /^Latent: the log file cannot be written \(\(desktop log file\)\): the desktop log module could not be loaded\./);
+    await tabs[0].setControlValue('logLevel', 'debug'); // an info line: the console now gets every line
+    assert.ok(lines.some((l) => /INFO {1,2}\[diagnostics-logging\] Log level changed from info to debug/.test(l)));
+    await plugin.diagnostics.close();
+  } finally {
+    Object.assign(console, saved);
+  }
 });
 
 test('desktop: loads the adapter once with the vault facts, opens the sink with the buffered lines, shows the path rows', async () => {
