@@ -1,13 +1,61 @@
 // ESLint flat config. Two jobs:
 // 1. General rules: eslint-plugin-obsidianmd's recommended config (Obsidian's own guideline
 //    rules, ESLint core and typescript-eslint's type-checked sets), plus no-console.
-// 2. The layer rules of ADR 0001, one block per folder (added with the architecture rules).
+// 2. The layer rules of ADR 0001 (docs/architecture.md, Layers), one block per folder. A new
+//    folder under src/ needs its own block here and a case in tests/architecture-rules.test.cjs.
 // Run from the repo root: the recommended config also lints package.json, manifest.json and
 // LICENSE by name.
+import { builtinModules } from 'node:module';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import obsidianmd from 'eslint-plugin-obsidianmd';
+// The recommended config's own bans (HTTP libraries, moment): the blocks below replace the
+// @typescript-eslint/no-restricted-imports options of their folders, so they repeat these.
+import { restrictedImportsOptions } from 'eslint-plugin-obsidianmd/dist/lib/ruleOptions.js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import folderBoundaries from './eslint-rules/folder-boundaries.mjs';
+
+const architecture = { rules: { 'folder-boundaries': folderBoundaries } };
+
+// Bare names of every Node built-in (fs, fs/promises, path, child_process, ...); `node:*` is a
+// pattern. The same set the bundle test and build.js treat as Node.
+const nodeBuiltins = builtinModules.filter((name) => !name.startsWith('node:') && !name.startsWith('_'));
+
+const message = {
+  obsidian: 'This layer must not import obsidian (ADR 0001): define a port in src/core/ and implement it in src/adapters/obsidian/.',
+  node: 'Node built-ins do not exist on mobile (ADR 0001). Only src/adapters/desktop/ loads them, lazily behind Platform.isDesktop.',
+  electron: 'electron does not exist on mobile (ADR 0001). Only src/adapters/desktop/ may use it.',
+  transformers: '@huggingface/transformers is used only in src/adapters/embedding/ (ADR 0001).',
+  mcp: '@modelcontextprotocol/sdk is used only in src/adapters/desktop/ (ADR 0001).',
+  codemirror: '@codemirror/* is not available in this layer (ADR 0001).',
+};
+
+const ban = {
+  obsidian: [{ name: 'obsidian', message: message.obsidian }],
+  node: nodeBuiltins.map((name) => ({ name, message: message.node })),
+  electron: [{ name: 'electron', message: message.electron }],
+  transformers: [{ name: '@huggingface/transformers', message: message.transformers }],
+  mcp: [{ name: '@modelcontextprotocol/sdk', message: message.mcp }],
+};
+const banPatterns = {
+  node: { group: ['node:*'], message: message.node },
+  transformers: { group: ['@huggingface/transformers/*'], message: message.transformers },
+  mcp: { group: ['@modelcontextprotocol/sdk/*'], message: message.mcp },
+  codemirror: { group: ['@codemirror/*'], message: message.codemirror },
+};
+
+/** `@typescript-eslint/no-restricted-imports` for a folder that must not import `kinds`. */
+function restrict(...kinds) {
+  return [
+    'error',
+    {
+      paths: [...restrictedImportsOptions, ...kinds.flatMap((kind) => ban[kind] ?? [])],
+      patterns: kinds.flatMap((kind) => banPatterns[kind] ?? []),
+    },
+  ];
+}
+
+const coreMessage = 'src/core/ must not depend on outside systems, not even for types (ADR 0001). Define a port instead.';
 
 export default defineConfig([
   globalIgnores(['dist/', 'main.js', 'node_modules/', 'tests/fixtures/']),
@@ -28,6 +76,86 @@ export default defineConfig([
     rules: { 'no-console': 'error' },
   },
 
+  // --- Layer rules (ADR 0001) ----------------------------------------------
+  {
+    files: ['src/core/**/*.ts'],
+    plugins: { architecture },
+    rules: {
+      'architecture/folder-boundaries': 'error',
+      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'mcp', 'codemirror'),
+      // Not covered by no-restricted-imports: import('obsidian').App types, dynamic import()
+      // and require(). Core has no use for any of them.
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'TSImportType', message: `Use a static import in src/core/. ${coreMessage}` },
+        { selector: 'ImportExpression', message: `No dynamic import() in src/core/. ${coreMessage}` },
+        { selector: "CallExpression[callee.name='require']", message: `No require() in src/core/. ${coreMessage}` },
+      ],
+    },
+  },
+  {
+    // A new adapter system gets the strictest rules until its block below says otherwise.
+    files: ['src/adapters/**/*.ts'],
+    plugins: { architecture },
+    rules: {
+      'architecture/folder-boundaries': 'error',
+      '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'mcp'),
+    },
+  },
+  {
+    files: ['src/adapters/embedding/**/*.ts'],
+    rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'mcp') },
+  },
+  {
+    files: ['src/adapters/desktop/**/*.ts'],
+    rules: { '@typescript-eslint/no-restricted-imports': restrict('transformers') },
+  },
+  {
+    files: ['src/api/**/*.ts'],
+    plugins: { architecture },
+    rules: {
+      'architecture/folder-boundaries': 'error',
+      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'mcp'),
+    },
+  },
+  {
+    files: ['src/ui/**/*.ts'],
+    plugins: { architecture },
+    rules: {
+      'architecture/folder-boundaries': 'error',
+      '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'mcp'),
+    },
+  },
+  {
+    // The composition root imports everything, but never a Node built-in or electron
+    // statically: the desktop adapter is loaded lazily behind Platform.isDesktop.
+    files: ['src/main.ts'],
+    rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron') },
+  },
+  {
+    // The only .ts file that may sit directly in src/ is main.ts; the folder-boundaries rule
+    // also keeps every other folder from importing it.
+    files: ['src/*.ts'],
+    ignores: ['src/main.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'Program',
+          message: 'Only src/main.ts may sit directly in src/. Put this file in src/core/ (no outside systems), src/api/, src/ui/ or src/adapters/<system>/ (ADR 0001).',
+        },
+      ],
+    },
+  },
+  {
+    files: ['packages/obsidian-latent/**/*.ts'],
+    plugins: { architecture },
+    rules: {
+      'architecture/folder-boundaries': 'error',
+      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'mcp', 'codemirror'),
+    },
+  },
+
   // Node scripts (the build, the tests, the local ESLint rules, the CI scripts) are not plugin
   // code and in no tsconfig: Node globals, no type information.
   {
@@ -36,8 +164,8 @@ export default defineConfig([
   },
   {
     // The plugin's rule sets exempt tests and tools by name (`tests/`, `scripts/`, `esbuild.*`),
-    // not a script called build.js: it runs in Node, logs, and has top-level functions.
-    files: ['build.js'],
+    // not build.js or the local rules: they run in Node, log, and have top-level functions.
+    files: ['build.js', 'eslint-rules/**/*.mjs'],
     rules: {
       'obsidianmd/no-nodejs-modules': 'off',
       'obsidianmd/rule-custom-message': 'off',

@@ -1,0 +1,100 @@
+// architecture/folder-boundaries: the folder part of the layer rules of ADR 0001
+// (docs/architecture.md, Layers). Package bans (obsidian, Node built-ins, electron, ...) are done
+// by @typescript-eslint/no-restricted-imports in eslint.config.mjs.
+//
+// Each relative import is resolved against the importing file, and both ends are mapped to a
+// layer by their path relative to ESLint's cwd (the repo root for `npm run lint` and CI):
+//   src/core/**                 -> core
+//   src/api/**                  -> api
+//   src/ui/**                   -> ui
+//   src/adapters/<system>/**    -> adapter <system>
+//   src/main.ts                 -> entry (the composition root)
+//   packages/obsidian-latent/** -> package (the npm types package)
+//   any other path under src/   -> src (only reachable from the package, which may not import it;
+//                                  eslint.config.mjs guards that no .ts file but main.ts sits there)
+// Forbidden:
+//   core    -> api, ui, adapters, package
+//   api     -> ui, adapters
+//   ui      -> adapters
+//   adapter -> ui, api, any other adapter (also the bare adapters folder)
+//   package -> anything under src/
+//   everything else -> entry (nothing imports main.ts)
+// Only the target folder matters, so no module resolver is needed.
+import path from 'node:path';
+
+function layerOf(file, cwd) {
+  const parts = path.relative(cwd, file).split(path.sep);
+  if (parts[0] === 'packages' && parts[1] === 'obsidian-latent') return { layer: 'package' };
+  if (parts[0] !== 'src' || parts.length < 2) return null;
+  // parts.length 2 covers a folder import such as '../core' (its index file).
+  if (['core', 'api', 'ui'].includes(parts[1])) return { layer: parts[1] };
+  // '../adapters' itself (no system folder) counts as "another adapter" too.
+  if (parts[1] === 'adapters') return { layer: 'adapters', system: parts.length >= 3 ? parts[2] : null };
+  if (parts.length === 2 && /^main(\.ts)?$/.test(parts[1])) return { layer: 'entry' };
+  return { layer: 'src' };
+}
+
+function describe(layer) {
+  if (layer.layer === 'entry') return 'src/main.ts';
+  if (layer.layer === 'package') return 'packages/obsidian-latent/';
+  if (layer.layer === 'src') return 'src/';
+  if (layer.layer !== 'adapters') return `src/${layer.layer}/`;
+  return layer.system ? `src/adapters/${layer.system}/` : 'src/adapters/';
+}
+
+function forbidden(from, to) {
+  if (!from || !to) return false;
+  if (to.layer === 'entry') return from.layer !== 'entry';
+  if (from.layer === 'package') return to.layer !== 'package';
+  if (from.layer === 'core') return ['api', 'ui', 'adapters', 'package'].includes(to.layer);
+  if (from.layer === 'api') return to.layer === 'ui' || to.layer === 'adapters';
+  if (from.layer === 'ui') return to.layer === 'adapters';
+  if (from.layer === 'adapters') {
+    return to.layer === 'ui' || to.layer === 'api' || (to.layer === 'adapters' && to.system !== from.system);
+  }
+  return false;
+}
+
+export default {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Enforce the ADR 0001 folder dependency rules between core, api, ui, adapters and the types package' },
+    schema: [],
+    messages: {
+      forbidden: "{{from}} must not import from {{to}} ('{{source}}'). See ADR 0001 and docs/architecture.md, Layers.",
+    },
+  },
+  create(context) {
+    const cwd = context.cwd;
+    const file = context.filename;
+    const from = layerOf(file, cwd);
+    if (!from) return {};
+
+    function check(node, sourceNode) {
+      if (!sourceNode || sourceNode.type !== 'Literal' || typeof sourceNode.value !== 'string') return;
+      const source = sourceNode.value;
+      if (!source.startsWith('.')) return;
+      const to = layerOf(path.resolve(path.dirname(file), source), cwd);
+      if (forbidden(from, to)) {
+        context.report({
+          node,
+          messageId: 'forbidden',
+          data: { from: describe(from), to: describe(to), source },
+        });
+      }
+    }
+
+    return {
+      ImportDeclaration: (node) => check(node, node.source),
+      ExportNamedDeclaration: (node) => check(node, node.source),
+      ExportAllDeclaration: (node) => check(node, node.source),
+      ImportExpression: (node) => check(node, node.source),
+      TSImportEqualsDeclaration: (node) =>
+        node.moduleReference.type === 'TSExternalModuleReference' &&
+        check(node, node.moduleReference.expression),
+      // import('../ui/x').T: the literal is wrapped in a TSLiteralType in typescript-eslint 8
+      // (`argument.literal`).
+      TSImportType: (node) => check(node, node.argument?.literal ?? node.argument),
+    };
+  },
+};
