@@ -29,6 +29,7 @@ Also:
 
 - Only `src/main.ts` may sit directly in `src/`; no file imports `src/main.ts`.
 - Node built-ins mean every name in `node:module`'s `builtinModules`, with and without the `node:` prefix. They are loaded only in `src/adapters/desktop/`, and only lazily behind `Platform.isDesktop`: the composition root reaches the desktop adapter through a dynamic load, never a top-level import. How that lazy load is bundled is decided in the change that adds the first desktop adapter (L11).
+  - How the desktop adapter is loaded and tested, and that it does not import `obsidian`: see [0002](0002-settings-and-logging-follow-copilot-agents.md); ADR 0002 sets the gate to `Platform.isDesktopApp`.
 - `@huggingface/transformers` is used only in `src/adapters/embedding/`; `@modelcontextprotocol/sdk` only in `src/adapters/desktop/`.
 - `no-console` is an error in `src/` and `packages/`: everything logs through the logger.
 - Two more guards back the lint rule for mobile: the plugin's `tsconfig.json` has `types: []` (no Node globals in plugin code), and a test fails if the bundle imports a Node built-in or `electron` from outside the desktop adapter. esbuild's `platform: browser` sets the target environment but is not a guard: every Node built-in is external, so esbuild never rejects one.

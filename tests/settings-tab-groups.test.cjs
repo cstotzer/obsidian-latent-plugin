@@ -1,0 +1,20 @@
+// Settings tab groups in core (plugin-settings: "one group per capability, in a fixed order").
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const { orderTabGroups } = loadSource('core/settings/tab-groups.ts');
+
+const group = (id, order) => ({ info: { id, heading: id, order } });
+
+test('groups are sorted by order, then by id, whatever order they were registered in', () => {
+  const groups = [group('later', 900), group('b', 100), group('a', 100), group('first', 10)];
+  assert.deepEqual(orderTabGroups(groups).map((g) => g.info.id), ['first', 'a', 'b', 'later']);
+  assert.deepEqual(orderTabGroups([...groups].reverse()).map((g) => g.info.id), ['first', 'a', 'b', 'later']);
+});
+
+test('groups that do not apply are left out, and the input is not changed', () => {
+  const groups = [group('x', 2), group('y', 1)];
+  assert.deepEqual(orderTabGroups(groups, (g) => g.info.id !== 'x').map((g) => g.info.id), ['y']);
+  assert.deepEqual(groups.map((g) => g.info.id), ['x', 'y']);
+});

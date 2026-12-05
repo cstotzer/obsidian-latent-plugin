@@ -12,6 +12,7 @@ Planned for v1:
 - An MCP endpoint with a bearer token, off by default (desktop)
 - Fine-grained rules for what gets indexed: excluded content never leaves Latent
 - Desktop and mobile; the embedding model runs on your device
+- A diagnostic log you can attach to a bug report: a rotating file outside the vault on desktop ("Open log folder" in the settings), a small file in the plugin folder on mobile ("Copy log"). It never contains note content or credentials
 
 ## License
 

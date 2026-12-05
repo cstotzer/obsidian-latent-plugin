@@ -25,7 +25,7 @@ context: |
   - Content excluded by the user's inclusion/exclusion rules is never read, embedded, stored, returned
     or served, by any surface. Exclusion wins over inclusion.
   - Must run on Windows, macOS, Linux, iOS and Android. Node and Electron APIs (http, fs, crypto,
-    child_process, electron) are desktop only and are loaded only behind Platform.isDesktop.
+    child_process, electron) are desktop only and are loaded only behind Platform.isDesktopApp.
   - Embeddings run on the device (transformers.js). No cloud embedding provider in v1.
   - The model download must work behind company proxies that inspect TLS (OS proxy and certificate
     store) and from a copied offline model folder.
