@@ -7,7 +7,7 @@ Known gaps this change touches (register kept outside this repo):
 - L-4 (ADR 0001 silent on `obsidian` in `src/adapters/desktop/`): **partly fixed**, desktop half, by ADR 0002 (Proposed) and 4.3. Embedding half stays with L2.
 - L-5 (ADR 0001 "Also" bullets vs `src/main.ts`'s lint row): **unchanged**, stays with L2 / L11.
 - L-6, L-7 (borrowed dev instance): **unchanged**; 7.1 uses it.
-- New: the mobile log file can reach other devices through file sync, and two mobile devices on one synced vault write the same file (`design.md` D10, Q7).
+- New: the mobile log file can reach other devices through file sync, and two mobile devices on one synced vault write the same file (`design.md` D10; Q7 accepted: the name stays `latent.log`).
 
 ## 1. Settings core
 
@@ -37,7 +37,7 @@ Known gaps this change touches (register kept outside this repo):
 
 - [ ] 5.1 Add `src/core/settings/tab-groups.ts` (`orderTabGroups`, D1) and `src/ui/settings/settings-tab.ts` + `context.ts` (D3: groups sorted, read-only row visible only with a store issue, `getControlValue`/`setControlValue` through the section that owns the key, invalid values ignored, `refreshDomState()`/`update()` after changes); grow `tests/helpers/obsidian-stub.cjs` by `PluginSettingTab`, `Notice` and `Platform` only; `tests/settings-tab.test.cjs` covers order, the read-only row, values read and saved through the store with change events.
 - [ ] 5.2 Add `src/ui/settings/diagnostics-group.ts` (D3: "Log level" dropdown, "Log-file path" text with the default path as placeholder and "Open log folder" on desktop, "Copy log" on mobile, all buttons default style, texts without Copilot CLI); `tests/diagnostics-group.test.cjs` checks names, keys, `visible` per platform, the placeholder, button text, style and click through a recording `Setting` stub, and the "Copy log" and "Open log folder" notices (folder missing, copy failed, copied).
-- [ ] 5.3 Wire `src/main.ts` (D9): logger first, store opened through `ObsidianSettingsStorage`, diagnostics service with the lazily imported desktop adapter behind `Platform.isDesktopApp` or `VaultLogSink` otherwise, buffer flushed, notices for a settings issue and an unwritable log, the tab registered, `onunload` closing the service; `tests/plugin-load.test.cjs` loads the plugin on mobile (no desktop import attempted) and desktop (import stubbed), checks the notice for newer data and that unload flushes; then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [ ] 5.3 Wire `src/main.ts` (D9): logger first, store opened through `ObsidianSettingsStorage`, diagnostics service with the lazily imported desktop adapter behind `Platform.isDesktopApp` or `VaultLogSink` otherwise, buffer flushed, notices for a settings issue and an unwritable log, the tab registered, `onunload` closing the service; `tests/plugin-load.test.cjs` loads the plugin on mobile (no desktop import attempted) and desktop (import stubbed), checks the notice for newer data and that unload starts writing the pending lines (the test awaits the service's `close()`, since Obsidian does not await `onunload`); then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 6. Docs
 
@@ -58,5 +58,5 @@ Known gaps this change touches (register kept outside this repo):
 
 - (human, mobile), after the merge, with a BRAT pre-release: the "Diagnostics" group on a phone shows "Log level" and "Copy log", not "Log-file path" or "Open log folder"; "Copy log" copies lines and shows a notice; `logs/latent.log` exists in Latent's plugin folder.
 - (human, mobile), after the merge: with Obsidian Sync including community plugins, does `logs/latent.log` from the phone appear on a second device? Report the answer for the known-gaps register (`design.md` D10).
-- Christoph decides ADR 0002 and Q7; once 0002 is accepted, ADR 0001 gets its pointer line.
+- Christoph decides ADR 0002; once 0002 is accepted, ADR 0001 gets its pointer line.
 - Verify, then archive per `AGENTS.md`.

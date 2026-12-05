@@ -137,16 +137,16 @@ On desktop, when the log file reaches 5 MB, the plugin SHALL move it aside as an
 - **THEN** that file is now the most recent old file and the plugin writes to a new, empty file
 
 ### Requirement: The mobile log file is in the plugin folder and rotates by size
-On mobile the plugin SHALL write the log to `logs/latent.log` in Latent's own plugin folder in the vault's configuration folder, created when missing, in the same line format and with the same redaction. When the file reaches 1 MB it SHALL become the one old file, `latent.log.1`, replacing an earlier one, and the plugin SHALL continue in a new file.
+On mobile the plugin SHALL write the log to a log file in a logs folder inside Latent's own plugin folder in the vault's configuration folder, created when missing, in the same line format and with the same redaction. When the file reaches 1 MB it SHALL become the one old file, replacing an earlier one, and the plugin SHALL continue in a new file.
 
 #### Scenario: First start on a phone
 - **WHEN** Latent starts on a phone and logs a line at info
-- **THEN** the line is in `logs/latent.log` in Latent's plugin folder
+- **THEN** the line is in the log file in the logs folder inside Latent's plugin folder
 
 #### Scenario: The file reaches 1 MB
-- **GIVEN** on a phone `latent.log` is just under 1 MB and `latent.log.1` exists
+- **GIVEN** on a phone the log file is just under 1 MB and one old file exists
 - **WHEN** the plugin logs enough lines to take the file to 1 MB or more
-- **THEN** `latent.log.1` holds the full file, the earlier old file is gone, and new lines go to a new `latent.log`
+- **THEN** the old file holds the full file, the earlier old file is gone, and new lines go to a new log file
 
 ### Requirement: An unwritable log file is reported once and logging goes on in the developer console
 When the log file's folder cannot be created or the file cannot be written, on desktop or mobile, the plugin SHALL show one notice that names the path and the reason, then write every line at the current level to the developer console instead, and keep working. It SHALL try a file again when "Log-file path" changes (desktop) or the plugin next starts.
@@ -194,11 +194,12 @@ Logging SHALL NOT throw into the code that logs and SHALL NOT make it wait for s
 - **THEN** the warning is in the log file once it opens, before later lines
 
 ### Requirement: Pending lines are written when the plugin unloads
-When the plugin is disabled or Obsidian closes, the plugin SHALL write the lines logged so far to the log file, on desktop and on mobile.
+When the plugin unloads (the user disables it, or Obsidian closes it), the plugin SHALL start writing the lines logged so far to the log file, on desktop and on mobile. Obsidian does not wait for that write to finish. On mobile, the operating system may end the app without unloading the plugin, so lines logged just before that may be lost.
 
 #### Scenario: Disable the plugin
 - **WHEN** the plugin logs a message and the user disables the plugin right afterwards
-- **THEN** the message is in the log file
+- **THEN** the write of the pending lines has started when the plugin unloads
+- **AND** once that write completes, the message is in the log file
 
 ### Requirement: The Diagnostics group offers the log settings and the log file
 The settings tab SHALL have a group "Diagnostics" with "Log level" on every platform. On desktop it SHALL also show "Log-file path" and an "Open log folder" button that opens the folder of the current log file in the system file manager, or shows a notice naming the folder when it does not exist. On mobile it SHALL show a "Copy log" button that copies the current log file to the clipboard and confirms it with a notice.
