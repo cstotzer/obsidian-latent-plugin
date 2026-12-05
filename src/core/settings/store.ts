@@ -36,6 +36,8 @@ export interface SettingsAccess<V> {
   save<K extends keyof V>(id: K): Promise<void>;
   /** Why the session is read-only (saves are not written), or null. */
   readonly issue: SettingsIssue | null;
+  /** Listens for a session becoming read-only after loading; the returned function stops listening. */
+  onIssue(listener: (issue: SettingsIssue) => void): () => void;
 }
 
 type Snapshot = Record<string, string | undefined>;
