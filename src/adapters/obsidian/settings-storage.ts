@@ -25,10 +25,25 @@ export class ObsidianSettingsStorage implements SettingsStorage {
     if (!(await adapter.exists(path))) return null;
     const text = await adapter.read(path);
     if (text.trim() === '') return null;
-    return JSON.parse(text) as unknown; // invalid JSON rejects: the store reports it as unreadable
+    try {
+      return JSON.parse(text) as unknown;
+    } catch (error) {
+      // Invalid JSON rejects: the store reports it as unreadable. The reason reaches the log,
+      // a notice and the tab, and V8's parse message quotes the file's text, so only the
+      // position is kept (plugin-settings: "the reason, never the file's content").
+      // eslint-disable-next-line preserve-caught-error -- the cause quotes the file's text; it must not travel on
+      throw new SyntaxError(notValidJsonReason(error));
+    }
   }
 
   save(data: Record<string, unknown>): Promise<void> {
     return this.plugin.saveData(data);
   }
+}
+
+/** "data.json is not valid JSON", with the position when the parser gave one; never the file's text. */
+export function notValidJsonReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  const position = /\bposition (\d+)/.exec(message);
+  return position ? `data.json is not valid JSON (at position ${position[1]})` : 'data.json is not valid JSON';
 }

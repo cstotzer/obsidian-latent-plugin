@@ -46,6 +46,17 @@ test('a data.json that is not valid JSON rejects, so the store can report it', a
   await assert.rejects(new ObsidianSettingsStorage(plugin).load(), SyntaxError);
 });
 
+test('the reason for invalid JSON never quotes the file\'s text (it reaches the log, a notice and the tab)', async () => {
+  // V8 quotes the start of the text ('Unexpected token \'m\', "my private"... is not valid JSON').
+  for (const text of ['my private settings text', '{"mcpToken": "abc", oops', '{"a": 1']) {
+    const { plugin } = pluginWith({ [`${DIR}/data.json`]: text });
+    const error = await new ObsidianSettingsStorage(plugin).load().then(() => null, (e) => e);
+    assert.ok(error instanceof SyntaxError);
+    assert.match(error.message, /^data\.json is not valid JSON( \(at position \d+\))?$/);
+    for (const part of ['my private', 'mcpToken', 'abc', 'oops']) assert.ok(!error.message.includes(part), error.message);
+  }
+});
+
 test('a read that fails rejects too', async () => {
   const { plugin } = pluginWith({ [`${DIR}/data.json`]: '{}' });
   plugin.app.vault.adapter.read = async () => { throw new Error('EACCES'); };

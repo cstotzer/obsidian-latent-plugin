@@ -79,6 +79,32 @@ test('note content in details never reaches a sink, at the default level and at 
   }
 });
 
+test('no credential and no value under any note-content key reaches the file sink or the console sink', () => {
+  const token = 'ghp_' + 'T'.repeat(36);
+  const contentKeys = ['content', 'text', 'body', 'snippet', 'excerpt', 'markdown', 'chunk', 'passage', 'query'];
+  const details = {};
+  contentKeys.forEach((key, i) => { details[i % 2 ? key.toUpperCase() : key] = `note-value-${key}`; });
+  for (const level of ['info', 'debug']) {
+    const { logger, file, printed } = setup({ level });
+    logger.setFileSink(file);
+    logger.forSource('s').error(
+      `request failed: ${token} from https://user:hunter2pass@example.com/x`,
+      'env: MY_API_KEY=supersecretvalue PATH=/bin',
+      { nested: [{ deeper: details }] },
+      // The header pattern drops the rest of its line (fail closed), so it comes last.
+      'Authorization: Bearer abcdefgh12345678',
+    );
+    assert.equal(file.records.length, 1);
+    assert.equal(printed.length, 1);
+    for (const line of [file.records[0].line, printed[0].text]) {
+      for (const secret of [token, 'abcdefgh12345678', 'hunter2pass', 'supersecretvalue']) assert.ok(!line.includes(secret), `${secret} in ${line}`);
+      for (const key of contentKeys) assert.ok(!line.includes(`note-value-${key}`), `${key} in ${line}`);
+      assert.ok(line.includes('PATH=/bin') && line.includes('Authorization:') && line.includes('user:'));
+      assert.equal(line.split('[content: ').length - 1, contentKeys.length);
+    }
+  }
+});
+
 test('a throwing sink and an unformattable detail do not reach the caller; the message stays', () => {
   const { logger, file } = setup();
   const throwing = { write() { throw new Error('disk on fire'); }, flush: async () => {}, close: async () => {} };

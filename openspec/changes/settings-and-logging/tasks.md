@@ -54,6 +54,8 @@ Known gaps this change touches (register kept outside this repo):
   - (d) "Open log folder" opens that folder in Finder (screenshot or `open` state through the dev instance; if it cannot be observed, record "(human)");
   - (e) set the path into a folder that does not exist: one notice names path and reason, and the next info line shows in the developer console (`browser_console_messages`);
   - (f) no console errors from Latent. Record each step and result here.
+- [x] 7.2 (VERIFY-1 fix) The reason for a `data.json` that is not valid JSON quoted the file's text: V8's parse message reads `Unexpected token 'm', "my private"... is not valid JSON`, and that reason reaches the `plugin-settings` warn line, the notice and the tab row (spec "Settings problems are logged": "the reason, never the file's content"). `ObsidianSettingsStorage.load` now rejects with `data.json is not valid JSON (at position N)`, without the parser's error as `cause`; `tests/obsidian-settings-storage.test.cjs` checks three broken files.
+- [x] 7.3 (VERIFY-1 fix) Add the end-to-end redaction test the verify brief asks for: one entry with a GitHub token, a Bearer header, a secret in an env line, a URL password and every note-content key (nested, mixed case), at info and debug; none reaches the file sink or the console sink (`tests/diagnostics-logger.test.cjs`).
 
 ## Workflow follow-up
 
