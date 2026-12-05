@@ -1,4 +1,4 @@
-import { pipeline } from '@huggingface/transformers';
 import { value } from '../../core/allowed';
-export type Other = typeof pipeline;
+import { sibling } from './worker/allowed';
+export type Other = typeof sibling;
 export const other = value;

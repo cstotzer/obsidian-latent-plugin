@@ -1,3 +1,4 @@
+import { Plugin } from 'obsidian';
 import { readFile } from 'node:fs';
 import { createServer } from 'http';
 import { BrowserWindow } from 'electron';
@@ -7,3 +8,7 @@ import { view } from '../../ui/allowed';
 import { handle } from '../../api/allowed';
 import { main } from '../../main';
 import { pipeline } from '@huggingface/transformers';
+import { env } from '@huggingface/transformers/src/env';
+import * as ort from 'onnxruntime-web';
+import * as ortWasm from 'onnxruntime-web/wasm';
+import { Tensor } from 'onnxruntime-common';
