@@ -76,6 +76,12 @@ export default defineConfig([
     rules: { 'no-console': 'error' },
   },
 
+  // The developer console sink is the one place in src/ that calls console.* (ADR 0002).
+  {
+    files: ['src/core/diagnostics/console-sink.ts'],
+    rules: { 'no-console': 'off' },
+  },
+
   // --- Layer rules (ADR 0001) ----------------------------------------------
   {
     files: ['src/core/**/*.ts'],
