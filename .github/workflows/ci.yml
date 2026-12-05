@@ -1,0 +1,142 @@
+name: CI
+
+# Checks every pull request and every push to main. The release workflow calls it
+# (workflow_call) before it builds, so a release passes the same checks.
+#
+# Works before the scaffold exists: the `repo` job always runs (version checks and
+# their tests); `check` and `test` run once package.json is on the branch.
+# Mobile (iOS, Android) cannot run in CI; those checks stay manual, "(human, mobile)".
+#
+# Required check for the main ruleset: `CI / result`.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Cancel superseded PR runs; let every run on main finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  repo:
+    name: repo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scaffold: ${{ steps.scaffold.outputs.present }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Test the version checks
+        run: node --test .github/scripts/check-versions.test.mjs
+
+      - name: Check versions (package.json, manifest.json, versions.json)
+        run: node .github/scripts/check-versions.mjs
+
+      - name: Scaffold present?
+        id: scaffold
+        run: |
+          if [ -f package.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No package.json yet: lint, type check, tests and build start with the scaffold change."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    name: check
+    needs: repo
+    if: needs.repo.outputs.scaffold == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      # API report of the obsidian-latent types package (api-extractor). The script
+      # arrives with public-api-v1; until then this step does nothing.
+      - run: npm run --if-present api:check
+      - run: npm run build:release
+
+      - name: Release assets exist
+        run: |
+          test -f dist/main.js || { echo "::error::npm run build:release must write dist/main.js"; exit 1; }
+          test -f manifest.json || { echo "::error::manifest.json is missing"; exit 1; }
+
+  test:
+    name: test (${{ matrix.os }})
+    needs: repo
+    if: needs.repo.outputs.scaffold == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+      # Unit tests and, from public-api-v1 on, the conformance suite.
+      - run: npm test
+
+  dependency-review:
+    name: dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails a PR that adds a dependency with a known vulnerability.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+
+  # One stable name for the ruleset, whatever ran or was skipped above.
+  result:
+    name: result
+    if: always()
+    needs: [repo, check, test, dependency-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All checks passed or were skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::A CI job ended with '$r'."; exit 1 ;;
+            esac
+          done

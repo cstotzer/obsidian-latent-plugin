@@ -1,0 +1,50 @@
+# CI and releases
+
+How Latent is checked and released. The workflows live in `.github/`; this file says what they expect from the repo and how a release is cut. Trunk-based: `main` is the trunk, short-lived `<type>/<change>` branches merge into it by squash.
+
+## CI (`.github/workflows/ci.yml`)
+
+Runs on every pull request, on pushes to `main`, by hand, and from the release workflow.
+
+| Job | Runs | What |
+|---|---|---|
+| `repo` | always | Tests and runs `.github/scripts/check-versions.mjs`: `package.json` and `manifest.json` carry the same **stable** version, and `versions.json` maps it to `manifest.json`'s `minAppVersion` |
+| `check` | once `package.json` exists | `npm ci`, `npm run lint`, `npm run typecheck`, `npm run api:check` (if the script exists), `npm run build:release`, and that `dist/main.js` exists |
+| `test (ubuntu/windows/macos)` | once `package.json` exists | `npm ci`, `npm test` on all three desktop systems, none optional |
+| `dependency review` | pull requests | Fails a PR that adds a dependency with a known vulnerability |
+| `result` | always | Passes when every job above passed or was skipped: the one required check, `CI / result` |
+
+Mobile (iOS, Android) cannot run in CI; those checks stay "(human, mobile)" in a change's `tasks.md`. Node comes from `.nvmrc`; the plugin itself runs on Obsidian's Electron, so there is no Node version matrix.
+
+### What the scaffold must provide
+
+Before the `scaffold` change, `check` and `test` are skipped and CI is green. The scaffold turns them on and must give them:
+
+- `package.json` with the scripts `lint`, `typecheck`, `test` (`node --test tests/`) and `build:release`, and a committed `package-lock.json` (`npm ci` and the npm cache need it).
+- `npm run build:release` writes `dist/main.js`; `styles.css` (optional) and `manifest.json` stay at the repo root.
+- `manifest.json` and `package.json` with the same stable version (for example `0.0.1`), and `versions.json` with that version mapped to `minAppVersion`.
+- From `public-api-v1` on, `npm run api:check` (api-extractor) and the conformance suite inside `npm test`.
+
+## Releases (`.github/workflows/release.yml`)
+
+Both channels call CI first and attest the release assets (`main.js`, `manifest.json`, `styles.css`). Notes are generated from the merged PRs, grouped by label (`.github/release.yml`: `breaking`, `feature`, `fix`, `dependencies`; Dependabot labels its own PRs).
+
+| Channel | How | What lands on `main` |
+|---|---|---|
+| **Pre-release for BRAT** (`0.2.0-beta.1`) | Actions → Release → Run workflow on `main`, version as input. Must be newer than `manifest.json`'s version. Tagged and **published** as a pre-release | Nothing: the version goes only into the built `manifest.json`. BRAT reads the manifest from the release assets, and Obsidian's updater never sees a pre-release |
+| **Stable** (`0.2.0`) | A version-bump PR (`chore/release-0.2.0`) sets `package.json`, `manifest.json` and `versions.json`. Merging it tags the commit and creates a **draft** release; the maintainer edits the notes and publishes | The new version |
+| **Hotfix** (`0.2.1`) | Branch `hotfix/0.2.1` from the tag, bump there, run the workflow by hand on that branch with `0.2.1`, then merge the branch back to `main` | The hotfix version, after the merge back |
+
+The plugin version and the API version are independent. The `obsidian-latent` npm package is not published by these workflows yet (L12).
+
+## Repository settings (maintainer, once the GitHub remote exists)
+
+- **Visibility public**: BRAT installs from public releases, and attestations and dependency review need a public repo on the free plan.
+- **Ruleset for `main`**: require a pull request (0 approvals), require the status check `CI / result` with the branch up to date, block force pushes and deletion, require linear history; the maintainer as bypass actor for emergencies only.
+- **Merging**: squash merge only (the PR title becomes the commit and the release-note line); delete branches after merge.
+- **Security**: Dependabot alerts and security updates on; CodeQL default setup on; secret scanning and push protection on.
+- **Labels**: `feature`, `fix`, `breaking`, `dependencies`, `skip-changelog`.
+
+## Dependencies (`.github/dependabot.yml`)
+
+Weekly on Monday, at most 5 open PRs, a cooldown of 5 days (14 for majors). Groups: minor and patch updates of development and of production dependencies; `@huggingface/transformers` with `onnxruntime-*` alone (its PRs need the model checks run locally, a "(human)" check) and `@modelcontextprotocol/sdk` alone; every other major update is its own PR; GitHub Actions in one group (the workflows pin actions by commit SHA, and Dependabot keeps the SHAs and their version comments current). `rotating-file-stream` stays on 3.x. No auto-merge.

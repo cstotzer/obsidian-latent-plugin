@@ -1,0 +1,181 @@
+name: Release
+
+# Two channels, both cut from a commit that passed CI (this workflow calls ci.yml first):
+#
+# - Stable (0.2.0): a version-bump PR sets package.json, manifest.json and versions.json.
+#   When it merges into main, this workflow tags the commit and creates a DRAFT release;
+#   the maintainer edits the notes and publishes it.
+# - Pre-release for BRAT (0.2.0-beta.1): run this workflow by hand on main with the
+#   version as input. The version goes only into the BUILT manifest.json; main keeps the
+#   last stable version, so Obsidian's updater never sees a pre-release. The release is
+#   published at once so BRAT testers get it.
+#
+# A hotfix of a published release: branch hotfix/0.2.1 from its tag, bump the version
+# there, run this workflow by hand on that branch with 0.2.1, then merge it back to main.
+#
+# Release assets: main.js (from dist/main.js), manifest.json, styles.css (when present).
+# The obsidian-latent npm package is published separately (not yet).
+
+on:
+  push:
+    branches: [main]
+    paths: [manifest.json]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release: x.y.z-beta.N from main, or x.y.z from a hotfix/ branch"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Decide version and channel
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f manifest.json ]; then
+            echo "::error::No manifest.json: nothing to release before the scaffold."
+            exit 1
+          fi
+
+          if [ "$EVENT" = "push" ]; then
+            version=$(jq -r .version manifest.json)
+          else
+            version="$INPUT_VERSION"
+          fi
+
+          if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
+
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$prerelease" = "true" ] && [ "$REF" != "refs/heads/main" ]; then
+              echo "::error::Pre-releases are cut from main; this run is on $REF."
+              exit 1
+            fi
+            if [ "$prerelease" = "false" ] && [[ "$REF" != refs/heads/hotfix/* ]]; then
+              echo "::error::A stable version is released by merging its version-bump PR into main; by hand only from a hotfix/ branch."
+              exit 1
+            fi
+          fi
+
+          node .github/scripts/check-versions.mjs --release "$version"
+
+          skip=false
+          if gh api "repos/$REPO/git/ref/tags/$version" --silent 2>/dev/null; then
+            if [ "$EVENT" = "push" ]; then
+              # manifest.json changed without a new version (e.g. minAppVersion).
+              echo "::notice::Tag '$version' already exists; nothing to release."
+              skip=true
+            else
+              echo "::error::Tag '$version' already exists; pick the next number."
+              exit 1
+            fi
+          fi
+
+          {
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "skip=$skip"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release $version (pre-release: $prerelease, skip: $skip)"
+
+  ci:
+    name: CI
+    needs: plan
+    if: needs.plan.outputs.skip == 'false'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: release
+    needs: [plan, ci]
+    if: needs.plan.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # tag and release
+      id-token: write # attestation signing
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Build
+        run: |
+          npm ci
+          npm run build:release
+
+      - name: Collect release assets
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          cp dist/main.js release-assets/main.js
+          # The built manifest carries the released version (for a pre-release, only here).
+          jq --arg v "$VERSION" '.version = $v' manifest.json > release-assets/manifest.json
+          if [ -f styles.css ]; then cp styles.css release-assets/styles.css; fi
+          ls -l release-assets
+
+      - name: Attest release assets
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-assets/*
+
+      - name: Tag and create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          git tag "$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/$VERSION"
+
+          if [ "$PRERELEASE" = "true" ]; then
+            channel=(--prerelease)
+          else
+            channel=(--draft)
+          fi
+
+          # Notes from the PRs since the previous release, grouped by .github/release.yml.
+          gh release create "$VERSION" \
+            --verify-tag \
+            --title "$VERSION" \
+            --generate-notes \
+            "${channel[@]}" \
+            release-assets/*

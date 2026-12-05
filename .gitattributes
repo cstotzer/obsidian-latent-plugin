@@ -1,0 +1,8 @@
+# LF everywhere, so tests and fixtures behave the same on Windows, macOS and Linux.
+* text=auto eol=lf
+
+# Binary files (models, fixtures) are never touched.
+*.onnx binary
+*.bin binary
+*.wasm binary
+*.png binary
