@@ -1,0 +1,76 @@
+schema: spec-driven
+
+githubCopilot:
+  cloudAgent: false
+
+# Constraints an agent cannot infer from the code. Codebase facts live in AGENTS.md / CLAUDE.md.
+context: |
+  Product: Latent, an Obsidian plugin (desktop and mobile) that keeps a semantic index of the vault
+  and offers it through a stable, versioned API to other plugins (first consumer: Copilot Agents),
+  plus an MCP endpoint (desktop) and a simple query view. Goals, requirements and build order live
+  in the product spec, kept outside this repo; the prompt that starts a change carries what the
+  change needs from it.
+
+  Capabilities: specs live in openspec/specs/<capability>/ and use exactly these names:
+  plugin-settings, diagnostics-logging, index-scope, embedding-model, vault-index, retrieval,
+  public-api, mcp-endpoint, query-view.
+  Do not invent new capability names; a new capability needs the maintainer to add it to this list first.
+
+  Constraints:
+  - The public API (api.v1 and the obsidian-latent types package) is a contract with other plugins.
+    Within a major version it only grows: no rename, removal, retyping or change of meaning or default.
+    Every change to it is named in the proposal and shows in the checked-in API report.
+  - The API, the MCP endpoint and the query view expose only paths, headings, line ranges, snippets,
+    scores and metadata; never chunk ids, vectors, storage keys or model internals.
+  - Content excluded by the user's inclusion/exclusion rules is never read, embedded, stored, returned
+    or served, by any surface. Exclusion wins over inclusion.
+  - Must run on Windows, macOS, Linux, iOS and Android. Node and Electron APIs (http, fs, crypto,
+    child_process, electron) are desktop only and are loaded only behind Platform.isDesktop.
+  - Embeddings run on the device (transformers.js). No cloud embedding provider in v1.
+  - The model download must work behind company proxies that inspect TLS (OS proxy and certificate
+    store) and from a copied offline model folder.
+  - The plugin never writes, renames or deletes notes.
+  - The MCP endpoint is off by default, binds to 127.0.0.1, and requires a bearer token; the token and
+    note content never appear in logs.
+
+  Artifacts are written in English.
+
+rules:
+  proposal:
+    - Name the affected capabilities, using the capability names listed above
+    - State what is out of scope
+    - Say whether the change adds or changes settings (plugin-settings), log output (diagnostics-logging) or the public API (public-api); for the API, list each added call, option, field or event and confirm it is additive
+    - Name the known gaps the change fixes, partly fixes or finds, with their new status (the prompt names the gaps already known). The known-gaps register is kept outside this repo and updated after the merge. Archived changes are never edited
+  specs:
+    - Describe user-visible behaviour (for public-api, behaviour visible to calling plugins), not implementation details
+    - Every requirement uses SHALL or MUST and has at least one WHEN/THEN scenario
+    - Settings a capability owns are specified with name, allowed values and default
+    - Say how a requirement behaves on mobile when it differs from desktop
+  design:
+    - Follow the target architecture in docs/architecture.md - domain logic in src/core with ports, outside systems in src/adapters, Obsidian UI in src/ui, the API surface in src/api; name the folders and ports a change adds or uses
+    - Consider existing well-maintained libraries first and name the ones chosen or rejected, with the reason
+    - Call out platform differences (desktop vs mobile, Windows/macOS/Linux)
+    - A decision that affects more than one capability or constrains future changes becomes an ADR in docs/adr/ (copy docs/adr/template.md, next number, status Proposed); design.md links to it instead of repeating it. Only the maintainer accepts an ADR
+    - Check existing ADRs in docs/adr/ and do not contradict an accepted ADR; supersede it with a new ADR instead
+    - Name the log points the change adds, changes or removes - source (capability name), level, what is logged, and what must be redacted. State "no log points" when there are none
+  tasks:
+    - Every task group ends with npm test, npm run lint, npm run typecheck and npm run build:release passing
+    - Tests use the node:test harness in tests/; each new requirement gets at least one test where it can be tested without Obsidian
+    - A change to the public API updates the API report and runs the conformance suite against every backend
+    - Add a task to update docs/architecture.md when the change alters structure, and AGENTS.md when commands, pitfalls or workflow change
+    - Do not bump versions in manifest.json or package.json; releases are separate
+    - Manual checks are written so an agent can run them in the dev vault (see AGENTS.md, Manual checks); state the exact steps and expected result, and mark only what truly needs a human as "(human)"; checks on a phone are marked "(human, mobile)"
+    - Each log point the design names gets a test (recording log fake - source, level, text, redaction) where it can be tested without Obsidian
+
+operations:
+  apply:
+    guidance:
+      - Run npm test after each task group and report failures before continuing
+      - Do not change the public API beyond what the proposal lists
+  archive:
+    guidance:
+      - Run the OpenSpec verify workflow (openspec-verify-change) on the change first, and run it again after every fix
+      - Archive only when verify reports no critical issues and every warning is either fixed or accepted by the human
+      - The agent may fix critical issues and warnings on its own; it must not accept a warning without fixing it. Ask the human instead, and record each accepted warning with its reason in tasks.md
+      - Checks verify reports as Not verified are listed in the summary; they do not count as passed
+      - Before archiving, check that tasks.md lists the known gaps this change fixed, partly fixed or found, with their status. Never edit an archived change
