@@ -29,6 +29,7 @@ Known gaps: the register is empty. This change finds two (proposal.md, Known gap
 ## 4. Manual check in the dev vault
 
 - [ ] 4.1 Plugin loads on desktop, against `/Users/chrigu/Projects/data-engineering-wiki-latent` only. Steps: `npm run build` (copies into `<vault>/.obsidian/plugins/latent/`); start the dev instance from Copilot Agents' folder: `DEV_OBSIDIAN_VAULT=/Users/chrigu/Projects/data-engineering-wiki-latent npm --prefix ~/Projects/obsidian-github-copilot-integration run dev:obsidian -- start` (if a dev instance already runs with another vault, do not stop it: stop and report; if the vault is open in the normal Obsidian, ask Christoph to close it); turn Latent on under Settings → Community plugins in the dev instance; `npm --prefix ~/Projects/obsidian-github-copilot-integration run dev:obsidian -- reload`; `browser_evaluate` (read only) `!!app.plugins.plugins.latent` returns `true`; `browser_take_screenshot` to `.ui-checks/scaffold-loaded.png`; `browser_console_messages` shows no error from Latent; `dev:obsidian -- stop`. Expected: Latent listed and enabled, loaded, no errors. Record the result here.
+- [x] 4.2 (verify) `docs/architecture.md`'s layer table matches ADR 0001 and `eslint.config.mjs`: `src/adapters/desktop/` may import `electron`, and `src/main.ts` may import everything except static imports of Node built-ins and `electron`. Verify `npm test`, `npm run lint` pass.
 
 ## Workflow follow-up
 

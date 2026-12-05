@@ -33,10 +33,10 @@ Hexagonal, like Copilot Agents (its ADR 0011). **Exists:** ESLint enforces the i
 | `src/core/` | Domain: scope rules, chunking, ranking and fusion, filters, index model, sync logic, settings sections, ports | nothing outside `src/core/` (no Obsidian, no Node, no transformers.js) |
 | `src/adapters/obsidian/` | Vault, metadata cache, `requestUrl`, plugin data, events | `obsidian`, `src/core/` |
 | `src/adapters/embedding/` | Worker host and worker (transformers.js), model cache | `@huggingface/transformers`, `src/core/` |
-| `src/adapters/desktop/` | MCP HTTP server, file log sink, other Node/Electron code; loaded only behind `Platform.isDesktop` | Node built-ins, `@modelcontextprotocol/sdk`, `src/core/` |
+| `src/adapters/desktop/` | MCP HTTP server, file log sink, other Node/Electron code; loaded only behind `Platform.isDesktop` | Node built-ins, `electron`, `@modelcontextprotocol/sdk`, `src/core/` |
 | `src/api/` | The public API object (`api.v1`), envelopes, errors, events; maps core results to the contract types | `src/core/`, `packages/obsidian-latent` types |
 | `src/ui/` | Settings tab, query view, status bar | `obsidian`, `src/api/` (the query view uses only the public API), `src/core/` |
-| `src/main.ts` | Wiring | everything |
+| `src/main.ts` | Wiring | everything, except static imports of Node built-ins and `electron` (the desktop adapter is loaded lazily) |
 | `packages/obsidian-latent/` | The npm types package: contract types, `getAPI`, `whenReady`, `isLatentError`, the fake (`createFakeLatent`) and the conformance suite | nothing from `src/` |
 
 Which folders exist today: `src/main.ts` (an empty plugin: `onload` and `onunload` do nothing) and `packages/obsidian-latent/src/index.ts` (private skeleton, no exports; an npm workspace, so one `package-lock.json` covers both). The other `src/` folders get no placeholder: the lint blocks match by glob and apply as soon as a file appears.
