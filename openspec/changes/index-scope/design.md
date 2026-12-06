@@ -13,33 +13,33 @@ Obsidian (checked in the installed app, `obsidian-1.15.1.asar`, see Evidence):
 
 ## Goals / Non-Goals
 
-**Goals:** one scope decision in core over a facts port; four rule kinds with the semantics of pick 3; Obsidian's "Excluded files" honoured by default; the "Index scope" group with plain text boxes, invalid lines shown and kept, the count; two property allowlists stored and exposed; a scope-changed event; log points; ADR 0004 (Proposed); docs.
+**Goals:** one scope decision in core over a facts port; four rule kinds with the semantics of pick 3; Obsidian's "Excluded files" honoured by default; the "Index scope" group with plain text boxes, invalid lines shown and kept, the count; two property allowlists stored and exposed; a scope-changed event; log points; ADR 0004 (Accepted 2026-12-07); docs.
 
 **Non-Goals:** any index, reacting to single-note metadata changes, a periodic resync (L5, L6); search filters, the API's `excluded` error, the types package (L7, L9); a structured rule editor, a list of excluded notes, per-rule counts, rule import/export; non-Markdown files.
 
 ## Accepted picks
 
-Christoph accepted these eleven picks on 2026-12-06 ("Christoph, 2026-12-06, index-scope BRIEF thread": typed "5 - text box. GO" at 23:06:41Z on the picks in cmsg_01JFeYtwwdns7gBVg3jASaW5UJN9yqUKUb5LMYmFnqb1ZE). Where a fact behind a pick no longer holds, the row says so; the decision that follows from it is **Proposed** below, not accepted.
+Christoph accepted these eleven picks on 2026-12-06 ("Christoph, 2026-12-06, index-scope BRIEF thread": typed "5 - text box. GO" at 23:06:41Z on the picks in cmsg_01JFeYtwwdns7gBVg3jASaW5UJN9yqUKUb5LMYmFnqb1ZE). Where a fact behind a pick no longer holds, the row says so; the decision that follows from it was Proposed at PROPOSE and accepted by Christoph on 2026-12-07 at gate P (rows 2 and 4).
 
 | # | Pick | Where it lands |
 |---|---|---|
 | 1 | One change (rules, "Excluded files", group, allowlists), 12 to 13 tasks, split the allowlists off above 15; a pure decision in core over `NoteFacts` and a "scope changed" event; the index's reaction is L5/L6's | 12 tasks, no split; D1, D6 |
-| 2 | `picomatch` 4.0.4, pinned exactly, through `posix`, in core; `minimatch` 11 and an own glob rejected. **Fact changed:** 4.0.4 is no longer the latest (4.0.5 to 4.0.7 since, 4.0.7 on 2026-08-24), and 4.0.4 to 4.0.7 all have a ReDoS on repeated extglob patterns (VulnCheck advisory "picomatch through 4.0.7"; measured below) | D2 (Proposed: 4.0.7 with `noextglob`) |
+| 2 | `picomatch` 4.0.4, pinned exactly, through `posix`, in core; `minimatch` 11 and an own glob rejected. **Fact changed:** 4.0.4 is no longer the latest (4.0.5 to 4.0.7 since, 4.0.7 on 2026-08-24), and 4.0.4 to 4.0.7 all have a ReDoS on repeated extglob patterns (VulnCheck advisory "picomatch through 4.0.7"; measured below) | D2 (accepted by Christoph on 2026-12-07, index-scope gate P: 4.0.7 with `noextglob`, extended patterns and a leading `!` refused) |
 | 3 | Folder (prefix at folder boundaries, case-sensitive), glob, tag (case-insensitive, with or without `#`, nested), property (exists / equals / list contains); `.md` only; empty include list includes all; exclusion wins | D3, D4 |
-| 4 | "Excluded files" toggle, on by default; `isUserIgnored`, else `getConfig('userIgnoreFilters')` with Obsidian's semantics; typed defensively; missing API logged once. **Fact changed:** Obsidian does fire an (undocumented) event, `vault.on('config-changed', key)`, so "read live, L6 resyncs" is not the only way | D5 (Proposed: listen to `config-changed` where it exists; fail closed, Q4) |
+| 4 | "Excluded files" toggle, on by default; `isUserIgnored`, else `getConfig('userIgnoreFilters')` with Obsidian's semantics; typed defensively; missing API logged once. **Fact changed:** Obsidian does fire an (undocumented) event, `vault.on('config-changed', key)`, so "read live, L6 resyncs" is not the only way | D5 (accepted by Christoph on 2026-12-07, index-scope gate P: fail closed, listen to `config-changed` where it exists) |
 | 5 | Plain text boxes, one rule per line with a kind prefix; invalid lines shown with number and reason and not used; save on `change` (blur); stored structured; live count, recomputed on save | D3, D7, D8 |
 | 6 | "Indexed properties" and "Returnable properties": names, empty, case-insensitive, independent; stored, validated, exposed from core | D1, D7 |
 | 7 | Section `indexScope`, group "Index scope" at order 200, no migration, same rows everywhere | D7 |
 | 8 | Logging under `index-scope`: info counts, warn invalid rules by kind and line (never value), warn once for a missing API, debug values; never per-note decisions or paths at info/warn | D9 |
-| 9 | ADR 0004, Proposed: "Index scope is decided in one place" | [ADR 0004](../../../docs/adr/0004-index-scope-is-decided-in-one-place.md) |
+| 9 | ADR 0004, Proposed: "Index scope is decided in one place" | [ADR 0004](../../../docs/adr/0004-index-scope-is-decided-in-one-place.md), **Accepted** by Christoph on 2026-12-07 (index-scope gate P) |
 | 10 | Version `0.2.0` → `0.3.0` at ARCHIVE | D10, task 5.2 |
 | 11 | Beta `0.3.0-beta.1` from the branch at ARCHIVE, before the bump | D10, task 5.2 |
 
 ## Decisions
 
-Status: **D1 to D10 are Proposed** (gate P). They carry out the accepted picks; the choices the brief left open (Q1 to Q7) and the two picks whose facts changed (2, 4) are marked in each decision.
+Status: **D1 to D10 are accepted** by Christoph on 2026-12-07, index-scope gate P ("go UPDATE-1 with all accepted", 2026-12-06 23:25:12Z): ADR 0004, D2 (picomatch 4.0.7, `noextglob`) and D5 (fail closed) accepted, D1 to D10 with the Q1 to Q7 picks as proposed, D4 with the order changed by UPDATE-1 and D6 with the announcement as worded by UPDATE-1. They carry out the accepted picks; the choices the brief left open (Q1 to Q7) and the two picks whose facts changed (2, 4) are marked in each decision.
 
-### D1. Folders, ports and the core shapes (Q6, Q7) — Proposed
+### D1. Folders, ports and the core shapes (Q6, Q7) — accepted by Christoph on 2026-12-07, index-scope gate P
 
 New folder `src/core/index-scope/`, covered by the existing `src/core/**` lint block (no new block, no new fixture: `tests/fixtures/architecture/src/core/nested/` already proves a nested core folder; the brief's "needs its lint block" applies to new top-level folders only, AGENTS.md "Typed lint needs a tsconfig").
 
@@ -69,7 +69,7 @@ export type Decision =
 
 `reason` exists for L5/L6 and tests only; it is never logged per note (D9). `IndexScope.properties()` returns `{ indexed: ReadonlySet<string>, returnable: ReadonlySet<string> }` of lower-cased names, plus `isIndexed(name)` and `isReturnable(name)` (case-insensitive), for L5 and L7/L9.
 
-### D2. Glob matching: `picomatch` 4.0.7, `posix`, `noextglob` (Q2; pick 2's fact changed) — Proposed
+### D2. Glob matching: `picomatch` 4.0.7, `posix`, `noextglob` (Q2; pick 2's fact changed) — accepted by Christoph on 2026-12-07, index-scope gate P
 
 `picomatch` 4.0.4 to 4.0.7 have a ReDoS on single-branch repeated extglob patterns (VulnCheck, "picomatch through 4.0.7"): measured here, `+(*a)` against `"a" × 28 + "b"` takes **16.3 s** in 4.0.7 (1.0 s at 24 characters in both 4.0.4 and 4.0.7). A rule is typed by the user and run against every note path on every count, so one such line would freeze Obsidian. Therefore:
 
@@ -81,7 +81,7 @@ export type Decision =
 
 Bundle: picomatch 4.0.7 through `posix` with these options, esbuild `--minify --format=cjs --target=es2018`: **23,937 bytes** (8,632 gzip). `tests/bundle.test.cjs` check 3 (loads where only `obsidian` can be required) holds because the `process` use is guarded and `posix.js` never calls it; `no-restricted-globals` lints only `src/`.
 
-### D3. The rule line syntax and how it round-trips (Q1) — Proposed
+### D3. The rule line syntax and how it round-trips (Q1) — accepted by Christoph on 2026-12-07, index-scope gate P
 
 A line is `kind ":" value`. The kind is one of `folder`, `glob`, `tag`, `property`, in any case, with spaces around it allowed; the value is everything after the **first** `:`, trimmed, so a value may hold spaces, `:` and `=` (`folder: Meeting notes: 2026`).
 
@@ -98,16 +98,19 @@ A line is `kind ":" value`. The kind is one of `folder`, `glob`, `tag`, `propert
 - **Shown back** as `kind: value` per entry (`tag: #secret`, `property: name = value`, invalid entries as their text), in stored order. So `Folder:  Private/ ` becomes `folder: Private` after the box is left; this is the only rewrite.
 - `parseRuleLines(text)` returns `{ lines: StoredRuleLine[], issues: { line: number, reason: RuleIssue }[] }` with line numbers counted in the text as typed (blank lines counted), so the message matches what the user sees until the box is redrawn.
 
-### D4. The decision (Q3, Q7) — Proposed
+### D4. The decision (Q3, Q7) — accepted by Christoph on 2026-12-07, index-scope gate P (order as changed by UPDATE-1)
 
-`compileScope(settings)` turns the two lists into matchers once per save (globs compiled once); `decide(facts, compiled, excluded)` is pure:
+`compileScope(settings)` turns the two lists into matchers once per save (globs compiled once); `decide(facts, compiled, excluded)` is pure. `pending` means exactly "the answer depends on metadata not read yet", so it is checked before any step that would need that metadata:
 
 1. Not `.md` (case-insensitive extension) → `not-markdown`.
 2. Toggle on: `excluded === 'unavailable'` → `obsidian-unavailable`; `excluded === true` → `excluded-by-obsidian`.
-3. Any exclude rule matches → `excluded`. Include rules present and none matches → `not-included`.
-4. `facts === null` (metadata not read) and a tag or property rule exists in either list → `pending` (spec "A note whose metadata is not read yet…"); path-only rules decide without metadata.
+3. A path rule (folder, glob) in "Exclude rules" matches → `excluded`.
+4. Include rules present, none of the path include rules matches, and no tag or property include rule exists → `not-included` (no metadata can bring the note in).
+5. `facts === null` (metadata not read) and a tag or property rule exists in either list → `pending` (spec "A note whose metadata is not read yet…"); path-only rules decide without metadata (steps 3 and 4).
+6. A tag or property exclude rule matches → `excluded`.
+7. Include rules present and none matches → `not-included`.
 
-Exclusion is checked before inclusion, and a `pending` note is never in scope, so an unknown never leaks into scope.
+Exclusion is checked before inclusion, and a `pending` note is never in scope, so an unknown never leaks into scope. Examples: include `tag: x` with unread metadata → `pending` (not `not-included`), so the count's "not decided yet" and L6's diff (D6) can tell "not yet known" from "left scope"; include `folder: P` and exclude `tag: s` with unread metadata: `Q/a.md` → `not-included` (step 4: no path include rule matches and no tag or property include rule exists; an exclude rule can never bring a note in), `P/a.md` → `pending` (step 5: the exclude tag rule may still apply).
 
 - **Folder:** `path === folder` never matches (a note is not a folder); `path.startsWith(folder + '/')`, case-sensitive.
 - **Tag:** both sides lower-cased without `#`; matches when equal or when the note's tag starts with `rule + '/'`.
@@ -115,7 +118,7 @@ Exclusion is checked before inclusion, and a `pending` note is never in scope, s
 - **Property exists:** the key is present, whatever its value, `null` and empty included (Obsidian shows such a property as present).
 - **Property equals (Q3):** values compare as text: the rule value trimmed; the property value by its YAML type as Obsidian's frontmatter gives it: string trimmed; boolean as `true`/`false`; number by `String(n)`, and if the rule value is a number (`Number(value)` finite) the two compare as numbers (`3` = `3.0`); a date is a string in the parsed frontmatter (`2026-01-01`) and compares as text; all text compares case-insensitively (`True` = `true`, so `"true"` and `true` are equal). A list matches when any element matches by the same rule; `null`, a missing key and an object never equal anything. `metadataTypeManager` (undocumented) is not used: the stored YAML value decides, so a note matches the same way whatever type the user assigned the property in Obsidian.
 
-### D5. Obsidian's "Excluded files" (Q4; pick 4's fact changed) — Proposed
+### D5. Obsidian's "Excluded files" (Q4; pick 4's fact changed) — accepted by Christoph on 2026-12-07, index-scope gate P: fail closed
 
 `ObsidianExcludedFiles` (`src/adapters/obsidian/excluded-files.ts`) reads `app.metadataCache` and `app.vault` through a local, defensively typed view (`typeof x?.isUserIgnored === 'function'`), never through `as any` spread around:
 
@@ -129,7 +132,7 @@ Exclusion is checked before inclusion, and a `pending` note is never in scope, s
 
 Not mirrored on purpose: Obsidian's plain entries are case-insensitive prefixes without a folder boundary; Latent's own `folder:` rule is case-sensitive at a folder boundary (pick 3). The README says so. (Finding F1.)
 
-### D6. The service and the event (Q5, Q6) — Proposed
+### D6. The service and the event (Q5, Q6) — accepted by Christoph on 2026-12-07, index-scope gate P; the announcement as worded by UPDATE-1
 
 `IndexScope` (`scope.ts`), one per plugin, created in `main.ts` with the store, the two ports, the logger and `now()`:
 
@@ -139,7 +142,7 @@ Not mirrored on purpose: Obsidian's plain entries are case-insensitive prefixes 
 - **Event** through core's `Emitter`: `changed` with `{ cause: 'rules' | 'obsidian-excluded-files' | 'properties' }`, no values. `rules` covers both lists and the toggle; `properties` covers both allowlists. Emitted after the recompile, once per save (a save that changes rules and a property list emits both). `subscribe(listener)` returns the unsubscribe function.
 - **For L5/L6 (a sentence, not code):** on `rules` or `obsidian-excluded-files`, L6 calls `decide` for every indexed path and every vault note and diffs against the set it holds: notes that left scope are removed from the index, notes that entered are queued; on `properties`, L5 re-embeds only if `indexed` changed and L7/L9 read `returnable` at answer time.
 
-### D7. Settings section and group (Q1, Q5) — Proposed
+### D7. Settings section and group (Q1, Q5) — accepted by Christoph on 2026-12-07, index-scope gate P
 
 Section `indexScope` (`src/core/index-scope/settings.ts`), one line in `main.ts`'s `sections` and `Values`:
 
@@ -160,11 +163,11 @@ Group "Index scope" (`indexScopeTabGroup`, id `index-scope`, **order 200**), `sr
 
 `SettingsContext` gains `indexScope: IndexScopeActions` (`get()`, `setRules(list, lines)`, `setProperties(list, names)`, `count()`, `obsidianExcludedFilesAvailable()`, `subscribe(listener)`), so the group is tested with a fake context (as `tests/embedding-group.test.cjs`).
 
-### D8. Where the count and decisions read metadata — Proposed
+### D8. Where the count and decisions read metadata — accepted by Christoph on 2026-12-07, index-scope gate P
 
 `ObsidianVaultNotes.facts(path)`: `getAbstractFileByPath(path)` must be a `TFile`; `getFileCache(file)` null → `null`; else `{ path, tags: getAllTags(cache) ?? [], frontmatter: cache.frontmatter ?? null }`. `markdownPaths()` is `getMarkdownFiles().map(f => f.path)`. No note content is read: tags and frontmatter come from Obsidian's cache, which Obsidian builds for every note anyway.
 
-### D9. Log points — Proposed
+### D9. Log points — accepted by Christoph on 2026-12-07, index-scope gate P
 
 | Source | Level | When | What | Redacted / never |
 |---|---|---|---|---|
@@ -178,7 +181,7 @@ Group "Index scope" (`indexScopeTabGroup`, id `index-scope`, **order 200**), `sr
 
 No per-note decision is logged at any level, and no path at info or warn. The keys used in details (`list`, `line`, `reason`, counts) are not on the redaction list, so the recording-log tests check the texts directly. Note: redaction does not hide rule values at debug; the user sets debug on purpose, and the debug line is the only way to support a "why is this note out of scope" question.
 
-### D10. Version and beta (picks 10, 11) — Proposed (carries the accepted picks)
+### D10. Version and beta (picks 10, 11) — accepted by Christoph on 2026-12-07, index-scope gate P (carries the accepted picks)
 
 ARCHIVE, after the archive and before the draft PR: push `feat/index-scope`, check `git ls-remote --tags origin '0.3.0-beta.*'`, `gh workflow run release.yml --ref feat/index-scope -f version=0.3.0-beta.1` (next free N), report it; then bump `package.json`, `package-lock.json`, `manifest.json` to `0.3.0` and add `"0.3.0": "1.15.1"` to `versions.json` as the last commit. `AGENTS.md` and `docs/ci-and-releases.md` already state the rule (model-sources); unchanged.
 
@@ -203,6 +206,7 @@ None in behaviour: the same rules, rows and decision on Windows, macOS, Linux, i
 
 - **Undocumented Obsidian APIs** (D5) can change in any update → defensive typing, fail closed, a visible message, a warn once, the AGENTS.md pitfall and a stub test per branch.
 - **Fail closed surprises** a user whose Obsidian lacks the API → the group says why and offers the toggle.
+- **Fail closed is unchecked on mobile**: the three undocumented names were read only in the desktop app; if the phone app lacks both read paths, the phone's scope is empty with the toggle on → the "(human, mobile)" check in task 5.1 checks the count is above 0 and that an Obsidian exclusion on the phone lowers it, on the beta before the PR is marked ready.
 - **Case-sensitive folder rules vs case-insensitive Obsidian entries** may surprise → README; F1.
 - **Invalid lines are stored** (as text) → they never apply, show a reason, and are logged by number only.
 - **A rule with a huge number of lines** costs per note → compiled once per save; the count test guards against regressions.
@@ -225,6 +229,7 @@ None in behaviour: the same rules, rows and decision on Windows, macOS, Linux, i
 | Obsidian "Excluded files" | `grep` in `~/Library/Application Support/obsidian/obsidian-1.15.1.asar` (and the installer's 1.12.4) | `isUserIgnored(path)` over `userIgnoreFilters`; `/…/` → `RegExp(inner,'i')`, else `RegExp('^'+escape,'i')`; bad regex → console error, skipped |
 | Change event | same | `setConfig` → `trigger('config-changed', key)`; metadata cache, search and property manager listen for `userIgnoreFilters` |
 | Typings | `node_modules/obsidian/obsidian.d.ts` 1.16.0 | no `isUserIgnored`, `getConfig` or `config-changed`; `getAllTags`, `getMarkdownFiles`, `addTextArea`, declarative `textarea` present |
+| Excluded files on mobile | not checked | the phone app is a separate build; `isUserIgnored`, `getConfig('userIgnoreFilters')` and `config-changed` were read only in the desktop asar; the "(human, mobile)" check in task 5.1 covers it |
 | Dev-instance check | not run | the asar read above answers what a `browser_evaluate` would; VERIFY's manual checks exercise it live |
 
 ### Requirement → test
@@ -240,7 +245,7 @@ None in behaviour: the same rules, rows and decision on Windows, macOS, Linux, i
 | Rule boxes are saved when they are left | `tests/index-scope-group.test.cjs`: `input` saves nothing; `change` saves; round-trip to `kind: value` |
 | Obsidian's excluded files are honoured | `tests/obsidian-excluded-files.test.cjs` (stub app: `isUserIgnored`; fallback semantics incl. case, prefix, `/…/`, bad regex; `config-changed` only for `userIgnoreFilters`); `tests/index-scope-decide.test.cjs` (toggle off) |
 | No note is in scope when Obsidian's excluded files cannot be read | `tests/obsidian-excluded-files.test.cjs` (unavailable); `tests/index-scope-decide.test.cjs` (fail closed); `tests/index-scope-group.test.cjs` (the line in the group) |
-| Metadata not read yet | `tests/index-scope-decide.test.cjs`: `pending` with tag/property rules, decided by path otherwise |
+| Metadata not read yet | `tests/index-scope-decide.test.cjs`: `pending` with tag/property rules (include `tag: x` → `pending`; include `folder: P` + exclude `tag: s`: `Q/a.md` → `not-included`, `P/a.md` → `pending`), decided by path otherwise; `tests/index-scope-service.test.cjs` (`count().pending`) |
 | The user sees how many notes are in scope | `tests/index-scope-service.test.cjs` (count, pending, 10,000 notes under 1,000 ms); `tests/index-scope-group.test.cjs` (text, thousands separator, pending text, recount after save) |
 | Property allowlists say which properties may be embedded and returned | `tests/index-scope-settings.test.cjs` (defaults, fallbacks); `tests/index-scope-service.test.cjs` (`isIndexed`/`isReturnable`, independent lists, no effect on scope) |
 | Property names are entered as a list | `tests/index-scope-settings.test.cjs` (`parsePropertyNames`); `tests/index-scope-group.test.cjs` (saved on `change`, shown normalised) |

@@ -156,7 +156,7 @@ The settings tab SHALL show the group "Index scope" with, in this order: "Use Ob
 - **THEN** the "Index scope" group shows the same rows as on desktop, and a rule typed into "Exclude rules" is saved when the user leaves the box
 
 ### Requirement: Scope changes are announced
-Latent SHALL announce, to the parts of the plugin that keep or serve notes, every change that may move notes in or out of scope: a saved change of the rules or of "Use Obsidian's excluded files", and a change of Obsidian's "Excluded files". It SHALL announce a saved change of "Indexed properties" or "Returnable properties" separately. The announcement SHALL say what changed and SHALL NOT carry rule values or note paths.
+Latent SHALL announce, to the parts of the plugin that keep or serve notes, each change that may move notes in or out of scope: a saved change of the rules or of "Use Obsidian's excluded files", and, where Obsidian reports it, a change of Obsidian's "Excluded files"; where Obsidian does not report it, the new list SHALL apply at Latent's next decision. A saved change of a property list SHALL be announced separately. An announcement SHALL say what changed, without rule values or note paths.
 
 #### Scenario: A saved rule change
 - **WHEN** the user changes "Exclude rules" and leaves the box
@@ -165,6 +165,11 @@ Latent SHALL announce, to the parts of the plugin that keep or serve notes, ever
 #### Scenario: Typing announces nothing
 - **WHEN** the user types into "Exclude rules" without leaving the box
 - **THEN** no scope change is announced
+
+#### Scenario: Obsidian reports a change of its excluded files
+- **GIVEN** "Use Obsidian's excluded files" is on
+- **WHEN** the user adds a folder to Obsidian's "Excluded files"
+- **THEN** one scope change for Obsidian's excluded files is announced
 
 ### Requirement: Index scope logs counts and invalid rules
 Latent SHALL log with the source `index-scope`: at info, each saved change of the scope settings, with the number of rules per kind in each list, the state of "Use Obsidian's excluded files", the number of notes in scope and the number in all; at warn, each invalid rule (its list, line number and reason) and, once per session, that Obsidian's excluded files cannot be read; at debug, the rule values.

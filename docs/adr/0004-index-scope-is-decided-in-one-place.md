@@ -1,6 +1,6 @@
 # 0004. Index scope is decided in one place
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-07)
 - Date: 2026-12-07
 - Capabilities: index-scope, vault-index, retrieval, public-api, mcp-endpoint, query-view
 

@@ -14,7 +14,7 @@ There is no index yet. This change delivers the decision "is this note in scope?
 - **A settings group "Index scope"** between "Embedding model" and "Diagnostics": a toggle "Use Obsidian's excluded files", two plain text boxes "Include rules" and "Exclude rules" (one rule per line with a kind prefix such as `folder: Private`), each invalid line shown with its line number and reason and not used, the boxes saved when they are left (never per keystroke), a line "312 of 1,204 notes in scope", and two property lists "Indexed properties" and "Returnable properties".
 - **A "scope changed" event** when the rules, the toggle, Obsidian's excluded files or a property list change, for L5 and L6.
 - **Logging** under the new source `index-scope`: counts at info, invalid rules at warn by kind and line number, rule values at debug only; never a per-note decision or a note path at info or warn.
-- **ADR 0004 (Proposed): "Index scope is decided in one place".** Every surface that reads, embeds, stores, returns or serves a note asks this decision.
+- **ADR 0004 (Accepted by Christoph on 2026-12-07, gate P): "Index scope is decided in one place".** Every surface that reads, embeds, stores, returns or serves a note asks this decision.
 - **A new runtime dependency:** `picomatch` (exact version, its `posix` entry, used in core) and `@types/picomatch` (dev).
 - **Docs:** `docs/architecture.md`, `AGENTS.md` (a pitfall "Index scope"), `README.md` (a section "What gets indexed").
 - **Version (Christoph, 2026-12-06):** ARCHIVE cuts the BRAT beta `0.3.0-beta.1` from the branch, then bumps `0.2.0` → `0.3.0` as the last commit before the draft PR.
