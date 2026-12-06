@@ -55,3 +55,18 @@ test('the final notice texts', () => {
   assert.match(message.failedDownloadNotice('Could not download model: x: y. hint'), /^Latent: the embedding model could not be downloaded\. Could not download model/);
   assert.match(message.ELSEWHERE_NOTICE, /another window/);
 });
+
+// --- model-sources: the endpoints and import sentence (design D8) -----------------------------------
+
+const SENTENCE = 'A company mirror can be set under Hugging Face endpoint and Runtime file endpoint, or the model files can be imported from another device (Settings → Latent → Embedding model).';
+
+test('the certificate, host-not-found and blocked hints end with the endpoints and import sentence; the others do not', () => {
+  for (const kind of ['certificate', 'host-not-found', 'blocked']) {
+    assert.ok(message.hintFor(kind).endsWith(` ${SENTENCE}`), kind);
+    assert.equal(message.hintFor(kind).split(SENTENCE).length, 2, `${kind}: once`);
+  }
+  for (const kind of ['proxy-login', 'timeout', 'other']) assert.ok(!message.hintFor(kind).includes('endpoint'), kind);
+  assert.match(message.hintFor('certificate'), /NSS database ~\/\.pki\/nssdb/);
+  assert.match(message.hintFor('host-not-found'), /may be blocked/);
+  assert.match(message.hintFor('blocked'), /Your IT department can allow the hosts listed/);
+});

@@ -16,13 +16,17 @@ export function progressSize(receivedBytes: number, totalBytes: number): string 
   return `${Math.round(receivedBytes / 1000)} of ${formatSize(totalBytes)}`;
 }
 
+/** Appended to the hints of the failures a company network causes (model-sources design D8). */
+const MIRROR_SENTENCE =
+  'A company mirror can be set under Hugging Face endpoint and Runtime file endpoint, or the model files can be imported from another device (Settings → Latent → Embedding model).';
+
 export const HINTS: Record<FailureKind, string> = {
   certificate:
-    "The connection's certificate is not trusted. Behind a company proxy that inspects TLS, the company's root certificate must be in the operating system's certificate store (on Linux: the NSS database ~/.pki/nssdb). Ask your IT department for it.",
+    `The connection's certificate is not trusted. Behind a company proxy that inspects TLS, the company's root certificate must be in the operating system's certificate store (on Linux: the NSS database ~/.pki/nssdb). Ask your IT department for it. ${MIRROR_SENTENCE}`,
   'proxy-login':
     "A proxy asked for a login. Obsidian uses the operating system's proxy settings; sign in to the proxy there or ask your IT department.",
-  'host-not-found': 'The host could not be reached. Check the internet connection; in a company network the host may be blocked.',
-  blocked: 'The host was refused, likely by a network filter. Your IT department can allow the hosts listed.',
+  'host-not-found': `The host could not be reached. Check the internet connection; in a company network the host may be blocked. ${MIRROR_SENTENCE}`,
+  blocked: `The host was refused, likely by a network filter. Your IT department can allow the hosts listed. ${MIRROR_SENTENCE}`,
   timeout: 'The host did not answer in time. Try again later; on a slow or filtered network, ask your IT department.',
   other: "Check the network connection and Latent's log for details.",
 };

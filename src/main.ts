@@ -136,7 +136,7 @@ export default class LatentPlugin extends Plugin {
     await diagnostics.start();
 
     // 4. The embedding model's services (nothing starts and nothing is downloaded yet), then the settings tab.
-    const { downloads, selfTest } = this.createEmbedding(logger);
+    const { downloads, selfTest } = this.createEmbedding(logger, store);
     // One notice follows every download, whoever started it (the settings button or the self-test).
     this.downloadNotice = new DownloadNotice({ downloads, open: (message) => new Notice(message, 0), timers });
     const context: SettingsContext = {
@@ -177,7 +177,7 @@ export default class LatentPlugin extends Plugin {
   }
 
   /** The embedding worker host, the one download service and the self-test (embedding-model); nothing runs until asked. */
-  private createEmbedding(logger: Logger): { downloads: ModelDownloads; selfTest: SelfTest } {
+  private createEmbedding(logger: Logger, store: SettingsStore<Values>): { downloads: ModelDownloads; selfTest: SelfTest } {
     const log = logger.forSource('embedding-model');
     const embedder = new WorkerEmbedder({
       createWorker: createEmbeddingWorker,
@@ -199,6 +199,7 @@ export default class LatentPlugin extends Plugin {
         random: () => Math.random(),
       },
       log,
+      endpoints: () => store.get('embedding'),
     });
     this.downloads = downloads;
     const selfTest = new SelfTest({

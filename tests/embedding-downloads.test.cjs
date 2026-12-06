@@ -28,7 +28,9 @@ const model = { id: 'model', path: 'model.bin', size: bytes.length, sha256: dige
 const entry = { ...DEFAULT_MODEL, files: [model] };
 const TOTAL = bytes.length + RUNTIME_WASM.size;
 
-function setup({ handler, runtimeComplete = true, lock } = {}) {
+const NO_ENDPOINTS = { huggingFaceEndpoint: '', runtimeEndpoint: '' };
+
+function setup({ handler, runtimeComplete = true, lock, endpoints = { ...NO_ENDPOINTS }, entry: entryOverride } = {}) {
   const store = memoryModelStore();
   if (runtimeComplete) store.markComplete(RUNTIME_WASM);
   const timers = fakeTimers();
@@ -36,10 +38,10 @@ function setup({ handler, runtimeComplete = true, lock } = {}) {
   const { log, entries } = recordingLog();
   let t = 0;
   const ports = { fetcher, store, sha256, timers, now: () => (t += 10), random: () => 0.5, ...(lock ? { lock } : {}) };
-  const downloads = new ModelDownloads({ entry, ports, log });
+  const downloads = new ModelDownloads({ entry: entryOverride ?? entry, ports, log, endpoints: () => endpoints });
   const states = [];
   downloads.subscribe((state) => states.push(state));
-  return { downloads, store, timers, fetcher, entries, states };
+  return { downloads, store, timers, fetcher, entries, states, endpoints };
 }
 
 /** Lets timers (retry pauses) run while `promise` is pending. */
@@ -208,4 +210,122 @@ test('a listener that throws does not stop the download; unsubscribe stops the e
   const result = await t.downloads.download();
   assert.equal(result.outcome, 'ready');
   assert.ok(t.entries.some((e) => e.level === 'error' && e.message === 'A download listener failed'));
+});
+
+// --- model-sources: mirror endpoints (design D1, D2, D9) --------------------------------------------
+
+const HF_URL = 'https://huggingface.co/org/model/resolve/abc123/model.bin';
+const hfModel = { ...model, urls: [HF_URL] };
+const hfEntry = { ...DEFAULT_MODEL, files: [hfModel] };
+const MIRROR = 'https://mirror.example.com/artifactory/api/huggingfaceml/hf-remote';
+const MIRROR_URL = `${MIRROR}/org/model/resolve/abc123/model.bin`;
+
+/** Routes by address: `routes` maps an address to a handler. */
+function routed(routes) {
+  const full = serve(bytes);
+  return (url, range, call) => {
+    const route = routes[url];
+    if (!route) throw new Error(`no route for ${url}`);
+    return route === 'serve' ? full(url, range) : route(url, range, call);
+  };
+}
+
+test('with an endpoint the first request goes to the endpoint address; the file is complete and no upstream request is made', async () => {
+  const t = setup({ entry: hfEntry, endpoints: { ...NO_ENDPOINTS, huggingFaceEndpoint: `${MIRROR}/` }, handler: routed({ [MIRROR_URL]: 'serve' }) });
+  const result = await t.downloads.download();
+  assert.equal(result.outcome, 'ready');
+  assert.ok(t.fetcher.calls.every((call) => call.url === MIRROR_URL));
+  assert.equal(t.fetcher.calls.length, 3);
+  const line = t.entries.find((e) => e.message === 'Model file addresses include an endpoint');
+  assert.deepEqual([line.level, line.details[0]], ['info', { file: 'model', host: 'mirror.example.com' }]);
+});
+
+test('the endpoint answers 404: the upstream continues the file after the parts stored', async () => {
+  const full = serve(bytes);
+  const t = setup({
+    entry: hfEntry,
+    endpoints: { ...NO_ENDPOINTS, huggingFaceEndpoint: MIRROR },
+    handler: routed({
+      [MIRROR_URL]: (url, range, call) => (call === 1 ? full(url, range) : status(404)(url)),
+      [HF_URL]: 'serve',
+    }),
+  });
+  const result = await finish(t, t.downloads.download());
+  assert.equal(result.outcome, 'ready');
+  const upstream = t.fetcher.calls.filter((call) => call.url === HF_URL);
+  assert.equal(upstream[0].range.start, CHUNK_SIZE, 'the upstream continues after the stored part');
+  assert.ok(t.store.files.get(hfModel.sha256).equals(bytes));
+  const failed = t.entries.find((e) => e.message === 'Model file download failed on a host');
+  assert.equal(failed.details[0].host, 'mirror.example.com');
+});
+
+test('the endpoint is unreachable: its tries are used up, then the upstream delivers', async () => {
+  const t = setup({
+    entry: hfEntry,
+    endpoints: { ...NO_ENDPOINTS, huggingFaceEndpoint: MIRROR },
+    handler: routed({ [MIRROR_URL]: () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); }, [HF_URL]: 'serve' }),
+  });
+  const result = await finish(t, t.downloads.download());
+  assert.equal(result.outcome, 'ready');
+  assert.equal(t.fetcher.calls.filter((call) => call.url === MIRROR_URL).length, 3, 'three tries on the endpoint');
+  assert.equal(t.fetcher.calls.filter((call) => call.url === HF_URL).length, 3);
+});
+
+test('a stored endpoint with credentials: upstream only, one warning without the value, "u" or "p"', async () => {
+  const endpoints = { ...NO_ENDPOINTS, huggingFaceEndpoint: 'https://uu:pp-secret@mirror.example.com/hf' };
+  const t = setup({ entry: hfEntry, endpoints, handler: routed({ [HF_URL]: 'serve' }) });
+  const result = await t.downloads.download();
+  assert.equal(result.outcome, 'ready');
+  assert.ok(t.fetcher.calls.every((call) => call.url === HF_URL));
+  const warnings = t.entries.filter((e) => e.message === 'Endpoint not used');
+  assert.equal(warnings.length, 1);
+  assert.deepEqual([warnings[0].level, warnings[0].details], ['warn', [{ setting: 'huggingFaceEndpoint', reason: 'credentials' }]]);
+  const logged = JSON.stringify(t.entries);
+  for (const secret of ['uu:', 'pp-secret', 'mirror.example.com/hf']) assert.ok(!logged.includes(secret), secret);
+  assert.ok(!t.entries.some((e) => e.message === 'Model file addresses include an endpoint'));
+});
+
+test('an empty endpoint is silent; each refusal warns once per download', async () => {
+  const quiet = setup({ entry: hfEntry, handler: routed({ [HF_URL]: 'serve' }) });
+  await quiet.downloads.download();
+  assert.ok(!quiet.entries.some((e) => e.message.startsWith('Endpoint') || e.message === 'Model file addresses include an endpoint'));
+  const endpoints = { huggingFaceEndpoint: 'http://a.example', runtimeEndpoint: 'x y' };
+  const t = setup({ entry: hfEntry, endpoints, handler: routed({ [HF_URL]: 'serve' }) });
+  await t.downloads.download();
+  assert.deepEqual(t.entries.filter((e) => e.message === 'Endpoint not used').map((e) => e.details[0]), [
+    { setting: 'huggingFaceEndpoint', reason: 'not-https' },
+    { setting: 'runtimeEndpoint', reason: 'not-an-address' },
+  ]);
+});
+
+test('endpoints changed between two downloads apply to the second only, and the stored parts are kept', async () => {
+  let downloads;
+  const full = serve(bytes);
+  const t = setup({
+    entry: hfEntry,
+    handler: routed({
+      [HF_URL]: (url, range, call) => { if (call === 1) downloads.cancel(); return full(url, range); },
+      [MIRROR_URL]: 'serve',
+    }),
+  });
+  downloads = t.downloads;
+  assert.deepEqual(await t.downloads.download(), { outcome: 'cancelled' });
+  assert.deepEqual(t.fetcher.calls.map((call) => call.url), [HF_URL]);
+  t.endpoints.huggingFaceEndpoint = MIRROR; // applies from the next download
+  const second = await t.downloads.download();
+  assert.equal(second.outcome, 'ready');
+  const mirror = t.fetcher.calls.filter((call) => call.url === MIRROR_URL);
+  assert.equal(mirror[0].range.start, CHUNK_SIZE, 'the stored part is kept; the new first address continues after it');
+});
+
+test('no logged host holds a slash or a question mark', async () => {
+  const t = setup({
+    entry: hfEntry,
+    endpoints: { ...NO_ENDPOINTS, huggingFaceEndpoint: MIRROR },
+    handler: routed({ [MIRROR_URL]: status(404), [HF_URL]: 'serve' }),
+  });
+  await finish(t, t.downloads.download());
+  const hosts = t.entries.flatMap((e) => e.details.map((d) => d && d.host)).filter((host) => typeof host === 'string');
+  assert.ok(hosts.length > 0);
+  for (const host of hosts) assert.ok(!/[/?]/.test(host), host);
 });

@@ -8,6 +8,7 @@ import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';
 import { allFiles, type ModelEntry, type ModelFile } from './catalog';
 import { hintFor } from './download-message';
+import { addressesFor, parseEndpoint, type EndpointSettings } from './endpoints';
 import type { FailureSummary } from './failures';
 import { ensureModelFiles, isModelDownloadFailed, missingFiles, type ModelFilePorts } from './model-files';
 import { CancelSignal } from './retry';
@@ -38,7 +39,12 @@ export interface ModelDownloadsDependencies {
   readonly entry: ModelEntry;
   readonly ports: ModelFilePorts;
   readonly log: Log;
+  /** The endpoint settings, read at the start of each download (a change applies from the next one). */
+  readonly endpoints: () => EndpointSettings;
 }
+
+/** The two endpoint settings, by the setting name the log carries. */
+const ENDPOINT_SETTINGS = ['huggingFaceEndpoint', 'runtimeEndpoint'] as const;
 
 export class ModelDownloads {
   private current: DownloadState = { kind: 'checking' };
@@ -134,7 +140,10 @@ export class ModelDownloads {
       // Complete files count in the progress too, so "42 of 137 MB" means the whole model.
       const completeBytes = usage.complete;
       this.set({ kind: 'downloading', receivedBytes: usage.complete + usage.partial, totalBytes: this.totalBytes, file: missing[0]?.id ?? '' });
+      const endpoints = this.deps.endpoints();
+      this.logEndpoints(endpoints, missing);
       const result = await ensureModelFiles(entry, ports, log, {
+        addressesOf: (file) => addressesFor(file, endpoints).urls,
         signal,
         onProgress: (event) => {
           this.set({ kind: 'downloading', receivedBytes: completeBytes + event.receivedBytes, totalBytes: this.totalBytes, file: event.file.id });
@@ -154,6 +163,19 @@ export class ModelDownloads {
       return { outcome: 'cancelled' };
     } catch (error) {
       return this.failed(error);
+    }
+  }
+
+  /** One warning per refused endpoint (setting and reason, never the value), one line per file an endpoint serves. */
+  private logEndpoints(endpoints: EndpointSettings, missing: readonly ModelFile[]): void {
+    const { log } = this.deps;
+    for (const setting of ENDPOINT_SETTINGS) {
+      const check = parseEndpoint(endpoints[setting]);
+      if (check.kind === 'refused') log.warn('Endpoint not used', { setting, reason: check.reason });
+    }
+    for (const file of missing) {
+      const { endpointHost } = addressesFor(file, endpoints);
+      if (endpointHost !== undefined) log.info('Model file addresses include an endpoint', { file: file.id, host: endpointHost });
     }
   }
 
