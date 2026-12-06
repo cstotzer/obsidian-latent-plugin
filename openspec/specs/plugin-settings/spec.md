@@ -122,11 +122,11 @@ The settings tab SHALL show the settings in one group per capability, each under
 
 #### Scenario: Open the settings tab on desktop
 - **WHEN** the user opens Latent's settings tab on desktop
-- **THEN** it shows the group "Embedding model" with the model's status and its buttons, followed by the group "Diagnostics" with "Log level", "Log-file path" and "Open log folder"
+- **THEN** it shows the group "Embedding model" with the model's status, its buttons and the settings "Hugging Face endpoint" and "Runtime file endpoint", followed by the group "Diagnostics" with "Log level", "Log-file path" and "Open log folder"
 
 #### Scenario: Find a setting through the search
-- **WHEN** the user types "Log level" into Obsidian's settings search
-- **THEN** the results include Latent's "Log level", and choosing it shows the setting in Latent's tab
+- **WHEN** the user types "Log level" or "endpoint" into Obsidian's settings search
+- **THEN** the results include Latent's matching settings, and choosing one shows the setting in Latent's tab
 
 ### Requirement: Settings that apply to one platform are shown only there
 A setting or button that only works on desktop or only on mobile SHALL be shown, and found by the settings search, only on that platform. Its stored value SHALL be kept on the other platform.
@@ -146,7 +146,7 @@ In the settings tab, at most one button per group SHALL use the call-to-action s
 
 #### Scenario: Embedding model buttons
 - **WHEN** the user opens the "Embedding model" group
-- **THEN** "Download" uses the call-to-action style, "Cancel" the default style, and "Remove" the warning style with a confirmation dialog whose confirm button also uses the warning style
+- **THEN** "Download" uses the call-to-action style, "Import files…" and "Cancel" the default style, and "Remove" the warning style with a confirmation dialog whose confirm button also uses the warning style
 
 ### Requirement: Settings problems are logged
 The plugin SHALL log, with the source `plugin-settings`: at warn, data from a newer version (both version numbers), data that cannot be read (the reason, never the file's content), and each setting that fell back to its default (its name, never its value); at info, a migration that ran (from and to version); at error, a save that failed (the reason).
