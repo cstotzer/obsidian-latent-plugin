@@ -359,3 +359,21 @@ test('a download through the plugin asks the stored endpoint first, read when th
     obsidianStub.requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
   }
 });
+
+// --- index-scope ------------------------------------------------------------------------------------
+
+test('the index scope keys are stored by the tab without a new settings version; nothing is written at load', async () => {
+  const { tabs, saved, plugin } = await loadPlugin({});
+  assert.deepEqual(saved, [], 'loading writes nothing');
+  assert.equal(tabs[0].getControlValue('useObsidianExcludedFiles'), true);
+  await tabs[0].setControlValue('useObsidianExcludedFiles', false);
+  const last = saved[saved.length - 1];
+  assert.equal(last.settingsVersion, 1, 'a new setting with a default needs no migration');
+  assert.equal(last.useObsidianExcludedFiles, false);
+  assert.deepEqual(last.includeRules, []);
+  assert.deepEqual(last.excludeRules, []);
+  assert.deepEqual(last.indexedProperties, []);
+  assert.deepEqual(last.returnableProperties, []);
+  plugin.onunload();
+  await plugin.diagnostics.close();
+});

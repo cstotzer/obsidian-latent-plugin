@@ -23,6 +23,7 @@ import {
 } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
+import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
 import type { LogSink } from './core/ports/log-sink';
 import { DEFAULT_MODEL } from './core/embedding/catalog';
 import { ModelDownloads } from './core/embedding/downloads';
@@ -45,10 +46,12 @@ declare const __LATENT_EMBEDDING_WORKER__: string;
 interface Values {
   diagnostics: DiagnosticsSettings;
   embedding: EmbeddingSettings;
+  indexScope: IndexScopeSettings;
 }
 const sections: SectionList<Values> = {
   diagnostics: diagnosticsSection,
   embedding: embeddingSection,
+  indexScope: indexScopeSection,
 };
 
 /** The groups of the settings tab; a capability adds one line here. */

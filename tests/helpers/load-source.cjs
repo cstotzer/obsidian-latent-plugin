@@ -24,7 +24,7 @@ function loadFile(file, mocks, cache) {
   if (cache.has(file)) return cache.get(file).exports;
   const source = fs.readFileSync(file, 'utf8');
   const compiled = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
   }).outputText;
   const moduleStub = { exports: {} };
   cache.set(file, moduleStub);
