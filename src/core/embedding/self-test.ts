@@ -7,13 +7,11 @@
 import type { Log } from '../diagnostics/logger';
 import type { Embedder } from '../ports/embedder';
 import type { ModelEntry } from './catalog';
-import { ensureModelFiles, missingFiles, type ModelFilePorts } from './model-files';
+import type { ModelDownloads } from './downloads';
 import type { ThreadReason } from './threads';
 import { benchmarkTexts, FIXTURE_QUERIES, FIXTURE_SECTIONS } from './self-test-fixture';
 import {
   ALREADY_RUNNING,
-  downloadFinishedNotice,
-  downloadStartedNotice,
   failedNotice,
   resultNotice,
   type SelfTestStep,
@@ -37,7 +35,10 @@ export interface PlatformFacts {
 
 export interface SelfTestDependencies {
   readonly entry: ModelEntry;
-  readonly files: ModelFilePorts;
+  /** The one download of the plugin: the self-test waits for it and shows no notice of its own for it. */
+  readonly downloads: ModelDownloads;
+  /** Milliseconds since some fixed point; a clock for durations. */
+  readonly now: () => number;
   readonly embedder: Embedder;
   readonly log: Log;
   readonly notice: (message: string) => void;
@@ -48,7 +49,10 @@ export interface SelfTestResult {
   readonly platform: string;
   readonly downloaded: boolean;
   readonly downloadMs: number;
+  /** The load time; the first load's when `alreadyLoaded`. */
   readonly loadMs: number;
+  /** The model was loaded already in this session; `loadMs` is the time of its first load. */
+  readonly alreadyLoaded: boolean;
   readonly coldBatchMs: number;
   /** The mean of the warm batches. */
   readonly warmBatchMs: number;
@@ -88,6 +92,8 @@ async function inStep<T>(step: SelfTestStep, work: () => Promise<T>): Promise<T>
 
 export class SelfTest {
   private running = false;
+  /** How long the load that ran in this session took (its wall-clock time), for a later "already loaded". */
+  private firstLoadMs: number | null = null;
 
   constructor(private readonly deps: SelfTestDependencies) {}
 
@@ -109,6 +115,7 @@ export class SelfTest {
         downloaded: result.downloaded,
         downloadMs: result.downloadMs,
         loadMs: result.loadMs,
+        alreadyLoaded: result.alreadyLoaded,
         coldBatchMs: result.coldBatchMs,
         warmBatchMs: result.warmBatchMs,
         msPerSection: result.msPerSection,
@@ -128,6 +135,7 @@ export class SelfTest {
           threads: result.threads,
           threadReason: result.threadReason,
           loadMs: result.loadMs,
+          alreadyLoaded: result.alreadyLoaded,
           sectionsPerSecond: result.sectionsPerSecond,
           sectionsPerSecond128: result.sectionsPerSecond128,
           smokeHits: result.smokeHits,
@@ -148,23 +156,27 @@ export class SelfTest {
   }
 
   private async measure(): Promise<SelfTestResult> {
-    const { entry, files, embedder, notice } = this.deps;
-    const now = files.now;
+    const { entry, downloads, embedder, now } = this.deps;
 
-    // 1. Download what is missing.
-    const missing = await inStep('download', () => missingFiles(entry, files.store));
-    let downloadMs = 0;
-    if (missing.length > 0) {
-      notice(downloadStartedNotice(missing.reduce((sum, file) => sum + file.size, 0)));
-      const downloaded = await inStep('download', () => ensureModelFiles(entry, files, this.deps.log));
-      downloadMs = downloaded.ms;
-      notice(downloadFinishedNotice(downloadMs));
-    }
+    // 1. Download what is missing, through the one download of the plugin (its notice shows the progress).
+    const download = await inStep('download', async () => {
+      const result = await downloads.download();
+      if (result.outcome === 'cancelled') throw new Error('the download was cancelled');
+      if (result.outcome === 'elsewhere') {
+        throw new Error('the model is being downloaded in another window; run the test again when it is done');
+      }
+      if (result.outcome === 'failed') throw new Error(result.message);
+      return result;
+    });
+    const downloadMs = download.ms;
 
-    // 2. Load the model.
+    // 2. Load the model. A second load of a loaded model answers at once: report the first load's time.
     const loadStarted = now();
     const loaded = await inStep('load', () => embedder.load(entry));
-    const loadMs = now() - loadStarted;
+    const measuredMs = now() - loadStarted;
+    const alreadyLoaded = loaded.alreadyLoaded === true;
+    if (!alreadyLoaded) this.firstLoadMs = measuredMs;
+    const loadMs = alreadyLoaded ? (this.firstLoadMs ?? loaded.ms) : measuredMs;
 
     // 3. Speed: 4 batches of 8 texts of at least 256 tokens, cut at 256 (the go measure), then the
     // same texts cut at 128 (information only).
@@ -190,9 +202,10 @@ export class SelfTest {
 
     return {
       platform: this.deps.facts().platform,
-      downloaded: missing.length > 0,
+      downloaded: download.downloaded.length > 0,
       downloadMs,
       loadMs,
+      alreadyLoaded,
       coldBatchMs,
       warmBatchMs,
       msPerSection,
@@ -212,9 +225,9 @@ export class SelfTest {
   private async timeBatches(texts: string[], maxTokens: number): Promise<number[]> {
     const batchMs: number[] = [];
     for (let batch = 0; batch < BATCH_COUNT; batch++) {
-      const started = this.deps.files.now();
+      const started = this.deps.now();
       await inStep('benchmark', () => this.deps.embedder.embed(texts.slice(batch * BATCH_SIZE, (batch + 1) * BATCH_SIZE), { maxTokens }));
-      batchMs.push(this.deps.files.now() - started);
+      batchMs.push(this.deps.now() - started);
     }
     return batchMs;
   }

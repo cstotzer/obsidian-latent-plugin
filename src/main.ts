@@ -8,6 +8,7 @@
 import { FileSystemAdapter, Notice, Platform, Plugin } from 'obsidian';
 import { IdbModelStore } from './adapters/embedding/idb-model-store';
 import { NobleSha256Factory } from './adapters/embedding/sha256';
+import { WebDownloadLock } from './adapters/embedding/download-lock';
 import { WorkerEmbedder, type WorkerLike } from './adapters/embedding/worker-host';
 import { copyLog } from './adapters/obsidian/copy-log';
 import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
@@ -23,6 +24,7 @@ import {
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import type { LogSink } from './core/ports/log-sink';
 import { DEFAULT_MODEL } from './core/embedding/catalog';
+import { ModelDownloads } from './core/embedding/downloads';
 import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
@@ -75,6 +77,7 @@ function createEmbeddingWorker(): WorkerLike {
 export default class LatentPlugin extends Plugin {
   private diagnostics: DiagnosticsService | null = null;
   private embedder: WorkerEmbedder | null = null;
+  private downloads: ModelDownloads | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -154,6 +157,7 @@ export default class LatentPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.downloads?.dispose();
     this.embedder?.dispose();
     // Obsidian does not wait for this: closing starts writing the pending lines.
     void this.diagnostics?.close();
@@ -169,15 +173,25 @@ export default class LatentPlugin extends Plugin {
       log,
     });
     this.embedder = embedder;
-    const selfTest = new SelfTest({
+    const now = (): number => performance.now();
+    const downloads = new ModelDownloads({
       entry: DEFAULT_MODEL,
-      files: {
+      ports: {
         fetcher: new RequestUrlFetcher(),
         store: new IdbModelStore({ log, storage: navigator.storage }),
         sha256: new NobleSha256Factory(),
         timers,
-        now: () => performance.now(),
+        now,
+        lock: new WebDownloadLock(navigator.locks, log),
+        random: () => Math.random(),
       },
+      log,
+    });
+    this.downloads = downloads;
+    const selfTest = new SelfTest({
+      entry: DEFAULT_MODEL,
+      downloads,
+      now,
       embedder,
       log,
       notice: (message) => {

@@ -62,7 +62,7 @@ export class WorkerEmbedder implements Embedder {
 
   load(entry: ModelEntry): Promise<LoadInfo> {
     if (this.disposed) return Promise.reject(new EmbeddingUnloaded('the plugin unloaded'));
-    if (this.loaded?.entryId === entry.id) return Promise.resolve(this.loaded.info);
+    if (this.loaded?.entryId === entry.id) return Promise.resolve({ ...this.loaded.info, alreadyLoaded: true });
     if (this.loading?.entryId === entry.id) return this.loading.promise;
     const promise = this.send<LoadInfo>('load', { type: 'load', id: this.nextId++, model: entry, wasm: RUNTIME_WASM }, LOAD_LIMIT_MS);
     const loading = { entryId: entry.id, promise };

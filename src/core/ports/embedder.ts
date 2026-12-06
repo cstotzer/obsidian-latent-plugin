@@ -10,6 +10,8 @@ export interface LoadInfo {
   readonly dimensions: number;
   /** How many WebAssembly threads the worker runs, and why (embedding-threads D3). */
   readonly threads: ThreadInfo;
+  /** True when the model was already loaded and this call returned the first load's numbers (`ms` is the first load's). */
+  readonly alreadyLoaded?: boolean;
 }
 
 export interface EmbedOptions {
