@@ -204,3 +204,22 @@ test('a state event re-evaluates the rows (refreshDomState)', () => {
   for (const listener of model.listeners) listener({ kind: 'ready', storedBytes: 1 });
   assert.equal(tab.refreshes, before + 1);
 });
+
+// --- index-scope --------------------------------------------------------------------------------
+
+test('the five index scope keys are read and saved through the indexScope section; an invalid type is ignored', async () => {
+  const { tab, store } = makeTab();
+  assert.equal(tab.getControlValue('useObsidianExcludedFiles'), true);
+  assert.deepEqual(tab.getControlValue('includeRules'), []);
+  assert.deepEqual(tab.getControlValue('indexedProperties'), []);
+  await tab.setControlValue('useObsidianExcludedFiles', false);
+  assert.equal(store.get('indexScope').useObsidianExcludedFiles, false);
+  assert.equal(store.storage.data.useObsidianExcludedFiles, false);
+  await tab.setControlValue('useObsidianExcludedFiles', 'yes');
+  assert.equal(store.get('indexScope').useObsidianExcludedFiles, false, 'a value of the wrong type is ignored');
+  await tab.setControlValue('returnableProperties', ['Status', 'status', 'owner']);
+  assert.deepEqual(store.get('indexScope').returnableProperties, ['Status', 'owner']);
+  await tab.setControlValue('excludeRules', [{ kind: 'folder', value: 'Private' }]);
+  assert.deepEqual(store.storage.data.excludeRules, [{ kind: 'folder', value: 'Private' }]);
+  assert.equal(store.storage.data.settingsVersion, 1);
+});

@@ -17,7 +17,8 @@ export interface ExcludedFilesApp {
 }
 
 export interface ExcludedFilesOptions {
-  readonly app: ExcludedFilesApp;
+  /** Obsidian's `App`; read only through `ExcludedFilesApp`'s defensive view. */
+  readonly app: object;
   /** Registers the change event so that it ends on unload (`plugin.registerEvent`). */
   readonly register: (ref: EventRef) => void;
   readonly log: Log;
@@ -32,7 +33,10 @@ export class ObsidianExcludedFiles implements ExcludedFiles {
   private compiledKey: string | null = null;
   private compiled: RegExp[] = [];
 
+  private readonly app: ExcludedFilesApp;
+
   constructor(private readonly options: ExcludedFilesOptions) {
+    this.app = options.app;
     this.subscribeToObsidian();
   }
 
@@ -68,13 +72,13 @@ export class ObsidianExcludedFiles implements ExcludedFiles {
   }
 
   private isUserIgnored(): ((path: string) => unknown) | null {
-    const cache = this.options.app.metadataCache;
+    const cache = this.app.metadataCache;
     if (!cache || typeof cache.isUserIgnored !== 'function') return null;
     return (path) => (cache.isUserIgnored as (path: string) => unknown).call(cache, path);
   }
 
   private getConfig(): ((key: string) => unknown) | null {
-    const vault = this.options.app.vault;
+    const vault = this.app.vault;
     if (!vault || typeof vault.getConfig !== 'function') return null;
     return (key) => (vault.getConfig as (key: string) => unknown).call(vault, key);
   }
@@ -102,7 +106,7 @@ export class ObsidianExcludedFiles implements ExcludedFiles {
   }
 
   private subscribeToObsidian(): void {
-    const vault = this.options.app.vault;
+    const vault = this.app.vault;
     if (!vault || typeof vault.on !== 'function') return;
     const on = vault.on as (name: string, callback: (key?: unknown) => void) => EventRef;
     const ref = on.call(vault, 'config-changed', (key) => {

@@ -7,6 +7,8 @@ class Plugin {
   }
   onload() {}
   onunload() {}
+  // Events registered through the plugin end with it in Obsidian; the stub keeps them in `events`.
+  registerEvent(ref) { (this.events ??= []).push(ref); }
 }
 
 // The settings tab: records how often the tab was re-rendered (`update`) or its visible and

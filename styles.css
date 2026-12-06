@@ -7,3 +7,21 @@
   color: var(--text-error);
   margin-top: var(--size-4-1);
 }
+
+/* The rule boxes of "Index scope": one rule per line, in a fixed-width font. */
+.latent-rule-box {
+  font-family: var(--font-monospace);
+  width: 100%;
+  min-width: 18em;
+}
+
+/* The invalid lines under a rule box, "Line 2: …", one per line. */
+.latent-rule-issues:empty {
+  display: none;
+}
+
+.latent-rule-issues {
+  color: var(--text-error);
+  margin-top: var(--size-4-1);
+  white-space: pre-line;
+}
