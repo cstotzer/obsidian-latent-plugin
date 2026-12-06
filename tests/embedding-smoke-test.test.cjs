@@ -166,7 +166,6 @@ test('notices: download start with the size, finish, failure with step and reaso
   assert.equal(message.downloadFinishedNotice(12_345), 'Latent: the embedding model is downloaded (12.3 s).');
   assert.equal(message.failedNotice('load', 'the embedding worker stopped: out of memory'), 'Latent: the embedding test failed at the load step: the embedding worker stopped: out of memory');
   assert.equal(message.ALREADY_RUNNING, 'A test of the embedding model is already running.');
-  assert.equal(message.formatSize(12_860), '13 KB');
 });
 
 test('the result notice: numbers and "go criteria are met", or each missed criterion', () => {

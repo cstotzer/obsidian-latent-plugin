@@ -1,17 +1,13 @@
 // The texts of the embedding self-test's notices (embedding-model "The user can test the embedding
 // model"). Plain functions, so the wording is tested without Obsidian.
 
+import { formatSize } from './download-message';
 import type { GoVerdict } from './smoke-test';
 import type { ThreadReason } from './threads';
 
 export type SelfTestStep = 'download' | 'load' | 'benchmark' | 'smoke test';
 
 export const ALREADY_RUNNING = 'A test of the embedding model is already running.';
-
-/** Decimal megabytes, as Hugging Face and the file manager show them. */
-export function formatSize(bytes: number): string {
-  return bytes >= 1_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
-}
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
