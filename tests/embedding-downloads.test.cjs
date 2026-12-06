@@ -329,3 +329,148 @@ test('no logged host holds a slash or a question mark', async () => {
   assert.ok(hosts.length > 0);
   for (const host of hosts) assert.ok(!/[/?]/.test(host), host);
 });
+
+// --- model-sources: the import as a mode of the service (design D4) ---------------------------------
+
+const { fakeImportFile } = require('./helpers/fake-import-file.cjs');
+
+const other = crypto.randomBytes(300);
+const otherFile = { id: 'other', path: 'other.bin', size: other.length, sha256: digest(other), urls: ['https://two.example/other.bin'] };
+const twoEntry = { ...DEFAULT_MODEL, files: [model, otherFile] };
+const TWO_TOTAL = bytes.length + other.length + RUNTIME_WASM.size;
+
+function importSetup(options = {}) {
+  const handler = options.handler ?? ((url, range) => (url === otherFile.urls[0] ? serve(other)(url, range) : serve(bytes)(url, range)));
+  return setup({ ...options, handler, entry: twoEntry });
+}
+
+test('an import: importing states with the whole model as total, the complete files plus the bytes imported so far, then missing (partly) or ready', async () => {
+  const t = importSetup();
+  const result = await t.downloads.importFiles([fakeImportFile('m.bin', bytes)]);
+  assert.equal(result.outcome, 'partial');
+  assert.deepEqual(result.missing, ['other']);
+  assert.deepEqual(result.imported.map((f) => f.id), ['model']);
+  const base = RUNTIME_WASM.size;
+  assert.deepEqual(t.states.map((s) => [s.kind, s.receivedBytes ?? s.storedBytes]), [
+    ['importing', base],
+    ['importing', base],
+    ['importing', base + CHUNK_SIZE],
+    ['importing', base + CHUNK_SIZE * 2],
+    ['importing', base + bytes.length],
+    ['missing', base + bytes.length],
+  ]);
+  assert.ok(t.states.filter((s) => s.kind === 'importing').every((s) => s.totalBytes === TWO_TOTAL));
+  assert.equal(t.fetcher.calls.length, 0, 'no request');
+  const done = await t.downloads.importFiles([fakeImportFile('o.bin', other)]);
+  assert.equal(done.outcome, 'ready');
+  assert.deepEqual(t.downloads.state(), { kind: 'ready', storedBytes: TWO_TOTAL });
+});
+
+test('a candidate whose checksum does not match takes its bytes back off when it is discarded', async () => {
+  const t = importSetup();
+  const wrong = Buffer.from(other);
+  wrong[3] ^= 1;
+  const result = await t.downloads.importFiles([fakeImportFile('bad.bin', wrong)]);
+  assert.deepEqual(result.unmatched, [{ name: 'bad.bin', size: other.length }]);
+  const received = t.states.filter((s) => s.kind === 'importing').map((s) => s.receivedBytes - RUNTIME_WASM.size);
+  assert.deepEqual(received, [0, 0, other.length, 0]);
+  assert.deepEqual(t.downloads.state().kind, 'missing');
+});
+
+test('an import result is told to the listeners before its final state', async () => {
+  const t = importSetup();
+  const order = [];
+  t.downloads.subscribeImport((result) => order.push(['result', result.outcome]));
+  t.downloads.subscribe((state) => { if (state.kind !== 'importing') order.push(['state', state.kind]); });
+  await t.downloads.importFiles([fakeImportFile('m.bin', bytes)]);
+  assert.deepEqual(order, [['result', 'partial'], ['state', 'missing']]);
+});
+
+test('an import is refused while a download runs: nothing is read, the debug line says so', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const full = serve(bytes);
+  const t = importSetup({ handler: async (url, range) => { await gate; return full(url, range); } });
+  const running = t.downloads.download();
+  const copy = fakeImportFile('m.bin', bytes);
+  assert.deepEqual(await t.downloads.importFiles([copy]), { outcome: 'refused' });
+  assert.equal(copy.reads.length, 0);
+  assert.ok(t.entries.some((e) => e.level === 'debug' && e.message === 'Model import refused'));
+  release();
+  t.fetcher.calls.length = 0;
+  await finish(t, running).catch(() => undefined);
+});
+
+test('a second import while one runs is refused too; remove and refresh leave a running import alone', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const t = importSetup();
+  const slow = fakeImportFile('m.bin', bytes, { onRead: () => gate });
+  const first = t.downloads.importFiles([slow]);
+  await settle();
+  assert.deepEqual(await t.downloads.importFiles([fakeImportFile('x', other)]), { outcome: 'refused' });
+  assert.equal(await t.downloads.remove(), false);
+  const before = t.states.length;
+  await t.downloads.refresh();
+  assert.equal(t.states.length, before);
+  release();
+  assert.equal((await first).outcome, 'partial');
+});
+
+test('a download during an import waits for it, then fetches only what is still missing', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const t = importSetup();
+  const slow = fakeImportFile('m.bin', bytes, { onRead: (n) => (n === 1 ? gate : undefined) });
+  const importing = t.downloads.importFiles([slow]);
+  await settle();
+  const download = t.downloads.download();
+  const joined = t.downloads.download();
+  assert.equal(download, joined, 'a second ask joins the waiting download');
+  await settle();
+  assert.equal(t.fetcher.calls.length, 0, 'nothing is fetched while the import runs');
+  release();
+  assert.equal((await importing).outcome, 'partial');
+  const result = await download;
+  assert.equal(result.outcome, 'ready');
+  assert.deepEqual(result.downloaded.map((f) => f.id), ['other']);
+  assert.deepEqual(t.fetcher.calls.map((c) => c.url), [otherFile.urls[0]], 'only the missing file is requested');
+  assert.deepEqual(t.downloads.state(), { kind: 'ready', storedBytes: TWO_TOTAL });
+});
+
+test('cancel stops an import after the slice in flight: the file in progress is not stored, the state is missing', async () => {
+  let downloads;
+  const t = importSetup();
+  downloads = t.downloads;
+  const copy = fakeImportFile('m.bin', bytes, { onRead: (n) => { if (n === 1) downloads.cancel(); } });
+  const result = await t.downloads.importFiles([copy]);
+  assert.equal(result.outcome, 'cancelled');
+  assert.equal(copy.reads.length, 1);
+  assert.ok(!t.store.files.has(model.sha256));
+  assert.deepEqual(t.downloads.state(), { kind: 'missing', storedBytes: RUNTIME_WASM.size, totalBytes: TWO_TOTAL });
+  assert.equal(t.downloads.isDownloading, false);
+});
+
+test('a file held by another window: the state says elsewhere', async () => {
+  const lock = { tryAcquire: async (name) => (name === lockName(model) ? null : () => undefined) };
+  const t = importSetup({ lock });
+  t.store.markComplete(otherFile);
+  const result = await t.downloads.importFiles([fakeImportFile('m.bin', bytes)]);
+  assert.equal(result.outcome, 'elsewhere');
+  assert.deepEqual(t.downloads.state(), { kind: 'elsewhere', file: 'model', storedBytes: RUNTIME_WASM.size + other.length });
+});
+
+test('a cache that cannot be written ends the import as a failed state with its own message', async () => {
+  const t = importSetup();
+  t.store.failAppendAt = 0;
+  const result = await t.downloads.importFiles([fakeImportFile('m.bin', bytes)]);
+  assert.equal(result.outcome, 'failed');
+  assert.match(result.message, /^Could not import the model files: could not write to the cache: QuotaExceededError\./);
+  assert.equal(t.downloads.state().kind, 'failed');
+});
+
+test('after dispose an import is refused', async () => {
+  const t = importSetup();
+  t.downloads.dispose();
+  assert.deepEqual(await t.downloads.importFiles([fakeImportFile('m.bin', bytes)]), { outcome: 'refused' });
+});

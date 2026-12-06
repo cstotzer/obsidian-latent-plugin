@@ -2,7 +2,7 @@
 // each failure kind, the failure message and the final texts of the progress notice. Plain
 // functions, so the wording is tested without Obsidian.
 
-import type { DownloadState } from './downloads';
+import type { DownloadState, ImportRunResult } from './downloads';
 import type { FailureKind, FailureSummary } from './failures';
 
 /** Decimal megabytes, as Hugging Face and the file manager show them. */
@@ -60,6 +60,38 @@ export function failedDownloadNotice(message: string): string {
   return `Latent: the embedding model could not be downloaded. ${message}`;
 }
 
+/** The notice while an import runs. */
+export function importProgressNotice(receivedBytes: number, totalBytes: number): string {
+  return `Latent: importing the embedding model, ${progressSize(receivedBytes, totalBytes)}`;
+}
+
+/** "Not part of the model: notes.zip (2 MB), model.onnx (98 MB)." (name and size), or '' when nothing was left out. */
+export function unmatchedText(unmatched: readonly { readonly name: string; readonly size: number }[]): string {
+  if (unmatched.length === 0) return '';
+  return `Not part of the model: ${unmatched.map((file) => `${file.name} (${formatSize(file.size)})`).join(', ')}.`;
+}
+
+/** The final text of the notice when an import ends; null for a refused import (nothing ran). */
+export function importOutcomeNotice(result: ImportRunResult): string | null {
+  if (result.outcome === 'refused') return null;
+  if (result.outcome === 'failed') return `Latent: the model files could not be imported. ${result.message}`;
+  const extra = unmatchedText(result.unmatched);
+  const tail = extra === '' ? '' : ` ${extra}`;
+  switch (result.outcome) {
+    case 'ready':
+      return `Latent: the model files were imported and the model is ready.${tail}`;
+    case 'partial': {
+      const count = result.imported.length;
+      const head = count === 0 ? 'no model file was imported' : `${count} ${count === 1 ? 'file' : 'files'} imported`;
+      return `Latent: ${head}; still missing: ${result.missing.join(', ')}.${tail}`;
+    }
+    case 'cancelled':
+      return `Latent: the import was cancelled.${tail}`;
+    case 'elsewhere':
+      return `Latent: the rest of the embedding model is being downloaded in another window.${tail}`;
+  }
+}
+
 export const ELSEWHERE_NOTICE = 'Latent: the embedding model is being downloaded in another window.';
 
 /** "Storage used" text: "0 MB" for nothing, else the size. */
@@ -73,6 +105,7 @@ export function storedBytesOf(state: DownloadState): number | null {
     case 'checking':
       return null;
     case 'downloading':
+    case 'importing':
       return state.receivedBytes;
     default:
       return state.storedBytes;
@@ -88,6 +121,8 @@ export function statusText(state: DownloadState): string {
       return state.storedBytes > 0 ? `Partly downloaded (${progressSize(state.storedBytes, state.totalBytes)})` : 'Not downloaded';
     case 'downloading':
       return `Downloading: ${progressSize(state.receivedBytes, state.totalBytes)}`;
+    case 'importing':
+      return `Importing: ${progressSize(state.receivedBytes, state.totalBytes)}`;
     case 'ready':
       return 'Ready';
     case 'failed':

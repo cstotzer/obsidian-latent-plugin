@@ -70,3 +70,36 @@ test('the certificate, host-not-found and blocked hints end with the endpoints a
   assert.match(message.hintFor('host-not-found'), /may be blocked/);
   assert.match(message.hintFor('blocked'), /Your IT department can allow the hosts listed/);
 });
+
+// --- model-sources: the import texts (design D5) ----------------------------------------------------
+
+const done = (over) => ({ outcome: 'ready', imported: [], skipped: [], unmatched: [], ms: 1, missing: [], ...over });
+
+test('the import status and notice: "Importing: 42 of 137 MB"', () => {
+  const state = { kind: 'importing', receivedBytes: 42_000_000, totalBytes: 137_438_683, file: 'model' };
+  assert.equal(message.statusText(state), 'Importing: 42 of 137 MB');
+  assert.equal(message.storedBytesOf(state), 42_000_000);
+  assert.equal(message.importProgressNotice(42_000_000, 137_438_683), 'Latent: importing the embedding model, 42 of 137 MB');
+});
+
+test('the final import texts: ready, partly there with the missing files, cancelled, elsewhere, failed, refused', () => {
+  assert.equal(message.importOutcomeNotice(done({ imported: [{}, {}] })), 'Latent: the model files were imported and the model is ready.');
+  assert.equal(message.importOutcomeNotice(done({ outcome: 'partial', imported: [{}, {}, {}], missing: ['tokenizer', 'runtime'] })), 'Latent: 3 files imported; still missing: tokenizer, runtime.');
+  assert.equal(message.importOutcomeNotice(done({ outcome: 'partial', imported: [{}], missing: ['runtime'] })), 'Latent: 1 file imported; still missing: runtime.');
+  assert.equal(message.importOutcomeNotice(done({ outcome: 'partial', missing: ['model'] })), 'Latent: no model file was imported; still missing: model.');
+  assert.equal(message.importOutcomeNotice(done({ outcome: 'cancelled' })), 'Latent: the import was cancelled.');
+  assert.match(message.importOutcomeNotice(done({ outcome: 'elsewhere' })), /being downloaded in another window/);
+  assert.equal(message.importOutcomeNotice({ outcome: 'failed', message: 'Could not import the model files: x.' }), 'Latent: the model files could not be imported. Could not import the model files: x.');
+  assert.equal(message.importOutcomeNotice({ outcome: 'refused' }), null);
+});
+
+test('files that matched nothing are listed with name and size after the outcome', () => {
+  const unmatched = [{ name: 'notes.zip', size: 2_000_000 }, { name: 'model.onnx', size: 98_000_000 }];
+  assert.equal(message.unmatchedText(unmatched), 'Not part of the model: notes.zip (2 MB), model.onnx (98 MB).');
+  assert.equal(message.unmatchedText([]), '');
+  assert.equal(
+    message.importOutcomeNotice(done({ unmatched })),
+    'Latent: the model files were imported and the model is ready. Not part of the model: notes.zip (2 MB), model.onnx (98 MB).',
+  );
+  assert.match(message.importOutcomeNotice(done({ outcome: 'partial', missing: ['x'], unmatched })), /still missing: x\. Not part of the model: notes\.zip/);
+});
