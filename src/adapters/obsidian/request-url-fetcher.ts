@@ -37,7 +37,10 @@ export class RequestUrlFetcher implements RangeFetcher {
     const response = await requestUrl({
       url,
       method: 'GET',
-      headers: range ? { Range: `bytes=${range.start}-${range.end}` } : {},
+      // Byte ranges count bytes of the stored file. On iOS, requestUrl advertises compression, and
+      // jsDelivr then answers with its brotli copy of the whole file and a Content-Range in
+      // compressed bytes; `identity` asks for the file as pinned.
+      headers: range ? { Range: `bytes=${range.start}-${range.end}`, 'Accept-Encoding': 'identity' } : {},
       throw: false,
     });
     const contentRange = parseContentRange(headerValue(response.headers, 'content-range'));

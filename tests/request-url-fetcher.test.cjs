@@ -17,7 +17,7 @@ const bytes = (n) => new Uint8Array(n).fill(7).buffer;
 test('a 206 with a Content-Range: sends Range and throw: false, returns the parsed range', async () => {
   requestUrl.respond = () => ({ status: 206, headers: { 'Content-Range': 'bytes 0-99/1000' }, arrayBuffer: bytes(100) });
   const response = await new RequestUrlFetcher().fetch('https://host.example/file.bin', { start: 0, end: 99 });
-  assert.deepEqual(requestUrl.calls, [{ url: 'https://host.example/file.bin', method: 'GET', headers: { Range: 'bytes=0-99' }, throw: false }]);
+  assert.deepEqual(requestUrl.calls, [{ url: 'https://host.example/file.bin', method: 'GET', headers: { Range: 'bytes=0-99', 'Accept-Encoding': 'identity' }, throw: false }]);
   assert.equal(response.status, 206);
   assert.equal(response.body.byteLength, 100);
   assert.deepEqual(response.contentRange, { start: 0, end: 99, total: 1000 });
@@ -38,9 +38,14 @@ test('a 200 (the host ignored the range): the whole body, no Content-Range', asy
   assert.equal('contentRange' in response, false);
 });
 
-test('without a range no Range header is sent', async () => {
+test('without a range neither Range nor Accept-Encoding is sent', async () => {
   await new RequestUrlFetcher().fetch('https://h.example/x');
   assert.deepEqual(requestUrl.calls[0].headers, {});
+});
+
+test('a range request asks for identity encoding (iOS would otherwise get a compressed copy with compressed byte offsets)', async () => {
+  await new RequestUrlFetcher().fetch('https://h.example/x', { start: 10, end: 19 });
+  assert.deepEqual(requestUrl.calls[0].headers, { Range: 'bytes=10-19', 'Accept-Encoding': 'identity' });
 });
 
 test('an error status is returned, not thrown', async () => {
