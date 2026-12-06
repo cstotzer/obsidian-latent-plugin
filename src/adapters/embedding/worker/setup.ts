@@ -5,8 +5,8 @@
 // and every other fetch is refused and logged (ADR 0003).
 
 import type { ModelEntry, ModelFile } from '../../../core/embedding/catalog';
-import type { ThreadChoice, ThreadFacts } from '../../../core/embedding/threads';
-import type { LogLevelName } from '../protocol';
+import { chooseThreads, type ThreadChoice, type ThreadFacts, type ThreadInfo } from '../../../core/embedding/threads';
+import type { LogLevelName, WorkerMessage } from '../protocol';
 
 /** Where the worker reads complete files: the IndexedDB read side. */
 export interface BlobSource {
@@ -160,6 +160,65 @@ export function threadFacts(scope: ThreadScope, validate: (bytes: Uint8Array<Arr
     sharedArrayBuffer,
     threadsProbe: sharedArrayBuffer && probeThreads(scope, validate),
     crossOriginIsolated: scope.crossOriginIsolated,
+  };
+}
+
+/** The choice and the facts it rests on. With `forceOne` (the host's retry) nothing is probed or chosen: one thread, `runtime-fallback`. */
+export function decideThreads(scope: ThreadScope, validate: (bytes: Uint8Array<ArrayBuffer>) => boolean, forceOne: boolean): { choice: ThreadChoice; info: ThreadInfo } {
+  const facts = forceOne
+    ? { hardwareConcurrency: scope.navigator?.hardwareConcurrency, sharedArrayBuffer: typeof scope.SharedArrayBuffer === 'function', threadsProbe: false, crossOriginIsolated: scope.crossOriginIsolated }
+    : threadFacts(scope, validate);
+  const choice: ThreadChoice = forceOne ? { threads: 1, reason: 'runtime-fallback' } : chooseThreads(facts);
+  return {
+    choice,
+    info: { count: choice.threads, reason: choice.reason, hardwareConcurrency: facts.hardwareConcurrency, sharedArrayBuffer: facts.sharedArrayBuffer, crossOriginIsolated: facts.crossOriginIsolated },
+  };
+}
+
+export const THREAD_FALLBACK_MESSAGE = 'Embedding threads fell back to one thread';
+
+/** An error that names the thread start: the host retries a load that fails with it (design D4). */
+export class ThreadStartError extends Error {
+  constructor(cause: unknown) {
+    super(`the embedding threads could not start: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = 'ThreadStartFailed';
+  }
+}
+
+/**
+ * Runs the model load (`run`) and reads `numThreads` back: when Latent asked for several threads and
+ * ONNX Runtime fell back to one, the reason becomes `runtime-fallback` and a warn is posted. A failed
+ * load with several threads fails with a `ThreadStartError`.
+ */
+export async function loadWithThreads(env: RuntimeEnv, choice: ThreadChoice, post: Post, run: () => Promise<void>): Promise<ThreadChoice> {
+  try {
+    await run();
+  } catch (error) {
+    throw choice.threads > 1 ? new ThreadStartError(error) : error;
+  }
+  if (choice.threads > 1 && (env.backends.onnx.wasm?.numThreads ?? 1) <= 1) {
+    post({ type: 'log', level: 'warn', message: THREAD_FALLBACK_MESSAGE, details: { reason: 'runtime-fallback' } });
+    return { threads: 1, reason: 'runtime-fallback' };
+  }
+  return choice;
+}
+
+/** The `failed` answer for an error; a thread start failure carries the flag the host retries on. */
+export function failureMessage(id: number, error: unknown): Extract<WorkerMessage, { type: 'failed' }> {
+  const failure = error instanceof Error ? error : new Error(String(error));
+  const base = { type: 'failed' as const, id, name: failure.name, message: failure.message };
+  return failure instanceof ThreadStartError ? { ...base, threadStart: true } : base;
+}
+
+/** A function that makes the worker's one glue Blob URL (once), allows it through `fetch` and returns it. */
+export function glueUrlMaker(gate: GlueGate, createUrl: () => string): () => string {
+  let url: string | null = null;
+  return () => {
+    if (url === null) {
+      url = createUrl();
+      gate.allowGlue(url);
+    }
+    return url;
   };
 }
 

@@ -2,11 +2,14 @@
 // background worker. The adapter is src/adapters/embedding/worker-host.ts.
 
 import type { ModelEntry } from '../embedding/catalog';
+import type { ThreadInfo } from '../embedding/threads';
 
 export interface LoadInfo {
   /** Time to load the model in the worker, in milliseconds. */
   readonly ms: number;
   readonly dimensions: number;
+  /** How many WebAssembly threads the worker runs, and why (embedding-threads D3). */
+  readonly threads: ThreadInfo;
 }
 
 export interface EmbedOptions {

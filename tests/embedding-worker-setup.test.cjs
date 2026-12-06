@@ -284,3 +284,76 @@ test('forwardConsole: warn and error post log messages with the first line, cut 
   assert.equal(fake.info, info);
   assert.equal(fake.debug, debug);
 });
+
+// --- worker wiring (embedding-threads design D3, D4, D7) -------------------------------------
+
+test('decideThreads: gathers the facts, chooses, and reports both', () => {
+  const channel = class { port1 = { postMessage: () => undefined }; };
+  const scope = { SharedArrayBuffer, MessageChannel: channel, navigator: { hardwareConcurrency: 12 }, crossOriginIsolated: false };
+  const { choice, info } = setup.decideThreads(scope, () => true, false);
+  assert.deepEqual({ ...choice }, { threads: 4, reason: 'threads' });
+  assert.deepEqual({ ...info }, { count: 4, reason: 'threads', hardwareConcurrency: 12, sharedArrayBuffer: true, crossOriginIsolated: false });
+  const phone = setup.decideThreads({ navigator: { hardwareConcurrency: 6 } }, () => true, false);
+  assert.deepEqual({ ...phone.choice }, { threads: 1, reason: 'no-shared-array-buffer' });
+});
+
+test('decideThreads with the threads: 1 flag skips the probe and the choice: one thread, runtime-fallback', () => {
+  let validated = false;
+  const scope = { SharedArrayBuffer, navigator: { hardwareConcurrency: 12 } };
+  const { choice, info } = setup.decideThreads(scope, () => { validated = true; return true; }, true);
+  assert.equal(validated, false);
+  assert.deepEqual({ ...choice }, { threads: 1, reason: 'runtime-fallback' });
+  assert.equal(info.count, 1);
+  assert.equal(info.reason, 'runtime-fallback');
+});
+
+test('loadWithThreads: numThreads stays what was asked: the choice comes back and nothing is posted', async () => {
+  const env = freshEnv();
+  env.backends.onnx.wasm.numThreads = 4;
+  const posted = [];
+  const result = await setup.loadWithThreads(env, { threads: 4, reason: 'threads' }, (m) => posted.push(m), async () => undefined);
+  assert.deepEqual({ ...result }, { threads: 4, reason: 'threads' });
+  assert.deepEqual(posted, []);
+});
+
+test('loadWithThreads reads numThreads back: ONNX Runtime fell back to one, so runtime-fallback and a warn', async () => {
+  const env = freshEnv();
+  const posted = [];
+  const result = await setup.loadWithThreads(env, { threads: 4, reason: 'threads' }, (m) => posted.push(m), async () => { env.backends.onnx.wasm.numThreads = 1; });
+  assert.deepEqual({ ...result }, { threads: 1, reason: 'runtime-fallback' });
+  assert.deepEqual(posted, [{ type: 'log', level: 'warn', message: 'Embedding threads fell back to one thread', details: { reason: 'runtime-fallback' } }]);
+});
+
+test('loadWithThreads with one thread asked: no read-back warning, the choice is kept', async () => {
+  const env = freshEnv();
+  env.backends.onnx.wasm.numThreads = 1;
+  const posted = [];
+  const result = await setup.loadWithThreads(env, { threads: 1, reason: 'one-core' }, (m) => posted.push(m), async () => undefined);
+  assert.deepEqual({ ...result }, { threads: 1, reason: 'one-core' });
+  assert.deepEqual(posted, []);
+});
+
+test('a failed threaded load fails with an error that names the thread start; the failed answer carries the flag', async () => {
+  const run = async () => { throw new Error('cannot determine the script source URL.'); };
+  const error = await setup.loadWithThreads(freshEnv(), { threads: 4, reason: 'threads' }, () => undefined, run).catch((e) => e);
+  assert.match(error.message, /the embedding threads could not start: cannot determine the script source URL\./);
+  assert.deepEqual(setup.failureMessage(7, error), { type: 'failed', id: 7, name: 'ThreadStartFailed', message: error.message, threadStart: true });
+});
+
+test('a failed one-thread load keeps its own error and its failed answer has no thread flag', async () => {
+  const cause = new TypeError('the model file is broken');
+  const error = await setup.loadWithThreads(freshEnv(), { threads: 1, reason: 'one-core' }, () => undefined, async () => { throw cause; }).catch((e) => e);
+  assert.equal(error, cause);
+  assert.deepEqual(setup.failureMessage(8, error), { type: 'failed', id: 8, name: 'TypeError', message: 'the model file is broken' });
+  assert.deepEqual(setup.failureMessage(9, 'text'), { type: 'failed', id: 9, name: 'Error', message: 'text' });
+});
+
+test('glueUrlMaker makes one URL, allows it through fetch once, and returns the same one again', () => {
+  const allowed = [];
+  let made = 0;
+  const make = setup.glueUrlMaker({ allowGlue: (url) => allowed.push(url) }, () => `blob:x/${++made}`);
+  assert.equal(make(), 'blob:x/1');
+  assert.equal(make(), 'blob:x/1');
+  assert.deepEqual(allowed, ['blob:x/1']);
+  assert.equal(made, 1);
+});

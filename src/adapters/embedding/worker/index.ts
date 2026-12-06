@@ -6,7 +6,19 @@
 import { env, pipeline, type FeatureExtractionPipeline } from '@huggingface/transformers';
 import { IdbModelStore } from '../idb-model-store';
 import type { HostMessage, WorkerMessage } from '../protocol';
-import { assertSimd, configureRuntime, provideWasm, countTokens, setTokenCap, type RuntimeEnv } from './setup';
+import {
+  assertSimd,
+  configureRuntime,
+  countTokens,
+  decideThreads,
+  failureMessage,
+  forwardConsole,
+  glueUrlMaker,
+  loadWithThreads,
+  provideWasm,
+  setTokenCap,
+  type RuntimeEnv,
+} from './setup';
 
 interface WorkerScope {
   postMessage(message: WorkerMessage, transfer?: Transferable[]): void;
@@ -15,6 +27,8 @@ interface WorkerScope {
 }
 
 const scope = self as unknown as WorkerScope;
+// ONNX Runtime reports its thread fallback with console.warn: send it to the host's log (design D7).
+forwardConsole(console, (message) => post(message));
 const source = new IdbModelStore();
 
 let extractor: FeatureExtractionPipeline | null = null;
@@ -26,16 +40,28 @@ function post(message: WorkerMessage, transfer: Transferable[] = []): void {
 async function load(message: Extract<HostMessage, { type: 'load' }>): Promise<void> {
   const started = performance.now();
   assertSimd((bytes) => WebAssembly.validate(bytes));
-  configureRuntime({ env: env as unknown as RuntimeEnv, model: message.model, source, post, scope });
-  await provideWasm(env as unknown as RuntimeEnv, message.wasm, source);
-  extractor = await pipeline('feature-extraction', message.model.id, { dtype: 'q8', device: 'wasm' });
-  // The first run compiles the model: part of the load, and it proves the vector size.
-  const probe = await extractor('a', { pooling: message.model.pooling, normalize: message.model.normalize });
-  const dimensions = probe.dims[probe.dims.length - 1] ?? 0;
+  const gate = configureRuntime({ env: env as unknown as RuntimeEnv, model: message.model, source, post, scope });
+  const { choice, info } = decideThreads(self, (bytes) => WebAssembly.validate(bytes), message.threads === 1);
+  // The glue's Blob URL is made only for several threads; one thread runs the glue inside the bundle.
+  const makeGlueUrl = glueUrlMaker(gate, () => URL.createObjectURL(new Blob([__LATENT_ORT_THREAD_GLUE__], { type: 'text/javascript' })));
+  await provideWasm(env as unknown as RuntimeEnv, message.wasm, source, choice, makeGlueUrl);
+  let dimensions = 0;
+  const finalChoice = await loadWithThreads(env as unknown as RuntimeEnv, choice, post, async () => {
+    extractor = await pipeline('feature-extraction', message.model.id, { dtype: 'q8', device: 'wasm' });
+    // The first run compiles the model: part of the load, and it proves the vector size.
+    const probe = await extractor('a', { pooling: message.model.pooling, normalize: message.model.normalize });
+    dimensions = probe.dims[probe.dims.length - 1] ?? 0;
+  });
   if (dimensions !== message.model.dimensions) {
     throw new Error(`the model produced ${dimensions} dimensions, expected ${message.model.dimensions}`);
   }
-  post({ type: 'loaded', id: message.id, ms: Math.round(performance.now() - started), dimensions });
+  post({
+    type: 'loaded',
+    id: message.id,
+    ms: Math.round(performance.now() - started),
+    dimensions,
+    threads: { ...info, count: finalChoice.threads, reason: finalChoice.reason },
+  });
 }
 
 async function embed(message: Extract<HostMessage, { type: 'embed' }>): Promise<void> {
@@ -64,7 +90,6 @@ scope.onmessage = (event) => {
     }
   };
   run().catch((error: unknown) => {
-    const failure = error instanceof Error ? error : new Error(String(error));
-    post({ type: 'failed', id: message.id, name: failure.name, message: failure.message });
+    post(failureMessage(message.id, error));
   });
 };

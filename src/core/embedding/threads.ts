@@ -31,3 +31,12 @@ export function chooseThreads(facts: ThreadFacts): ThreadChoice {
   const threads = Math.min(MAX_THREADS, Math.max(1, Math.floor(usable / 2)));
   return threads === 1 ? { threads: 1, reason: 'one-core' } : { threads, reason: 'threads' };
 }
+
+/** What the worker reports with `loaded`: the choice, its reason and the facts it rested on (design D3). */
+export interface ThreadInfo {
+  readonly count: number;
+  readonly reason: ThreadReason;
+  readonly hardwareConcurrency?: number;
+  readonly sharedArrayBuffer: boolean;
+  readonly crossOriginIsolated?: boolean;
+}

@@ -14,6 +14,8 @@ const { WorkerEmbedder, LOAD_LIMIT_MS, EMBED_LIMIT_MS } = loadSource('adapters/e
 const { Logger } = loadSource('core/diagnostics/logger.ts', { './console-sink': {} });
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve)); };
+const FOUR = { count: 4, reason: 'threads', hardwareConcurrency: 12, sharedArrayBuffer: true, crossOriginIsolated: false };
+const ONE = { count: 1, reason: 'no-shared-array-buffer', hardwareConcurrency: 6, sharedArrayBuffer: false };
 const vector = (...values) => new Float32Array(values).buffer;
 
 function setup() {
@@ -31,7 +33,7 @@ function setup() {
 async function answerLoad(t, worker = t.factory.workers.at(-1)) {
   await settle();
   const message = worker.last('load');
-  worker.reply({ type: 'loaded', id: message.id, ms: 1200, dimensions: 384 });
+  worker.reply({ type: 'loaded', id: message.id, ms: 1200, dimensions: 384, threads: FOUR });
   await settle();
 }
 
@@ -52,9 +54,9 @@ test('load: starts the worker, posts the model and the runtime file, resolves wi
   assert.equal(message.type, 'load');
   assert.deepEqual(message.model, DEFAULT_MODEL);
   assert.deepEqual(message.wasm, RUNTIME_WASM);
-  t.factory.workers[0].reply({ type: 'loaded', id: message.id, ms: 900, dimensions: 384 });
-  assert.deepEqual(await loading, { ms: 900, dimensions: 384 });
-  assert.deepEqual(t.entries.map((e) => [e.level, e.message]), [['info', 'Embedding worker started'], ['info', 'Embedding model loaded']]);
+  t.factory.workers[0].reply({ type: 'loaded', id: message.id, ms: 900, dimensions: 384, threads: FOUR });
+  assert.deepEqual(await loading, { ms: 900, dimensions: 384, threads: FOUR });
+  assert.deepEqual(t.entries.map((e) => [e.level, e.message]), [['info', 'Embedding worker started'], ['info', 'Embedding model loaded'], ['info', 'Embedding threads']]);
   assert.deepEqual(t.entries[1].details[0], { model: DEFAULT_MODEL.id, ms: 900, dimensions: 384 });
   t.done();
 });
@@ -129,7 +131,7 @@ test('a failed answer rejects that request with the worker\'s message; the next 
   });
   const again = t.embedder.load(DEFAULT_MODEL);
   await settle();
-  worker.reply({ type: 'loaded', id: worker.last('load').id, ms: 5, dimensions: 384 });
+  worker.reply({ type: 'loaded', id: worker.last('load').id, ms: 5, dimensions: 384, threads: FOUR });
   assert.equal((await again).ms, 5);
   t.done();
 });
@@ -237,7 +239,7 @@ test('an answer arriving after the timeout is ignored', async () => {
   const id = worker.last('load').id;
   t.timers.advance(LOAD_LIMIT_MS);
   await outcome;
-  worker.reply({ type: 'loaded', id, ms: 1, dimensions: 384 }); // the terminated worker's last words
+  worker.reply({ type: 'loaded', id, ms: 1, dimensions: 384, threads: FOUR }); // the terminated worker's last words
   await settle();
   assert.equal(t.unhandled.length, 0);
   t.done();
@@ -280,7 +282,7 @@ test('log messages from the worker are written by the host at their level', asyn
   const warn = t.entries.find((e) => e.message === 'Blocked a network call from the embedding runtime');
   assert.deepEqual([warn.level, warn.details[0]], ['warn', { host: 'evil.example' }]);
   assert.deepEqual(t.entries.find((e) => e.message === 'plain').details, []);
-  worker.reply({ type: 'loaded', id: worker.last('load').id, ms: 1, dimensions: 384 });
+  worker.reply({ type: 'loaded', id: worker.last('load').id, ms: 1, dimensions: 384, threads: FOUR });
   await loading;
   t.done();
 });
@@ -314,5 +316,114 @@ test('a request\'s text is redacted if it is ever logged: the key is `text`', as
   assert.match(lines[0], /"text"/);
   t.factory.workers[0].reply({ type: 'embedded', id: request.id, vectors: [vector(1)], tokens: [1], ms: 1 });
   await result;
+  t.done();
+});
+
+// --- threads (embedding-threads design D4, D7) ---------------------------------------------
+
+test('the Embedding threads line carries the count, the reason and the facts, and nothing else', async () => {
+  const t = setup();
+  const loading = t.embedder.load(DEFAULT_MODEL);
+  await settle();
+  const worker = t.factory.workers[0];
+  worker.reply({ type: 'loaded', id: worker.last('load').id, ms: 900, dimensions: 384, threads: FOUR });
+  await loading;
+  const line = t.entries.find((e) => e.message === 'Embedding threads');
+  assert.equal(line.level, 'info');
+  assert.deepEqual(line.details[0], { count: 4, reason: 'threads', hardwareConcurrency: 12, sharedArrayBuffer: true, crossOriginIsolated: false });
+  t.done();
+});
+
+test('a loaded answer with one thread: the line says so and the result carries it', async () => {
+  const t = setup();
+  const loading = t.embedder.load(DEFAULT_MODEL);
+  await settle();
+  const worker = t.factory.workers[0];
+  worker.reply({ type: 'loaded', id: worker.last('load').id, ms: 900, dimensions: 384, threads: ONE });
+  assert.deepEqual((await loading).threads, ONE);
+  const line = t.entries.find((e) => e.message === 'Embedding threads');
+  assert.equal(line.details[0].count, 1);
+  assert.equal(line.details[0].reason, 'no-shared-array-buffer');
+  t.done();
+});
+
+test('a threaded load that fails is retried once, in a new worker, with threads: 1, and logs the warn', async () => {
+  const t = setup();
+  const loading = t.embedder.load(DEFAULT_MODEL);
+  await settle();
+  const first = t.factory.workers[0];
+  const request = first.last('load');
+  assert.equal(request.threads, undefined, 'the first load lets the worker choose');
+  first.reply({ type: 'failed', id: request.id, name: 'ThreadStartFailed', message: 'the embedding threads could not start: boom', threadStart: true });
+  await settle();
+  assert.equal(first.terminated, 1, 'the failed worker is terminated');
+  assert.equal(t.factory.workers.length, 2, 'a fresh worker starts');
+  const second = t.factory.workers[1];
+  const retry = second.last('load');
+  assert.equal(retry.threads, 1);
+  assert.equal(retry.id, request.id);
+  assert.deepEqual(retry.model, DEFAULT_MODEL);
+  second.reply({ type: 'loaded', id: retry.id, ms: 2000, dimensions: 384, threads: { count: 1, reason: 'runtime-fallback', sharedArrayBuffer: true } });
+  const info = await loading;
+  assert.equal(info.threads.reason, 'runtime-fallback');
+  const warn = t.entries.find((e) => e.level === 'warn' && e.message === 'Embedding threads fell back to one thread');
+  assert.deepEqual(warn.details[0], { reason: 'runtime-fallback', error: 'the embedding threads could not start: boom' });
+  // The load's state survives the restart: a later load does not post again.
+  await t.embedder.load(DEFAULT_MODEL);
+  assert.equal(second.posted.filter((m) => m.type === 'load').length, 1);
+  t.done();
+});
+
+test('the retry fails too: the request fails with that error, and nothing is retried again', async () => {
+  const t = setup();
+  const loading = t.embedder.load(DEFAULT_MODEL);
+  loading.catch(() => undefined);
+  await settle();
+  const first = t.factory.workers[0];
+  first.reply({ type: 'failed', id: first.last('load').id, name: 'ThreadStartFailed', message: 'threads broke', threadStart: true });
+  await settle();
+  const second = t.factory.workers[1];
+  second.reply({ type: 'failed', id: second.last('load').id, name: 'Error', message: 'the model is broken' });
+  await assert.rejects(loading, (error) => error.name === 'EmbeddingFailed' && /the model is broken/.test(error.message));
+  assert.equal(t.factory.workers.length, 2);
+  // Even a thread-start flag on the retry's answer is not retried again.
+  const t2 = setup();
+  const loading2 = t2.embedder.load(DEFAULT_MODEL);
+  loading2.catch(() => undefined);
+  await settle();
+  t2.factory.workers[0].reply({ type: 'failed', id: t2.factory.workers[0].last('load').id, name: 'X', message: 'one', threadStart: true });
+  await settle();
+  t2.factory.workers[1].reply({ type: 'failed', id: t2.factory.workers[1].last('load').id, name: 'X', message: 'two', threadStart: true });
+  await assert.rejects(loading2, /two/);
+  assert.equal(t2.factory.workers.length, 2);
+  t.done();
+  t2.done();
+});
+
+test('a load that times out is not retried', async () => {
+  const t = setup();
+  const loading = t.embedder.load(DEFAULT_MODEL);
+  loading.catch(() => undefined);
+  await settle();
+  t.timers.advance(LOAD_LIMIT_MS);
+  await assert.rejects(loading, (error) => error.name === 'EmbeddingTimeout');
+  assert.equal(t.factory.workers.length, 1);
+  assert.equal(t.factory.workers[0].terminated, 1);
+  t.done();
+});
+
+test('the retry has its own time limit', async () => {
+  const t = setup();
+  const loading = t.embedder.load(DEFAULT_MODEL);
+  loading.catch(() => undefined);
+  await settle();
+  t.timers.advance(LOAD_LIMIT_MS - 1000);
+  const first = t.factory.workers[0];
+  first.reply({ type: 'failed', id: first.last('load').id, name: 'ThreadStartFailed', message: 'x', threadStart: true });
+  await settle();
+  t.timers.advance(LOAD_LIMIT_MS - 1000);
+  assert.equal(t.factory.workers[1].terminated, 0, 'the retry still has time');
+  t.timers.advance(2000);
+  await assert.rejects(loading, (error) => error.name === 'EmbeddingTimeout');
   t.done();
 });

@@ -161,14 +161,47 @@ export class WorkerEmbedder implements Embedder {
     this.options.timers.clearTimeout(pending.timer);
     this.inFlight = null;
     if (message.type === 'loaded') {
+      const { threads } = message;
       this.options.log.info('Embedding model loaded', { model: pending.entryId, ms: message.ms, dimensions: message.dimensions });
-      pending.resolve({ ms: message.ms, dimensions: message.dimensions } as never);
+      this.options.log.info('Embedding threads', {
+        count: threads.count,
+        reason: threads.reason,
+        hardwareConcurrency: threads.hardwareConcurrency,
+        sharedArrayBuffer: threads.sharedArrayBuffer,
+        crossOriginIsolated: threads.crossOriginIsolated,
+      });
+      pending.resolve({ ms: message.ms, dimensions: message.dimensions, threads } as never);
     } else if (message.type === 'embedded') {
       this.options.log.debug('Embedded a batch', { count: message.vectors.length, tokens: message.tokens, ms: message.ms });
       pending.resolve({ vectors: message.vectors.map((buffer) => new Float32Array(buffer)), tokens: message.tokens, ms: message.ms } as never);
+    } else if (message.threadStart && pending.message.type === 'load' && pending.message.threads !== 1) {
+      this.retryWithOneThread(pending, message.message);
+      return;
     } else {
       pending.reject(new EmbeddingFailed(message.message, message.name));
     }
+    this.pump();
+  }
+
+  /**
+   * A load with several threads failed: ONNX Runtime allows no second initialization in the same
+   * worker, so the worker ends and a fresh one gets the same load with one thread. One retry only;
+   * a failure of the retry fails the request (embedding-threads D4). The load's pending state
+   * (`loading`) stays: the retry settles the same promise.
+   */
+  private retryWithOneThread(pending: Pending, firstError: string): void {
+    const original = pending.message;
+    if (original.type !== 'load') return;
+    this.options.log.warn('Embedding threads fell back to one thread', { reason: 'runtime-fallback', error: firstError });
+    const worker = this.worker;
+    this.worker = null;
+    try {
+      worker?.terminate();
+    } catch {
+      // already gone
+    }
+    this.options.log.info('Embedding worker stopped', { reason: 'thread-start-failed' });
+    this.queue.unshift({ ...pending, message: { ...original, threads: 1 }, timer: undefined });
     this.pump();
   }
 

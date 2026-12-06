@@ -137,7 +137,10 @@ test('check 4: the worker builds with no externals, holds the WebAssembly-only O
   assert.deepEqual(inputs.filter((input) => /ort\.webgpu|ort\.jsep|ort\.bundle\.min\.mjs|\.jsep\.|\.asyncify\./.test(input)), [], 'no WebGPU build');
   assert.deepEqual(inputs.filter((input) => /node_modules\/(onnxruntime-node|sharp|@img)\//.test(input)), [], 'no install-time-only packages');
   assert.deepEqual(inputs.filter((input) => !input.startsWith('node_modules/') && !input.startsWith('src/')), [], 'only sources and packages');
-  assert.deepEqual(workerCode.match(/\brequire\(/g) ?? [], [], 'no require() call in the output');
+  // The thread glue is a string constant of the worker, with Node-only branches that read `require(`
+  // (dead after the patch: check 4b); the rest of the output has no require() call.
+  const withoutGlue = await buildReleaseInMemory({ workerOptions: { define: { __LATENT_ORT_THREAD_GLUE__: '""' } } });
+  assert.deepEqual(withoutGlue.workerCode.match(/\brequire\(/g) ?? [], [], 'no require() call in the output');
   // No externals: a Node built-in or `obsidian` reached from the worker fails its build.
   assert.equal(workerBuildOptions(true).external, undefined);
   assert.equal(workerBuildOptions(true).platform, 'browser');
