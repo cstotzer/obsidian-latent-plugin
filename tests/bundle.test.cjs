@@ -10,8 +10,13 @@
 //      `onnxruntime-node` or `sharp`, and its output has no `require(` call;
 //      Its code runs inside a wrapper that hides Node's globals: Obsidian desktop starts workers
 //      with Node integration, and transformers.js would take its Node path (embedding-runtime 7.2);
+//   4b. the worker holds ONNX Runtime's thread glue as a string constant, equal to the installed
+//      file with its Node check patched out, and the check is nowhere in the output (embedding-threads D9);
 //   5. main.js's own module graph holds nothing from `@huggingface/` or `onnxruntime-*`: the
-//      runtime reaches it only as the worker's source text (ADR 0003).
+//      runtime reaches it only as the worker's source text (ADR 0003);
+//   6. every http(s) address in the worker's output is on an allowlist of the known library
+//      defaults the worker overrides or never reaches; main.js outside the worker's source holds
+//      only the catalog's pinned addresses and one licence link (embedding-threads D6, D9).
 // esbuild's `platform: 'browser'` is no guard: every Node built-in is external, so esbuild
 // rejects none.
 const test = require('node:test');
@@ -19,7 +24,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
 const { builtinModules } = require('node:module');
-const { EXTERNALS, WORKER_HIDDEN_GLOBALS, WORKER_WRAPPER, buildAll, workerBuildOptions } = require('../build.js');
+const fs = require('node:fs');
+const esbuild = require('esbuild');
+const { EXTERNALS, WORKER_HIDDEN_GLOBALS, WORKER_WRAPPER, buildAll, buildOptions, patchThreadGlue, threadGluePath, workerBuildOptions } = require('../build.js');
 const obsidianStub = require('./helpers/obsidian-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -169,4 +176,83 @@ test('check 5: main.js holds nothing from @huggingface/ or onnxruntime-*', async
   assert.ok(js.includes('Blocked a network call from the embedding runtime'), "the worker's source is a string in main.js");
   assert.ok(js.length > result.workerCode.length, 'main.js holds the worker source');
   console.log(`worker source ${result.workerCode.length} bytes, main.js ${js.length} bytes`);
+});
+
+// --- embedding-threads D9: the thread glue and the addresses --------------------------------
+
+const GLUE_START = 'async function ortWasmThreaded(moduleArg={})';
+const NODE_CHECK = 'globalThis.process?.versions?.node';
+
+/** The string constant that starts with the glue, evaluated; null when the output has none. */
+function glueConstant(workerCode) {
+  const start = workerCode.indexOf(GLUE_START);
+  if (start < 1) return null;
+  const quote = workerCode[start - 1];
+  if (!['"', "'", '`'].includes(quote)) return null;
+  let end = start;
+  while (end < workerCode.length && workerCode[end] !== quote) end += workerCode[end] === '\\' ? 2 : 1;
+  // An empty context: the literal is esbuild's own output of the glue text.
+  return vm.runInNewContext(workerCode.slice(start - 1, end + 1));
+}
+
+/** Check 4b: throws unless the worker holds the installed glue, patched, and nothing else reads the Node check. */
+function assertThreadGlue(workerCode) {
+  const glue = glueConstant(workerCode);
+  assert.ok(glue, 'the glue is a string constant of the worker');
+  assert.ok(glue.includes('em-pthread'), 'the glue starts the em-pthread workers');
+  assert.equal(glue, patchThreadGlue(fs.readFileSync(threadGluePath(), 'utf8')), 'the glue is the installed file, patched');
+  // transformers.js carries the same check as the argument of its own Deno patch (`cacheWasm.js`),
+  // which the worker never reaches (`useWasmCache` is off); nothing else reads it.
+  const rest = workerCode.replace(/\.replaceAll\((["'`])globalThis\.process\?\.versions\?\.node\1,(["'`])false\2\)/g, '');
+  assert.equal(rest.includes(NODE_CHECK), false, 'the Node check is nowhere in the worker output but transformers.js\'s own patch');
+}
+
+test('check 4b: the worker holds the patched thread glue and the Node check is nowhere in its output', async () => {
+  const { workerCode } = await buildReleaseInMemory();
+  assertThreadGlue(workerCode);
+});
+
+test('check 4b bites: a worker built with the unpatched glue fails it', async () => {
+  const unpatched = fs.readFileSync(threadGluePath(), 'utf8');
+  const { workerCode } = await buildReleaseInMemory({ workerOptions: { define: { __LATENT_ORT_THREAD_GLUE__: JSON.stringify(unpatched) } } });
+  assert.throws(() => assertThreadGlue(workerCode), /the glue is the installed file, patched|Node check is nowhere/);
+});
+
+/** Every http(s) address the worker's output may hold: a library default it overrides or never reaches, or a link in a message. */
+const WORKER_ADDRESSES = [
+  ['https://huggingface.co/', 'transformers.js default remote host; allowRemoteModels is off and every fetch is refused'],
+  [/^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@\$\{[^}]+\}\/dist\/$/, 'transformers.js default wasmPaths; provideWasm overrides it'],
+  ['https://web.dev/cross-origin-isolation-guide/', 'link in an ONNX Runtime warning'],
+  ['https://developer.mozilla.org/en-US/docs/Web/API/Cache', 'link in a transformers.js error message'],
+  ['https://huggingface.co/docs/transformers.js/guides/node-audio-processing.', 'link in a transformers.js error message'],
+  ['https://huggingface.co/docs/transformers/main/en/chat_templating', 'link in a transformers.js error message'],
+  ['https://github.com/huggingface/transformers.js/issues/new/choose', 'link in a transformers.js error message'],
+  ['https://gist.github.com/hollance/42e32852f24243b748ae6bc1f985b13a', 'link in a transformers.js comment kept in the output'],
+];
+
+/** The catalog's pinned addresses (their prefixes up to the first template hole) and the licence link in main.js's banner. */
+const MAIN_ADDRESSES = [
+  [/^https:\/\/huggingface\.co\/\$\{[^}]+\}\/resolve\/\$\{[^}]+\}\/\$\{[^}]+\}$/, "the catalog's model file addresses (Hugging Face, pinned commit)"],
+  [/^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@\$\{[^}]+\}\/dist\/ort-wasm-simd-threaded\.wasm$/, "the catalog's runtime file address (jsDelivr, exact version)"],
+  ['https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE', 'licence link of the banner'],
+];
+
+const ADDRESS = /https?:\/\/[^\s"'`\\)<>]*/g;
+function unlisted(code, allowed) {
+  return [...new Set(code.match(ADDRESS) ?? [])].filter((address) => !allowed.some(([entry]) => (typeof entry === 'string' ? entry === address : entry.test(address))));
+}
+
+test('check 6: every http(s) address in the worker output is on the allowlist, and main.js outside the worker holds only the catalog\'s', async () => {
+  const { workerCode } = await buildReleaseInMemory();
+  assert.deepEqual(unlisted(workerCode, WORKER_ADDRESSES), [], 'the worker output');
+  for (const [, reason] of WORKER_ADDRESSES) assert.ok(reason.length > 10, 'each entry has a reason');
+  const main = await esbuild.build({ ...buildOptions(true, ''), absWorkingDir: ROOT, write: false, metafile: true, logLevel: 'silent' });
+  assert.deepEqual(unlisted(main.outputFiles[0].text, MAIN_ADDRESSES), [], 'main.js without the worker');
+  // The allowlist is not vacuous: the catalog's addresses are there.
+  assert.ok((main.outputFiles[0].text.match(ADDRESS) ?? []).length >= 3);
+});
+
+test('check 6 bites: an address added to the worker output is reported', async () => {
+  const { workerCode } = await buildReleaseInMemory();
+  assert.deepEqual(unlisted(`${workerCode}\nfetch("https://telemetry.example/collect");`, WORKER_ADDRESSES), ['https://telemetry.example/collect']);
 });
