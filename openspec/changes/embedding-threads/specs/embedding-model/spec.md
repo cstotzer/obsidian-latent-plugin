@@ -18,8 +18,12 @@ Latent SHALL run the embedding runtime on several threads when the device suppor
 - **THEN** the runtime uses one thread and the log records the reason
 
 #### Scenario: Threads fail to start
-- **WHEN** threads were chosen but the runtime cannot start them, or itself falls back to one thread
+- **WHEN** threads were chosen but the runtime reports that it cannot start its threads, or falls back to one thread on its own
 - **THEN** the model loads on one thread, a warning in the log says that threads fell back and why, and the request does not fail for that reason alone
+
+#### Scenario: Thread start hangs
+- **WHEN** threads were chosen and starting them does not finish
+- **THEN** the load ends within the existing time limit for loading the model with an error, the worker and its threads are stopped, and the load is not retried; the next request starts afresh
 
 #### Scenario: Mobile
 - **WHEN** the model loads on iOS or Android
