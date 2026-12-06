@@ -273,3 +273,29 @@ test('unload disposes the download service: it does nothing afterwards', async (
   assert.deepEqual(await plugin.downloads.download(), { outcome: 'cancelled' });
   await plugin.diagnostics.close();
 });
+
+test('a download started through the service shows one notice that stays open and ends with the failure and its hint', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  try {
+    const { plugin } = await loadPlugin({});
+    obsidianStub.Notice.created.length = 0;
+    obsidianStub.requestUrl.calls.length = 0;
+    obsidianStub.requestUrl.respond = () => ({ status: 404, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+    const result = await plugin.downloads.download();
+    assert.equal(result.outcome, 'failed');
+    assert.equal(obsidianStub.requestUrl.calls.length, 1, 'a 404 is not asked again');
+    const notices = obsidianStub.Notice.created;
+    assert.equal(notices.length, 1, 'one notice for the download');
+    assert.equal(notices[0].duration, 0, 'it stays open');
+    assert.match(notices[0].messages[0], /^Latent: downloading the embedding model, 0 of 137 MB$/);
+    assert.match(notices[0].message, /^Latent: the embedding model could not be downloaded\. Could not download model: huggingface\.co: HTTP 404\./);
+    plugin.onunload();
+    assert.equal(notices[0].hidden, true, 'unload closes it');
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.indexedDB;
+    obsidianStub.requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+  }
+});

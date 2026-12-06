@@ -29,6 +29,7 @@ import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
 import type { DesktopLogging } from './adapters/desktop';
+import { DownloadNotice } from './ui/embedding/download-notice';
 import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
@@ -80,6 +81,7 @@ export default class LatentPlugin extends Plugin {
   private diagnostics: DiagnosticsService | null = null;
   private embedder: WorkerEmbedder | null = null;
   private downloads: ModelDownloads | null = null;
+  private downloadNotice: DownloadNotice | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -132,6 +134,8 @@ export default class LatentPlugin extends Plugin {
 
     // 4. The embedding model's services (nothing starts and nothing is downloaded yet), then the settings tab.
     const { downloads, selfTest } = this.createEmbedding(logger);
+    // One notice follows every download, whoever started it (the settings button or the self-test).
+    this.downloadNotice = new DownloadNotice({ downloads, open: (message) => new Notice(message, 0), timers });
     const context: SettingsContext = {
       isDesktop,
       notice: (message) => {
@@ -162,6 +166,7 @@ export default class LatentPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.downloadNotice?.dispose();
     this.downloads?.dispose();
     this.embedder?.dispose();
     // Obsidian does not wait for this: closing starts writing the pending lines.
