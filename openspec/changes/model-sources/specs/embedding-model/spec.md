@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Mirror endpoints are tried first
-Latent SHALL offer two text settings, default empty: "Hugging Face endpoint" (`huggingFaceEndpoint`, Hugging Face's layout, for the model, tokenizer and configuration files) and "Runtime file endpoint" (`runtimeEndpoint`, jsDelivr's layout, for the runtime binary). A usable endpoint SHALL give each file it serves an address at the upstream path, tried before the upstream address, which stays next. An empty one SHALL change nothing; a change SHALL apply from the next download.
+Latent SHALL offer two text settings, default empty: "Hugging Face endpoint" (Hugging Face's layout, for the model, tokenizer and configuration files) and "Runtime file endpoint" (jsDelivr's layout, for the runtime binary). A usable endpoint SHALL give each file it serves an address at the upstream path, tried before the upstream address, which stays next. An empty one SHALL change nothing; a change SHALL apply from the next download.
 
 #### Scenario: Settings and defaults
 - **WHEN** the user opens the "Embedding model" group on desktop or mobile for the first time
