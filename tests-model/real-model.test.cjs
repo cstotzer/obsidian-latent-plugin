@@ -4,17 +4,16 @@
 // smoke-test ranking with the real model. It validates the fixture and the pooling before anything
 // runs on a phone. It does not test the WebAssembly path or the worker; the self-test in Obsidian does.
 //
-// The four model files come from Hugging Face at the pinned commit, through the catalog's own
+// The four model files (`helpers.cjs`) come from Hugging Face at the pinned commit, through the catalog's own
 // addresses (Node, dev only), into `.models/` (git-ignored); each is checked against its pinned size
 // and SHA-256 before use, or reused when present. The test is skipped with a message when the files
 // are missing and cannot be downloaded (offline).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { loadSource } = require('../tests/helpers/load-source.cjs');
+const { MODELS, verified, ensureModelFiles } = require('./helpers.cjs');
 
 const { DEFAULT_MODEL } = loadSource('core/embedding/catalog.ts');
 const fixture = loadSource('core/embedding/self-test-fixture.ts');
@@ -22,46 +21,13 @@ const smoke = loadSource('core/embedding/smoke-test.ts');
 // The worker's own cap function, so the test proves the one the worker uses.
 const { setTokenCap, countTokens } = loadSource('adapters/embedding/worker/setup.ts');
 
-const MODELS = path.join(__dirname, '..', '.models');
-const fileOnDisk = (file) => path.join(MODELS, DEFAULT_MODEL.id, file.path);
-
-const hashOf = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
-
-/** True when the file on disk has the pinned size and SHA-256. */
-function verified(file) {
-  const target = fileOnDisk(file);
-  if (!fs.existsSync(target) || fs.statSync(target).size !== file.size) return false;
-  return hashOf(fs.readFileSync(target)) === file.sha256;
-}
-
-/** Downloads a missing or wrong file through the catalog's address; returns an error text or null. */
-async function ensureFile(file) {
-  if (verified(file)) return null;
-  const [url] = file.urls;
-  try {
-    const response = await fetch(url);
-    if (!response.ok) return `${new URL(url).hostname}: HTTP ${response.status}`;
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length !== file.size || hashOf(bytes) !== file.sha256) {
-      return `${new URL(url).hostname}: the download does not match the pinned size and checksum`;
-    }
-    fs.mkdirSync(path.dirname(fileOnDisk(file)), { recursive: true });
-    fs.writeFileSync(fileOnDisk(file), bytes);
-    return null;
-  } catch (error) {
-    return `${new URL(url).hostname}: ${error.message}`;
-  }
-}
-
 const state = { extractor: null, skip: null, tokenizer: null };
 
 test.before(async () => {
-  for (const file of DEFAULT_MODEL.files) {
-    const problem = await ensureFile(file);
-    if (problem) {
-      state.skip = `the model files are not in .models/ and could not be downloaded (${problem}); skipped`;
-      return;
-    }
+  const problem = await ensureModelFiles();
+  if (problem) {
+    state.skip = `the model files are not in .models/ and could not be downloaded (${problem}); skipped`;
+    return;
   }
   const { env, pipeline } = await import(pathToFileURL(require.resolve('@huggingface/transformers')).href);
   env.allowRemoteModels = false;
