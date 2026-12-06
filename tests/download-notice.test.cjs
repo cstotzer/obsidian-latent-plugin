@@ -13,8 +13,13 @@ const downloading = (receivedBytes) => ({ kind: 'downloading', receivedBytes, to
 
 function setup() {
   const listeners = new Set();
-  const downloads = { subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); } };
+  const importListeners = new Set();
+  const downloads = {
+    subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    subscribeImport: (listener) => { importListeners.add(listener); return () => importListeners.delete(listener); },
+  };
   const emit = (state) => { for (const listener of [...listeners]) listener(state); };
+  const emitImport = (result) => { for (const listener of [...importListeners]) listener(result); };
   const opened = [];
   const timers = fakeTimers();
   const presenter = new DownloadNotice({
@@ -26,7 +31,7 @@ function setup() {
     },
     timers,
   });
-  return { emit, opened, timers, presenter, listeners };
+  return { emit, emitImport, opened, timers, presenter, listeners, importListeners };
 }
 
 test('the first progress opens one notice, each later state updates it', () => {
@@ -121,4 +126,73 @@ test('dispose stops listening and closes the notice', () => {
   t.emit(downloading(2_000_000));
   assert.equal(t.opened.length, 1);
   assert.equal(t.timers.pendingCount, 0);
+});
+
+// --- model-sources: an import (design D5) -----------------------------------------------------------
+
+const importing = (receivedBytes) => ({ kind: 'importing', receivedBytes, totalBytes: TOTAL, file: 'model' });
+const outcome = (over) => ({ outcome: 'ready', imported: [], skipped: [], unmatched: [], ms: 1, missing: [], ...over });
+
+test('an import opens one notice with its progress, then ends it with the import text, ready', () => {
+  const t = setup();
+  t.emit(importing(0));
+  t.emit(importing(42_000_000));
+  assert.equal(t.opened.length, 1);
+  assert.deepEqual(t.opened[0].messages, [
+    'Latent: importing the embedding model, 0 of 137 MB',
+    'Latent: importing the embedding model, 42 of 137 MB',
+  ]);
+  t.emitImport(outcome({ imported: [{}, {}] }));
+  t.emit({ kind: 'ready', storedBytes: TOTAL });
+  assert.equal(t.opened[0].messages.at(-1), 'Latent: the model files were imported and the model is ready.');
+  t.timers.advance(NOTICE_HIDE_MS);
+  assert.equal(t.opened[0].hidden, true);
+});
+
+test('some files only: the notice says how many were imported and which are still missing', () => {
+  const t = setup();
+  t.emit(importing(0));
+  t.emitImport(outcome({ outcome: 'partial', imported: [{}, {}, {}], missing: ['tokenizer', 'runtime'] }));
+  t.emit({ kind: 'missing', storedBytes: 42_000_000, totalBytes: TOTAL });
+  assert.equal(t.opened[0].messages.at(-1), 'Latent: 3 files imported; still missing: tokenizer, runtime.');
+});
+
+test('files that matched nothing are listed by name and size', () => {
+  const t = setup();
+  t.emit(importing(0));
+  t.emitImport(outcome({ unmatched: [{ name: 'notes.zip', size: 2_000_000 }, { name: 'model.onnx', size: 98_000_000 }] }));
+  t.emit({ kind: 'ready', storedBytes: TOTAL });
+  assert.equal(t.opened[0].messages.at(-1), 'Latent: the model files were imported and the model is ready. Not part of the model: notes.zip (2 MB), model.onnx (98 MB).');
+});
+
+test('a cancelled import says so; a failed one carries its message', () => {
+  const t = setup();
+  t.emit(importing(5_000_000));
+  t.emitImport(outcome({ outcome: 'cancelled' }));
+  t.emit({ kind: 'missing', storedBytes: 1_000_000, totalBytes: TOTAL });
+  assert.equal(t.opened[0].messages.at(-1), 'Latent: the import was cancelled.');
+  t.timers.advance(NOTICE_HIDE_MS);
+  t.emit(importing(0));
+  t.emitImport({ outcome: 'failed', message: 'Could not import the model files: disk full.' });
+  t.emit({ kind: 'failed', failure: {}, message: 'Could not import the model files: disk full.', storedBytes: 0, totalBytes: TOTAL });
+  assert.equal(t.opened[1].messages.at(-1), 'Latent: the model files could not be imported. Could not import the model files: disk full.');
+});
+
+test('an import result does not word a later download: a download ends with its own text', () => {
+  const t = setup();
+  t.emit(importing(0));
+  t.emitImport(outcome({ outcome: 'partial', imported: [{}], missing: ['runtime'] }));
+  t.emit({ kind: 'missing', storedBytes: 1, totalBytes: TOTAL });
+  t.timers.advance(NOTICE_HIDE_MS);
+  t.emit(downloading(0));
+  t.emit({ kind: 'ready', storedBytes: TOTAL });
+  assert.equal(t.opened.at(-1).messages.at(-1), 'Latent: the embedding model is downloaded and ready.');
+});
+
+test('dispose removes both subscriptions and closes the notice', () => {
+  const t = setup();
+  t.emit(importing(0));
+  t.presenter.dispose();
+  assert.equal(t.listeners.size + t.importListeners.size, 0);
+  assert.equal(t.opened[0].hidden, true);
 });

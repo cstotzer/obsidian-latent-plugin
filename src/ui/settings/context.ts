@@ -3,7 +3,9 @@
 // build one without Obsidian and without the desktop adapter.
 
 import type { SettingGroupItem } from 'obsidian';
-import type { DownloadResult, DownloadState } from '../../core/embedding/downloads';
+import type { DownloadResult, DownloadState, ImportRunResult } from '../../core/embedding/downloads';
+import type { EmbeddingSettings } from '../../core/embedding/settings';
+import type { ImportFile } from '../../core/ports/import-file';
 import type { TabGroupInfo } from '../../core/settings/tab-groups';
 
 /** How "Open log folder" ended (the desktop adapter's result, by shape). */
@@ -35,8 +37,17 @@ export interface EmbeddingModelActions {
   refresh(): Promise<void>;
   download(): Promise<DownloadResult>;
   cancel(): void;
+  /** Stores the files the user picked; `refused` while a download or an import runs. */
+  importFiles(picked: readonly ImportFile[]): Promise<ImportRunResult>;
   /** False when a download runs and nothing was deleted. */
   remove(): Promise<boolean>;
+}
+
+/** The stored endpoint settings, for the group's two text rows (model-sources design D3). */
+export interface EmbeddingSettingsActions {
+  get(): EmbeddingSettings;
+  /** Saves one endpoint; the caller has checked it. */
+  set(key: keyof EmbeddingSettings, value: string): Promise<void>;
 }
 
 /** A question the user answers in a dialog. */
@@ -56,6 +67,9 @@ export interface SettingsContext {
   confirm(request: ConfirmRequest): Promise<boolean>;
   readonly diagnostics: DiagnosticsActions;
   readonly embeddingModel: EmbeddingModelActions;
+  readonly embeddingSettings: EmbeddingSettingsActions;
+  /** Opens the device's file picker in `doc` (the settings window's document); no files when it is closed without a choice. */
+  pickFiles(doc: Document): Promise<ImportFile[]>;
 }
 
 /** What the tab offers a group while the tab is shown. */

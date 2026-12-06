@@ -58,7 +58,7 @@ rules:
     - Tests use the node:test harness in tests/; each new requirement gets at least one test where it can be tested without Obsidian
     - A change to the public API updates the API report and runs the conformance suite against every backend
     - Add a task to update docs/architecture.md when the change alters structure, and AGENTS.md when commands, pitfalls or workflow change
-    - Do not bump versions in manifest.json or package.json; releases are separate
+    - The change's ARCHIVE bumps the version semantically (package.json, package-lock.json, manifest.json, versions.json) as the last commit before the PR and reports it; a phone beta is cut from the branch before the bump (docs/ci-and-releases.md). Do not bump versions in any other task
     - Manual checks are written so an agent can run them in the dev vault (see AGENTS.md, Manual checks); state the exact steps and expected result, and mark only what truly needs a human as "(human)"; checks on a phone are marked "(human, mobile)"
     - Each log point the design names gets a test (recording log fake - source, level, text, redaction) where it can be tested without Obsidian
 

@@ -235,6 +235,10 @@ const MAIN_ADDRESSES = [
   [/^https:\/\/huggingface\.co\/\$\{[^}]+\}\/resolve\/\$\{[^}]+\}\/\$\{[^}]+\}$/, "the catalog's model file addresses (Hugging Face, pinned commit)"],
   [/^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@\$\{[^}]+\}\/dist\/ort-wasm-simd-threaded\.wasm$/, "the catalog's runtime file address (jsDelivr, exact version)"],
   ['https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE', 'licence link of the banner'],
+  // Example addresses shown to the user, never requested (model-sources: placeholders and the "not an address" message).
+  ['https://repo.example.com/artifactory/api/huggingfaceml/hf-remote', 'placeholder of the Hugging Face endpoint field (an example, never requested)'],
+  ['https://repo.example.com/artifactory/api/huggingfaceml/hf-remote.', 'example in the "not an address" message (never requested)'],
+  ['https://repo.example.com/artifactory/jsdelivr-remote', 'placeholder of the Runtime file endpoint field (an example, never requested)'],
 ];
 
 const ADDRESS = /https?:\/\/[^\s"'`\\)<>]*/g;
@@ -245,7 +249,7 @@ function unlisted(code, allowed) {
 test('check 6: every http(s) address in the worker output is on the allowlist, and main.js outside the worker holds only the catalog\'s', async () => {
   const { workerCode } = await buildReleaseInMemory();
   assert.deepEqual(unlisted(workerCode, WORKER_ADDRESSES), [], 'the worker output');
-  for (const [, reason] of WORKER_ADDRESSES) assert.ok(reason.length > 10, 'each entry has a reason');
+  for (const [, reason] of [...WORKER_ADDRESSES, ...MAIN_ADDRESSES]) assert.ok(reason.length > 10, 'each entry has a reason');
   const main = await esbuild.build({ ...buildOptions(true, ''), absWorkingDir: ROOT, write: false, metafile: true, logLevel: 'silent' });
   assert.deepEqual(unlisted(main.outputFiles[0].text, MAIN_ADDRESSES), [], 'main.js without the worker');
   // The allowlist is not vacuous: the catalog's addresses are there.

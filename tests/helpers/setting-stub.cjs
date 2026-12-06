@@ -2,9 +2,41 @@
 // button it was given with its text, style and click handlers.
 function recordingSetting() {
   const buttons = [];
+  const texts = [];
+  const lines = [];
   const setting = {
     buttons,
+    texts,
+    lines,
     desc: '',
+    /** The row's description element: `createDiv` gives a line whose text a test can read. */
+    descEl: {
+      createDiv(options) {
+        const line = { cls: options?.cls, text: '', setText(text) { line.text = text; } };
+        lines.push(line);
+        return line;
+      },
+    },
+    /** The row's element: the document a file picker would open in. */
+    settingEl: { ownerDocument: { name: 'settings window document' } },
+    addText(configure) {
+      const listeners = {};
+      const text = {
+        placeholder: '',
+        inputEl: {
+          value: '',
+          addEventListener(type, handler) { (listeners[type] ??= []).push(handler); },
+          /** Types text (no event) like a user before leaving the field. */
+          type(value) { text.inputEl.value = value; },
+          dispatch(type) { for (const handler of listeners[type] ?? []) handler(); },
+        },
+        setPlaceholder(value) { text.placeholder = value; return text; },
+        setValue(value) { text.inputEl.value = value; return text; },
+      };
+      texts.push(text);
+      configure(text);
+      return setting;
+    },
     setDesc(text) { setting.desc = text; return setting; },
     addButton(configure) {
       const button = {

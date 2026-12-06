@@ -32,12 +32,12 @@ Both channels call CI first and attest the release assets (`main.js`, `manifest.
 | Channel | How | What lands on `main` |
 |---|---|---|
 | **Pre-release for BRAT** (`0.2.0-beta.1`) | Actions → Release → Run workflow on `main` **or any branch** (a feature branch to test before it merges), version as input. Must be newer than `manifest.json`'s version on that branch. Tagged and **published** as a pre-release | Nothing: the version goes only into the built `manifest.json`. BRAT reads the manifest from the release assets, and Obsidian's updater never sees a pre-release |
-| **Stable** (`0.2.0`) | A version-bump PR (`chore/release-0.2.0`) sets `package.json`, `manifest.json` and `versions.json`. Merging it tags the commit and creates a **draft** release; the maintainer edits the notes and publishes | The new version |
+| **Stable** (`0.2.0`) | The change's own PR carries the bump: its ARCHIVE sets `package.json`, `package-lock.json`, `manifest.json` and `versions.json` in the last commit before the PR (a separate `chore/release-*` PR is only for a release without a change). Merging it tags the commit and creates a **draft** release; the maintainer edits the notes and publishes | The new version |
 | **Hotfix** (`0.2.1`) | Branch `hotfix/0.2.1` from the tag, bump there, run the workflow by hand on that branch with `0.2.1`, then merge the branch back to `main` | The hotfix version, after the merge back |
 
 ### Beta from a branch (what Claude runs when a BRAT test is needed)
 
-A beta is cut from the branch that holds the change, by hand; nothing triggers it automatically. The branch's own version does not change, and the beta ships a different version only inside the release's `manifest.json`.
+A beta is cut from the branch that holds the change, by hand; nothing triggers it automatically. **Cut it before the version bump** (the bump is the last commit before the PR): the workflow refuses a beta that is not newer than the branch's `manifest.json` version, and a beta of `0.2.0` is newer than the branch's `0.1.0`, not than a branch already bumped to `0.2.0`. The branch's own version does not change by the beta, which ships its version only inside the release's `manifest.json`. A fix found on the phone after the bump: revert the bump commit, fix, cut the next `-beta.N`, bump again.
 
 1. **Pick the number.** Take the version the branch will release (the next stable version after `manifest.json`'s, per the bump rule) and add `-beta.N`: for a branch that will release `0.2.0`, the betas are `0.2.0-beta.1`, `0.2.0-beta.2`, … The core must be newer than the branch's `manifest.json` version (the workflow checks this). `N` is the next number not yet tagged:
 

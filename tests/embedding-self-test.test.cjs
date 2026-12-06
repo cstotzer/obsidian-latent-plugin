@@ -88,7 +88,7 @@ function setup({ handler, runtimeCached = true, embedDelays, embedDelays128, wro
   const { log, entries } = recordingLog();
   const notices = [];
   const ports = { fetcher, store, sha256, timers, now: () => clock, random: () => 0.5, ...(lock ? { lock } : {}) };
-  const downloads = new ModelDownloads({ entry, ports, log });
+  const downloads = new ModelDownloads({ entry, ports, log, endpoints: () => ({ huggingFaceEndpoint: '', runtimeEndpoint: '' }) });
   const selfTest = new SelfTest({
     entry,
     downloads,

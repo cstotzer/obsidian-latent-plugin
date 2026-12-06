@@ -65,6 +65,8 @@ export interface ProgressEvent {
 export interface EnsureOptions {
   readonly onProgress?: (event: ProgressEvent) => void;
   readonly signal?: CancelSignal;
+  /** The addresses to try for a file, in order; `file.urls` when absent (mirror endpoints, model-sources D1). */
+  readonly addressesOf?: (file: ModelFile) => readonly string[];
 }
 
 /** Thrown when no address delivered a file with the pinned size and checksum. */
@@ -166,6 +168,7 @@ interface Context {
   readonly tally: Tally;
   readonly onProgress: ((event: ProgressEvent) => void) | undefined;
   readonly signal: CancelSignal | undefined;
+  readonly addressesOf: (file: ModelFile) => readonly string[];
 }
 
 /**
@@ -190,7 +193,14 @@ export async function ensureModelFiles(
   const missing = files.filter((file) => !complete.has(file));
   const tally = new Tally(missing.reduce((sum, file) => sum + file.size, 0));
   for (const file of missing) tally.set(file, (await ports.store.usage([file])).partial);
-  const context: Context = { ports, log, tally, onProgress: options.onProgress, signal: options.signal };
+  const context: Context = {
+    ports,
+    log,
+    tally,
+    onProgress: options.onProgress,
+    signal: options.signal,
+    addressesOf: options.addressesOf ?? ((file) => file.urls),
+  };
 
   let persisted = false;
   let outcome: EnsureOutcome = 'ready';
@@ -232,7 +242,7 @@ export async function ensureModelFiles(
 async function downloadFile(file: ModelFile, context: Context): Promise<'done' | 'cancelled'> {
   const { log } = context;
   const attempts: DownloadAttempt[] = [];
-  for (const url of file.urls) {
+  for (const url of context.addressesOf(file)) {
     const host = hostOf(url);
     try {
       return await downloadFrom(file, url, host, context);

@@ -6,6 +6,7 @@ const { recordingLog } = require('./recording-log.cjs');
 const { SettingsStore } = loadSource('core/settings/store.ts');
 const sections = {
   diagnostics: loadSource('core/diagnostics/settings.ts').diagnosticsSection,
+  embedding: loadSource('core/embedding/settings.ts').embeddingSection,
 };
 
 /** Storage that keeps the data in memory; `writes` counts saves. */

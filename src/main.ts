@@ -22,6 +22,7 @@ import {
   type SinkHandlers,
 } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
+import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import type { LogSink } from './core/ports/log-sink';
 import { DEFAULT_MODEL } from './core/embedding/catalog';
 import { ModelDownloads } from './core/embedding/downloads';
@@ -30,6 +31,7 @@ import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
 import type { DesktopLogging } from './adapters/desktop';
 import { DownloadNotice } from './ui/embedding/download-notice';
+import { pickFiles } from './ui/embedding/file-picker';
 import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
@@ -42,9 +44,11 @@ declare const __LATENT_EMBEDDING_WORKER__: string;
 /** The settings sections of every capability; a capability adds one line here. */
 interface Values {
   diagnostics: DiagnosticsSettings;
+  embedding: EmbeddingSettings;
 }
 const sections: SectionList<Values> = {
   diagnostics: diagnosticsSection,
+  embedding: embeddingSection,
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
@@ -133,7 +137,7 @@ export default class LatentPlugin extends Plugin {
     await diagnostics.start();
 
     // 4. The embedding model's services (nothing starts and nothing is downloaded yet), then the settings tab.
-    const { downloads, selfTest } = this.createEmbedding(logger);
+    const { downloads, selfTest } = this.createEmbedding(logger, store);
     // One notice follows every download, whoever started it (the settings button or the self-test).
     this.downloadNotice = new DownloadNotice({ downloads, open: (message) => new Notice(message, 0), timers });
     const context: SettingsContext = {
@@ -143,6 +147,14 @@ export default class LatentPlugin extends Plugin {
       },
       confirm: (request) => confirmInModal(this.app, request),
       embeddingModel: downloads,
+      embeddingSettings: {
+        get: () => store.get('embedding'),
+        set: (key, value) =>
+          store.update('embedding', (settings) => {
+            settings[key] = value;
+          }),
+      },
+      pickFiles: (doc) => pickFiles(doc, timers),
       diagnostics: {
         defaultLogPath: desktop?.defaultLogPath ?? '',
         openLogFolder: async (): Promise<OpenFolderOutcome> => {
@@ -174,7 +186,7 @@ export default class LatentPlugin extends Plugin {
   }
 
   /** The embedding worker host, the one download service and the self-test (embedding-model); nothing runs until asked. */
-  private createEmbedding(logger: Logger): { downloads: ModelDownloads; selfTest: SelfTest } {
+  private createEmbedding(logger: Logger, store: SettingsStore<Values>): { downloads: ModelDownloads; selfTest: SelfTest } {
     const log = logger.forSource('embedding-model');
     const embedder = new WorkerEmbedder({
       createWorker: createEmbeddingWorker,
@@ -196,6 +208,7 @@ export default class LatentPlugin extends Plugin {
         random: () => Math.random(),
       },
       log,
+      endpoints: () => store.get('embedding'),
     });
     this.downloads = downloads;
     const selfTest = new SelfTest({

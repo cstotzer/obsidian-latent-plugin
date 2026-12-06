@@ -162,6 +162,17 @@ function embeddingContext() {
   return { model, ctx: context({ embeddingModel: model, confirm: async () => true }) };
 }
 
+test('the endpoint keys are read and saved through the embedding section; an invalid type is ignored', async () => {
+  const { tab, store } = makeTab({ huggingFaceEndpoint: 'https://a.example' });
+  assert.equal(tab.getControlValue('huggingFaceEndpoint'), 'https://a.example');
+  assert.equal(tab.getControlValue('runtimeEndpoint'), '');
+  await tab.setControlValue('runtimeEndpoint', 'https://b.example');
+  assert.equal(store.storage.data.runtimeEndpoint, 'https://b.example');
+  assert.equal(store.storage.data.huggingFaceEndpoint, 'https://a.example');
+  await tab.setControlValue('runtimeEndpoint', 42);
+  assert.equal(store.storage.data.runtimeEndpoint, 'https://b.example');
+});
+
 test('the tab has two groups in order: "Embedding model" before "Diagnostics"', () => {
   const { ctx } = embeddingContext();
   const { tab } = makeTab({}, { groups: [diagnosticsGroup, embeddingGroup], ctx });
