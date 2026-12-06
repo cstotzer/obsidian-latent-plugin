@@ -33,7 +33,7 @@ If your network blocks these hosts, the download fails and the log names each ho
 A download uses the proxy and the certificate store of your operating system, because Obsidian's network stack does. If it fails, the notice and the log say why and what to try:
 
 - **Certificate error** (a company that inspects TLS traffic): the company's root certificate must be in the operating system's store. On Linux, Obsidian reads the NSS database (`~/.pki/nssdb`), not the system store.
-- **Proxy login or refusal**: sign in to the proxy in your browser, or ask for the three hosts above (`huggingface.co`, `us.aws.cdn.hf.co`, `cdn.jsdelivr.net`) to be allowed.
+- **Proxy login or refusal**: Obsidian uses the operating system's proxy settings, so sign in to the proxy there, or ask for the three hosts above (`huggingface.co`, `us.aws.cdn.hf.co`, `cdn.jsdelivr.net`) to be allowed.
 - **Host not found or blocked**: the same hosts must resolve and be reachable.
 - **Timeout**: each part is retried three times; press **Download** again to continue where it stopped.
 
