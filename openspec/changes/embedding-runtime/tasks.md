@@ -49,7 +49,7 @@ Known gaps this change touches (register kept outside this repo):
 
 ## 7. Manual checks (VERIFY runs them)
 
-- [ ] 7.1 Desktop, in the dev vault `/Users/chrigu/Projects/data-engineering-wiki-latent` only, with Copilot Agents' dev instance as in `AGENTS.md` ("Manual checks in Obsidian"): `npm run build`; start or reload the dev instance; then, with screenshots to `.ui-checks/embedding-runtime-<step>.png`:
+- [x] 7.1 Desktop, in the dev vault `/Users/chrigu/Projects/data-engineering-wiki-latent` only, with Copilot Agents' dev instance as in `AGENTS.md` ("Manual checks in Obsidian"): `npm run build`; start or reload the dev instance; then, with screenshots to `.ui-checks/embedding-runtime-<step>.png`:
   - (a) run "Latent: Test the embedding model" from the command palette: the download notice shows the total size; the log (`~/Library/Logs/latent/…`) shows per file the host that served it (`huggingface.co`, `us.aws.cdn.hf.co` or `cdn.jsdelivr.net`), the size, the duration and that the checksum passed; record here which host served each file;
   - (b) the end notice shows load time, sections per second at 256 tokens and the smoke-test score with the go criteria; the log has the "Embedding self-test finished" line; record every number here (desktop numbers for the go/no-go);
   - (c) run the command again: no download line, "cache hit" at debug, the same measurements;
@@ -63,9 +63,14 @@ Known gaps this change touches (register kept outside this repo):
     - (c) The run after the fix is the second run: `downloaded: false`, no download line, no notice about a download, same kind of measurements. The debug "cache hit" line was not read (log level left at info, so no setting changed); the IndexedDB records above and `downloaded: false` show the cache was used.
     - (d) Responsive: during the run the quick switcher was opened and "Change Data Capture" typed key by key; results appeared at once (screenshot 3). A 50 ms timer on the main thread over the whole run (452 samples) was never late by more than 18 ms.
     - (e) No console errors or warnings from Latent after the fix (`browser_console_messages`); the log has no "Blocked a network call" line.
-    - (f) open: Christoph's, at gate V.
+    - (f) Christoph, 2026-12-06 08:25Z (VERIFY-1 thread, cmsg_01JFeYtwwdns7gBVg3jASaW5FrixprNntqqATq718FCtSX): "German texts in 7.1 confirmed".
 
 - [x] 7.2 (VERIFY-1 fix) Obsidian desktop starts Web Workers with Node integration (`process.release.name` is `node`, `require` exists in a Blob-URL worker), so transformers.js's web build takes its Node path (`IS_NODE_ENV`: device list `coreml, webgpu, cpu`, `onnxruntime-node` stub) and the load fails with `Unsupported device: "wasm"` (7.1, first run). Fix in `build.js`: `workerBuildOptions()` wraps the worker bundle in a function whose parameters shadow the Node globals (`process`, `require`, `module`, `exports`, `global`, `Buffer`, `__dirname`, `__filename`, `setImmediate`) with `undefined`, so the worker sees the same environment as a browser or a phone (and the runtime cannot reach Node's own network either, ADR 0003). `tests/bundle.test.cjs`: a check that the worker output starts and ends with that wrapper and that code inside it sees none of those globals in a `node:vm` context that has them. Then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass, and 7.1 runs again.
+
+## Accepted warnings
+
+- **W1 (VERIFY-1): design.md D2 and D3 lag the code.** D2 says the worker sets `tokenizer.model_max_length`; in transformers.js 4.3.2 that is a read-only getter, so the code sets `_tokenizerConfig.model_max_length` through `setTokenCap` (5.1, proven by `npm run test:model`). D3/D8 assume a browser-like worker; Obsidian desktop workers have Node integration, so `build.js` wraps the worker bundle to hide the Node globals (7.2). Both are documented here, in `AGENTS.md` and in `docs/architecture.md`. Accepted by Christoph on 2026-12-06 (gate V, decision card cmsg_01JFeYtwwdns7gBVg3jASaW5Y77e9PNuS17NBvzMAFgkYg, option A "Archive, then embedding-threads", 00:39Z; "Go" in the VERIFY-1 thread, 08:01Z). Reason: behaviour matches the spec; rewording the design would take an UPDATE round for no behaviour change.
+- **Desktop speed below the go criterion** (2.5 of 5 sections/s at 256 tokens, single-threaded WebAssembly per D2): not a verify warning but the go/no-go input; Christoph chose to archive and fix the speed in a separate change `embedding-threads` (same card).
 
 ## Workflow follow-up
 
