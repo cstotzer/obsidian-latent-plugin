@@ -1,8 +1,11 @@
 // ModelFileStore over IndexedDB (embedding-model, ADR 0003, design D6), plus the read side the
-// worker uses. Database `latent-model-cache`, version 1, two stores: `files` (key: the file's
-// SHA-256; value: its record) and `chunks` (key: [sha256, index]; value: a Blob of up to 8 MiB).
-// Entries are keyed by checksum, so a new model or runtime never collides with an old one and two
-// vaults share one copy. A file is complete only with a record and all its chunks.
+// worker uses. Database `latent-model-cache`, version 2, three stores: `files` (key: the file's
+// SHA-256; value: its record), `chunks` (key: [sha256, index]; value: a Blob of up to 8 MiB) and
+// `partials` (key: the SHA-256; value: how much of an unfinished file is stored; model-download
+// design D3). Entries are keyed by checksum, so a new model or runtime never collides with an old
+// one and two vaults share one copy. A file is complete only with a record and all its chunks. A
+// part and the partial record are stored in one transaction, so a reload between two parts leaves
+// a partial that matches its chunks.
 //
 // This file runs on the main thread (the store) and in the worker (the read side): it imports
 // neither obsidian nor the runtime libraries (ADR 0003).
@@ -10,10 +13,10 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Log } from '../../core/diagnostics/logger';
 import type { ModelFile } from '../../core/embedding/catalog';
-import type { ModelFileStore, ModelFileWriter } from '../../core/ports/model-file-store';
+import type { ModelFileStore, ModelFileWriter, StoreUsage } from '../../core/ports/model-file-store';
 
 export const DATABASE_NAME = 'latent-model-cache';
-export const DATABASE_VERSION = 1;
+export const DATABASE_VERSION = 2;
 
 interface FileRecord {
   sha256: string;
@@ -23,9 +26,18 @@ interface FileRecord {
   completedAt: number;
 }
 
+interface PartialRecord {
+  sha256: string;
+  size: number;
+  chunkCount: number;
+  bytesStored: number;
+  updatedAt: number;
+}
+
 interface CacheSchema extends DBSchema {
   files: { key: string; value: FileRecord };
   chunks: { key: [string, number]; value: Blob };
+  partials: { key: string; value: PartialRecord };
 }
 
 type Database = IDBPDatabase<CacheSchema>;
@@ -56,10 +68,15 @@ export class IdbModelStore implements ModelFileStore {
   }
 
   private database(): Promise<Database> {
+    const log = this.log;
     this.opened ??= openDB<CacheSchema>(DATABASE_NAME, DATABASE_VERSION, {
-      upgrade(db) {
-        db.createObjectStore('files');
-        db.createObjectStore('chunks');
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          db.createObjectStore('files');
+          db.createObjectStore('chunks');
+        }
+        if (oldVersion < 2) db.createObjectStore('partials');
+        if (oldVersion > 0) log?.info('Model cache upgraded', { from: oldVersion, to: DATABASE_VERSION });
       },
     }).catch((error: unknown) => {
       this.opened = null; // the next call tries again
@@ -88,29 +105,85 @@ export class IdbModelStore implements ModelFileStore {
 
   async beginWrite(file: ModelFile): Promise<ModelFileWriter> {
     const db = await this.database();
-    // Whatever an earlier interrupted download left for this file goes first.
-    await this.deleteChunks(db, file.sha256);
-    let count = 0;
+    const partial = await db.get('partials', file.sha256);
+    if (!partial) {
+      // No partial record: whatever an earlier interrupted version 1 write left for this file goes first.
+      await this.deleteChunks(db, file.sha256);
+    }
+    let count = partial?.chunkCount ?? 0;
+    let bytes = partial?.bytesStored ?? 0;
+    const stored = { chunks: count, bytes };
     return {
+      stored,
+      readStoredChunk: async (index) => {
+        const chunk = await db.get('chunks', [file.sha256, index]);
+        if (!chunk) throw new Error(`stored part ${index} is missing`);
+        return chunk.arrayBuffer();
+      },
       append: async (chunk) => {
-        await db.put('chunks', new Blob([chunk]), [file.sha256, count]);
+        // The part and the partial record together: both are there or neither is.
+        const transaction = db.transaction(['chunks', 'partials'], 'readwrite');
+        const record: PartialRecord = {
+          sha256: file.sha256,
+          size: file.size,
+          chunkCount: count + 1,
+          bytesStored: bytes + chunk.byteLength,
+          updatedAt: this.now(),
+        };
+        await Promise.all([
+          transaction.objectStore('chunks').put(new Blob([chunk]), [file.sha256, count]),
+          transaction.objectStore('partials').put(record, file.sha256),
+          transaction.done,
+        ]);
         count++;
+        bytes += chunk.byteLength;
       },
       commit: async () => {
-        if (await db.get('files', file.sha256)) return; // another window stored the same verified bytes
-        await db.put('files', { sha256: file.sha256, size: file.size, chunkCount: count, path: file.path, completedAt: this.now() }, file.sha256);
+        const transaction = db.transaction(['files', 'partials'], 'readwrite');
+        const files = transaction.objectStore('files');
+        // A record means another window stored the same verified bytes: it wins.
+        if (!(await files.get(file.sha256))) {
+          await files.put({ sha256: file.sha256, size: file.size, chunkCount: count, path: file.path, completedAt: this.now() }, file.sha256);
+        }
+        await Promise.all([transaction.objectStore('partials').delete(file.sha256), transaction.done]);
       },
-      abort: async () => {
+      discard: async () => {
         // A record means another window completed the same file: its chunks are the same bytes.
-        if (!(await db.get('files', file.sha256))) await this.deleteChunks(db, file.sha256);
+        const complete = await db.get('files', file.sha256);
+        await db.delete('partials', file.sha256);
+        if (!complete) await this.deleteChunks(db, file.sha256);
+        count = 0;
+        bytes = 0;
       },
+      release: () => Promise.resolve(),
     };
   }
 
   async remove(file: ModelFile): Promise<void> {
     const db = await this.database();
-    await db.delete('files', file.sha256);
-    await this.deleteChunks(db, file.sha256);
+    const transaction = db.transaction(['files', 'chunks', 'partials'], 'readwrite');
+    await Promise.all([
+      transaction.objectStore('files').delete(file.sha256),
+      transaction.objectStore('partials').delete(file.sha256),
+      transaction.objectStore('chunks').delete(chunkRange(file.sha256)),
+      transaction.done,
+    ]);
+  }
+
+  async usage(files: readonly ModelFile[]): Promise<StoreUsage> {
+    const db = await this.database();
+    let complete = 0;
+    let partial = 0;
+    for (const file of files) {
+      const record = await db.get('files', file.sha256);
+      if (record) {
+        complete += record.size;
+        continue;
+      }
+      const stored = await db.get('partials', file.sha256);
+      if (stored) partial += stored.bytesStored;
+    }
+    return { complete, partial };
   }
 
   async persist(): Promise<void> {

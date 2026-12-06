@@ -139,7 +139,7 @@ test('a part of the wrong length ends the address and discards what was staged',
   });
   assert.equal(t.store.files.has(file.sha256), false);
   assert.equal(t.store.staged.size, 0);
-  assert.deepEqual(t.store.events.at(-1), ['abort', 'model']);
+  assert.deepEqual(t.store.events.at(-1), ['discard', 'model']);
 });
 
 test('a later part answered with 200 ends the address', async () => {
@@ -180,7 +180,7 @@ test('with two addresses: a 404 on the first, then success on the second; the fa
   const warn = t.entries.find((e) => e.message === 'Model file download failed on a host');
   assert.equal(warn.level, 'warn');
   assert.deepEqual(warn.details[0], { file: 'model', host: 'one.example', status: 404, reason: 'HTTP 404' });
-  assert.ok(t.store.events.some((e) => e[0] === 'abort'), 'the failed address was aborted');
+  assert.ok(t.store.events.some((e) => e[0] === 'discard'), 'the failed address was discarded');
 });
 
 test('with two addresses: a checksum mismatch, then success on the second; the mismatch is logged with both digests', async () => {

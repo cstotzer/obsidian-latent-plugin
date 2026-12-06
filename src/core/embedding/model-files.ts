@@ -217,7 +217,7 @@ async function downloadFrom(
     }
     log.info('Model file downloaded', { file: file.id, host, bytes: position, ms: ports.now() - started, hashMs });
   } catch (error) {
-    await writer.abort().catch(() => undefined);
+    await writer.discard().catch(() => undefined);
     throw error;
   }
 }
