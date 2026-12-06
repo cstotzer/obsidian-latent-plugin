@@ -313,3 +313,49 @@ test('the endpoint keys are stored by the tab without a new settings version', a
   plugin.onunload();
   await plugin.diagnostics.close();
 });
+
+test('loading with endpoints set requests nothing and opens no picker; the tab has both endpoint rows', async () => {
+  obsidianStub.requestUrl.calls.length = 0;
+  const created = [];
+  const doc = { createElement: (tag) => { created.push(tag); return {}; } };
+  globalThis.document = doc;
+  try {
+    const files = { [DATA]: JSON.stringify({ huggingFaceEndpoint: 'https://repo.example.com/hf', runtimeEndpoint: 'http://bad.example.com' }) };
+    const { plugin, tabs } = await loadPlugin({ files });
+    await settle();
+    assert.deepEqual(obsidianStub.requestUrl.calls, [], 'no request at load');
+    assert.deepEqual(created, [], 'no file input is created at load');
+    const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group' && d.id === 'embedding-model');
+    const names = group.items.filter((i) => i.visible === undefined || i.visible === true || i.visible()).map((i) => i.name);
+    assert.deepEqual(names, ['Status', 'Download', 'Import files…', 'Hugging Face endpoint', 'Runtime file endpoint']);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test('a download through the plugin asks the stored endpoint first, read when the download starts', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  try {
+    const files = { [DATA]: JSON.stringify({ huggingFaceEndpoint: 'https://repo.example.com/hf/' }) };
+    const { plugin, tabs } = await loadPlugin({ files });
+    obsidianStub.requestUrl.calls.length = 0;
+    obsidianStub.requestUrl.respond = () => ({ status: 404, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+    await plugin.downloads.download();
+    assert.match(obsidianStub.requestUrl.calls[0].url, /^https:\/\/repo\.example\.com\/hf\/onnx-community\/.+\/resolve\/536a9f2/);
+    assert.match(obsidianStub.requestUrl.calls[1].url, /^https:\/\/huggingface\.co\//, 'the upstream address follows');
+    // A change in the tab applies to the next download.
+    await tabs[0].setControlValue('huggingFaceEndpoint', 'https://other.example.com');
+    obsidianStub.requestUrl.calls.length = 0;
+    await plugin.downloads.download();
+    assert.match(obsidianStub.requestUrl.calls[0].url, /^https:\/\/other\.example\.com\//);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.indexedDB;
+    obsidianStub.requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+  }
+});

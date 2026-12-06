@@ -8,7 +8,8 @@ import { readString, type SettingsSection } from '../settings/section';
 import type { TabGroupInfo } from '../settings/tab-groups';
 import type { EndpointSettings } from './endpoints';
 
-export type EmbeddingSettings = EndpointSettings;
+/** The stored section: mutable, as the store's `update` changes it in place. */
+export type EmbeddingSettings = { -readonly [K in keyof EndpointSettings]: EndpointSettings[K] };
 
 export const embeddingSection: SettingsSection<EmbeddingSettings> = {
   keys: ['huggingFaceEndpoint', 'runtimeEndpoint'],

@@ -31,6 +31,7 @@ import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
 import type { DesktopLogging } from './adapters/desktop';
 import { DownloadNotice } from './ui/embedding/download-notice';
+import { pickFiles } from './ui/embedding/file-picker';
 import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
@@ -146,6 +147,14 @@ export default class LatentPlugin extends Plugin {
       },
       confirm: (request) => confirmInModal(this.app, request),
       embeddingModel: downloads,
+      embeddingSettings: {
+        get: () => store.get('embedding'),
+        set: (key, value) =>
+          store.update('embedding', (settings) => {
+            settings[key] = value;
+          }),
+      },
+      pickFiles: (doc) => pickFiles(doc, timers),
       diagnostics: {
         defaultLogPath: desktop?.defaultLogPath ?? '',
         openLogFolder: async (): Promise<OpenFolderOutcome> => {

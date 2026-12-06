@@ -1,0 +1,9 @@
+/* The reason an endpoint address is refused, under its field in Latent's settings. */
+.latent-endpoint-message:empty {
+  display: none;
+}
+
+.latent-endpoint-message {
+  color: var(--text-error);
+  margin-top: var(--size-4-1);
+}
