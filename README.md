@@ -28,7 +28,7 @@ Downloads go through Obsidian's own network stack (your operating system's proxy
 
 If your network blocks these hosts, the download fails and the log names each host and the reason. Latent does not host copies of these files.
 
-The command downloads what is missing, loads the model in a background worker (it never starts before you ask), measures load time and speed, runs a small German and English retrieval check and shows the result in a notice and in the diagnostic log. The log never contains the texts that are embedded.
+The command downloads what is missing, loads the model in a background worker (it never starts before you ask), measures load time and speed (on a desktop it uses up to four WebAssembly threads; a device that cannot, such as most phones, uses one and says why), runs a small German and English retrieval check and shows the result in a notice and in the diagnostic log. The log never contains the texts that are embedded.
 
 ## License
 

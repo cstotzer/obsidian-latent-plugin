@@ -42,7 +42,7 @@ function axis(i) {
 const sectionIndex = new Map(fixture.FIXTURE_SECTIONS.map((s, i) => [s.text, i]));
 const queryExpected = new Map(fixture.FIXTURE_QUERIES.map((q) => [q.query, fixture.FIXTURE_SECTIONS.findIndex((s) => s.id === q.expected)]));
 
-function setup({ handler, runtimeCached = true, embedDelays, wrongQueries = [] } = {}) {
+function setup({ handler, runtimeCached = true, embedDelays, embedDelays128, wrongQueries = [], threads = { count: 4, reason: 'threads' } } = {}) {
   const store = memoryModelStore();
   if (runtimeCached) store.markComplete(RUNTIME_WASM);
   const timers = fakeTimers();
@@ -59,14 +59,17 @@ function setup({ handler, runtimeCached = true, embedDelays, wrongQueries = [] }
       runCalls = 0;
       if (embedder.failLoad) throw embedder.failLoad;
       clock += 3200; // the model takes 3.2 s to load
-      return { ms: 3000, dimensions: 384 };
+      return { ms: 3000, dimensions: 384, threads };
     },
     async embed(texts, options) {
       embedderCalls.push({ count: texts.length, maxTokens: options.maxTokens });
       if (embedder.failEmbedAtCall === runCalls + 1) throw new Error('the embedding worker stopped: out of memory');
       const n = ++runCalls;
-      // The first batch is cold (800 ms), the following ones warm (400 ms); the smoke test's are quick.
-      clock += n <= 4 ? (embedDelays ?? [800, 400, 400, 400])[n - 1] : 5;
+      // The first batch is cold (800 ms), the following ones warm (400 ms); the four at 128 tokens
+      // take 250 ms warm; the smoke test's are quick.
+      if (n <= 4) clock += (embedDelays ?? [800, 400, 400, 400])[n - 1];
+      else if (n <= 8) clock += (embedDelays128 ?? [400, 250, 250, 250])[n - 5];
+      else clock += 5;
       const vectors = texts.map((text) => {
         if (sectionIndex.has(text)) return axis(sectionIndex.get(text));
         if (queryExpected.has(text)) return axis(wrongQueries.includes(text) ? 31 : queryExpected.get(text));
@@ -97,7 +100,7 @@ test('first run: a notice with the total size, a notice when the download ends, 
   assert.match(t.notices[0], new RegExp(`^Latent: downloading the embedding model \\(${Math.round(TOTAL / 1e6)} MB\\) …$`));
   assert.equal(t.notices.length, 3);
   assert.match(t.notices[1], /^Latent: the embedding model is downloaded \(/);
-  assert.match(t.notices[2], /^Latent embedding test on macos: load 3\.2 s, 20\.0 sections\/s at 256 tokens, smoke test 10 of 10\. The go criteria are met on this device\.$/);
+  assert.match(t.notices[2], /^Latent embedding test on macos: 4 threads, load 3\.2 s, 20\.0 sections\/s at 256 tokens \(32\.0 at 128\), smoke test 10 of 10\. The go criteria are met on this device\.$/);
   assert.equal(outcome.result.downloaded, true);
   assert.ok(t.store.files.has(files[0].sha256), 'the files are in the cache');
 });
@@ -110,7 +113,7 @@ test('second run: nothing is downloaded and the same measurements are shown', as
   const outcome = await t.selfTest.run();
   assert.equal(t.fetcher.calls.length, requests, 'no request');
   assert.equal(t.notices.length, 1, 'only the result notice');
-  assert.match(t.notices[0], /^Latent embedding test on macos: load 3\.2 s, 20\.0 sections\/s/);
+  assert.match(t.notices[0], /^Latent embedding test on macos: 4 threads, load 3\.2 s, 20\.0 sections\/s/);
   assert.equal(outcome.result.downloaded, false);
   assert.equal(outcome.result.downloadMs, 0);
 });
@@ -129,11 +132,43 @@ test('the result: cold and warm batch times, ms per section, sections per second
   assert.equal(result.verdict.allMet, true);
 });
 
+test('the result has the thread count and reason and the 128-token numbers', async () => {
+  const t = setup();
+  const { result } = await t.selfTest.run();
+  assert.equal(result.threads, 4);
+  assert.equal(result.threadReason, 'threads');
+  assert.equal(result.warmBatchMs128, 250);
+  assert.equal(result.sectionsPerSecond128, 32);
+  const line = t.entries.find((e) => e.message === 'Embedding self-test finished').details[0];
+  assert.deepEqual([line.threads, line.threadReason, line.warmBatchMs128, line.sectionsPerSecond128], [4, 'threads', 250, 32]);
+});
+
+test('a device where 128 tokens meets 5/s and 256 does not: the go criterion uses the 256-token number', async () => {
+  const t = setup({ embedDelays: [3000, 3000, 3000, 3000], embedDelays128: [1000, 1000, 1000, 1000] });
+  const { result } = await t.selfTest.run();
+  assert.equal(result.sectionsPerSecond, 8 / 3);
+  assert.equal(result.sectionsPerSecond128, 8);
+  const speed = result.verdict.criteria.find((c) => c.id === 'speed');
+  assert.equal(speed.met, false);
+  assert.equal(speed.value, result.sectionsPerSecond, 'the 256-token value, not the 128 one');
+  assert.match(t.notices.at(-1), /2\.7 sections\/s at 256 tokens \(needs 5\)/);
+  assert.match(t.notices.at(-1), /\(8\.0 at 128\)/);
+});
+
+test('the notice with one thread names the reason', async () => {
+  const t = setup({ threads: { count: 1, reason: 'no-shared-array-buffer' } });
+  const { result } = await t.selfTest.run();
+  assert.equal(result.threads, 1);
+  assert.equal(result.threadReason, 'no-shared-array-buffer');
+  assert.match(t.notices.at(-1), /^Latent embedding test on macos: 1 thread \(no shared memory on this device\), load 3\.2 s/);
+});
+
 test('the benchmark embeds 4 batches of 8 at 256 tokens, then the sections and queries at the model cap', async () => {
   const t = setup();
   await t.selfTest.run();
   assert.deepEqual(t.embedderCalls.slice(0, 4), Array(4).fill({ count: BATCH_SIZE, maxTokens: 256 }));
-  const rest = t.embedderCalls.slice(4);
+  assert.deepEqual(t.embedderCalls.slice(4, 8), Array(4).fill({ count: BATCH_SIZE, maxTokens: 128 }), 'then the same texts cut at 128, for information');
+  const rest = t.embedderCalls.slice(8);
   assert.ok(rest.every((call) => call.maxTokens === 512 && call.count <= 8));
   assert.equal(rest.reduce((sum, call) => sum + call.count, 0), 20 + 10);
 });
@@ -176,7 +211,7 @@ test('failure at the benchmark step', async () => {
 
 test('failure at the smoke-test step', async () => {
   const t = setup();
-  t.embedder.failEmbedAtCall = 5;
+  t.embedder.failEmbedAtCall = 9;
   const outcome = await t.selfTest.run();
   assert.equal(outcome.step, 'smoke test');
   assert.match(t.notices.at(-1), /failed at the smoke test step/);
@@ -216,7 +251,7 @@ test('log points: the finished line has the numbers and ids with ranks, and no t
   const details = line.details[0];
   assert.deepEqual(
     Object.keys(details).sort(),
-    ['coldBatchMs', 'criteria', 'downloadMs', 'downloaded', 'hardwareConcurrency', 'loadMs', 'maxNormDeviation', 'msPerSection', 'platform', 'ranks', 'sectionsPerSecond', 'smokeHits', 'usedJSHeapSize', 'warmBatchMs'].sort(),
+    ['coldBatchMs', 'criteria', 'downloadMs', 'downloaded', 'hardwareConcurrency', 'loadMs', 'maxNormDeviation', 'msPerSection', 'platform', 'ranks', 'sectionsPerSecond', 'sectionsPerSecond128', 'smokeHits', 'threadReason', 'threads', 'usedJSHeapSize', 'warmBatchMs', 'warmBatchMs128'].sort(),
   );
   assert.equal(details.platform, 'macos');
   assert.equal(details.smokeHits, 10);

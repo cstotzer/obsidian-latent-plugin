@@ -50,8 +50,40 @@ const WORKER_WRAPPER = {
   footer: '})();',
 };
 
+/**
+ * ONNX Runtime starts each thread as a module worker from its glue's own address, and the standalone
+ * glue takes its Node path when `globalThis.process?.versions?.node` is truthy, as it is in an
+ * Obsidian desktop worker (embedding-threads D2). Shadowing `process` with a wrapper cannot help: the
+ * glue is an ES module that reads `globalThis`. transformers.js patches the same text the same way
+ * for Deno (`cacheWasm.js`). Throws, naming the file and the count, unless exactly two occurrences
+ * were replaced and none is left.
+ */
+const THREAD_GLUE_NODE_CHECK = 'globalThis.process?.versions?.node';
+function patchThreadGlue(text, file = 'ort-wasm-simd-threaded.mjs') {
+  const count = text.split(THREAD_GLUE_NODE_CHECK).length - 1;
+  if (count !== 2) {
+    throw new Error(`${file}: expected 2 occurrences of ${THREAD_GLUE_NODE_CHECK}, found ${count}; re-check patchThreadGlue after the onnxruntime-web update`);
+  }
+  const patched = text.split(THREAD_GLUE_NODE_CHECK).join('false');
+  if (patched.includes(THREAD_GLUE_NODE_CHECK)) throw new Error(`${file}: ${THREAD_GLUE_NODE_CHECK} is still there after the patch`);
+  return patched;
+}
+
+/** ONNX Runtime's standalone glue file (the one `ort-wasm-simd-threaded.wasm` belongs to), read from the installed package. */
+function threadGluePath() {
+  // The package exports no package.json; its `wasm` entry is in the same dist folder as the glue.
+  return path.join(path.dirname(require.resolve('onnxruntime-web/wasm')), 'ort-wasm-simd-threaded.mjs');
+}
+
+/** The patched glue text, the value of `__LATENT_ORT_THREAD_GLUE__` in the worker. */
+function readThreadGlue() {
+  const file = threadGluePath();
+  return patchThreadGlue(fs.readFileSync(file, 'utf8'), path.relative(__dirname, file).split(path.sep).join('/'));
+}
+
 function workerBuildOptions(isProduction = production) {
   return {
+    define: { __LATENT_ORT_THREAD_GLUE__: JSON.stringify(readThreadGlue()) },
     banner: { js: WORKER_WRAPPER.banner },
     footer: { js: WORKER_WRAPPER.footer },
     entryPoints: ['src/adapters/embedding/worker/index.ts'],
@@ -150,4 +182,4 @@ async function main() {
 // Run only as a script; tests require this file for EXTERNALS and buildOptions.
 if (require.main === module) main();
 
-module.exports = { EXTERNALS, WORKER_HIDDEN_GLOBALS, WORKER_WRAPPER, buildOptions, workerBuildOptions, buildAll };
+module.exports = { EXTERNALS, WORKER_HIDDEN_GLOBALS, WORKER_WRAPPER, patchThreadGlue, readThreadGlue, threadGluePath, buildOptions, workerBuildOptions, buildAll };
