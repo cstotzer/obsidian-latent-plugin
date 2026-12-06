@@ -3,7 +3,9 @@
 // read-only row while the store has an issue (newer or unreadable data). Values are read and
 // saved through the store: the tab finds the section that owns a control's key, validates the
 // value through it and saves, so the store stays the only writer and change events fire as from
-// any other writer.
+// any other writer. While the tab is shown, a group may follow what changes (the "Embedding model"
+// group follows the download): the tab calls its `onShow` once per showing (when a row renders;
+// Obsidian never calls `display()` of a declarative tab) and its result on hide.
 
 import { PluginSettingTab, type App, type Plugin, type SettingDefinitionItem } from 'obsidian';
 import { settingsIssueMessage } from '../../core/settings/issue-message';
@@ -19,10 +21,35 @@ export interface SettingsTabDeps<V extends { [K in keyof V]: object }> {
 }
 
 export class LatentSettingTab<V extends { [K in keyof V]: object }> extends PluginSettingTab {
+  /** What the groups' `onShow` returned; null while the tab is not shown. */
+  private shownEnds: (() => void)[] | null = null;
+
   constructor(app: App, plugin: Plugin, private readonly deps: SettingsTabDeps<V>) {
     super(app, plugin);
     // An issue found after loading (a save met newer or unreadable data): show the row.
     deps.store.onIssue(() => this.update());
+  }
+
+  /** The tab is hidden: what the groups subscribed to while it was shown ends. */
+  override hide(): void {
+    const ends = this.shownEnds;
+    this.shownEnds = null;
+    for (const end of ends ?? []) end();
+    super.hide();
+  }
+
+  /**
+   * The tab is on screen: the groups subscribe (once per showing), the state events re-evaluate the
+   * rows. A group calls it from a row's `render` through the `TabView`: Obsidian bypasses `display()`
+   * when `getSettingDefinitions()` is implemented, so rendering is the one sure sign of being shown.
+   */
+  private show(): void {
+    if (this.shownEnds) return;
+    const { groups, context } = this.deps;
+    this.shownEnds = [];
+    for (const group of groups) {
+      if (group.onShow) this.shownEnds.push(group.onShow(context, () => this.refreshDomState()));
+    }
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
@@ -36,7 +63,7 @@ export class LatentSettingTab<V extends { [K in keyof V]: object }> extends Plug
       type: 'group',
       id: group.info.id,
       heading: group.info.heading,
-      items: group.definitions(context),
+      items: group.definitions(context, { shown: () => this.show() }),
     }));
     return [issueRow, ...groups];
   }

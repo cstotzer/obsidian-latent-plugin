@@ -8,6 +8,7 @@ const obsidianStub = require('./helpers/obsidian-stub.cjs');
 
 const { LatentSettingTab } = loadSource('ui/settings/settings-tab.ts', { obsidian: obsidianStub });
 const { diagnosticsGroup } = loadSource('ui/settings/diagnostics-group.ts', { obsidian: obsidianStub });
+const { embeddingGroup } = loadSource('ui/settings/embedding-group.ts', { obsidian: obsidianStub });
 
 function context(over = {}) {
   const notices = [];
@@ -142,4 +143,53 @@ test('a phone keeps the stored desktop path when the level changes', async () =>
   const { tab, store } = makeTab({ logFilePath: '/Users/me/custom.log' }, { ctx: context({ isDesktop: false }) });
   await tab.setControlValue('logLevel', 'warn');
   assert.equal(store.storage.data.logFilePath, '/Users/me/custom.log');
+});
+
+// --- model-download: the "Embedding model" group, its place and its subscription ------------------
+
+function embeddingContext() {
+  const listeners = new Set();
+  const model = {
+    calls: [],
+    state: () => ({ kind: 'missing', storedBytes: 0, totalBytes: 137_438_683 }),
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    listeners,
+    async refresh() { model.calls.push('refresh'); },
+    async download() { return { outcome: 'ready', downloaded: [], ms: 0 }; },
+    cancel() {},
+    async remove() { return true; },
+  };
+  return { model, ctx: context({ embeddingModel: model, confirm: async () => true }) };
+}
+
+test('the tab has two groups in order: "Embedding model" before "Diagnostics"', () => {
+  const { ctx } = embeddingContext();
+  const { tab } = makeTab({}, { groups: [diagnosticsGroup, embeddingGroup], ctx });
+  const groups = tab.getSettingDefinitions().filter((d) => d.type === 'group');
+  assert.deepEqual(groups.map((g) => [g.id, g.heading]), [['embedding-model', 'Embedding model'], ['diagnostics-logging', 'Diagnostics']]);
+});
+
+test('showing the tab (the first row renders) subscribes the group and reads the cache once; hide unsubscribes', () => {
+  const { model, ctx } = embeddingContext();
+  const { tab } = makeTab({}, { groups: [embeddingGroup, diagnosticsGroup], ctx });
+  const renderStatus = () => groupOf(tab.getSettingDefinitions(), 'embedding-model').items[0].render({ setDesc() {} });
+  assert.equal(model.listeners.size, 0, 'nothing is subscribed before the tab is shown');
+  renderStatus();
+  assert.equal(model.listeners.size, 1);
+  assert.deepEqual(model.calls, ['refresh']);
+  renderStatus();
+  assert.equal(model.listeners.size, 1, 'rendering twice subscribes once');
+  tab.hide();
+  assert.equal(model.listeners.size, 0);
+  renderStatus();
+  assert.equal(model.listeners.size, 1, 'a new showing subscribes again');
+});
+
+test('a state event re-evaluates the rows (refreshDomState)', () => {
+  const { model, ctx } = embeddingContext();
+  const { tab } = makeTab({}, { groups: [embeddingGroup], ctx });
+  groupOf(tab.getSettingDefinitions(), 'embedding-model').items[0].render({ setDesc() {} });
+  const before = tab.refreshes;
+  for (const listener of model.listeners) listener({ kind: 'ready', storedBytes: 1 });
+  assert.equal(tab.refreshes, before + 1);
 });

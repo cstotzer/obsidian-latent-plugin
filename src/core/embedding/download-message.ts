@@ -2,6 +2,7 @@
 // each failure kind, the failure message and the final texts of the progress notice. Plain
 // functions, so the wording is tested without Obsidian.
 
+import type { DownloadState } from './downloads';
 import type { FailureKind, FailureSummary } from './failures';
 
 /** Decimal megabytes, as Hugging Face and the file manager show them. */
@@ -56,3 +57,38 @@ export function failedDownloadNotice(message: string): string {
 }
 
 export const ELSEWHERE_NOTICE = 'Latent: the embedding model is being downloaded in another window.';
+
+/** "Storage used" text: "0 MB" for nothing, else the size. */
+export function storageText(bytes: number): string {
+  return bytes <= 0 ? '0 MB' : formatSize(bytes);
+}
+
+/** The bytes the cache holds in this state; null while it has not been read. */
+export function storedBytesOf(state: DownloadState): number | null {
+  switch (state.kind) {
+    case 'checking':
+      return null;
+    case 'downloading':
+      return state.receivedBytes;
+    default:
+      return state.storedBytes;
+  }
+}
+
+/** The status of the model in the settings: "Not downloaded", "Partly downloaded (42 of 137 MB)", … */
+export function statusText(state: DownloadState): string {
+  switch (state.kind) {
+    case 'checking':
+      return 'Checking …';
+    case 'missing':
+      return state.storedBytes > 0 ? `Partly downloaded (${progressSize(state.storedBytes, state.totalBytes)})` : 'Not downloaded';
+    case 'downloading':
+      return `Downloading: ${progressSize(state.receivedBytes, state.totalBytes)}`;
+    case 'ready':
+      return 'Ready';
+    case 'failed':
+      return `Failed: ${state.message}`;
+    case 'elsewhere':
+      return 'Downloading in another window';
+  }
+}

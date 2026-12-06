@@ -4,6 +4,8 @@ function recordingSetting() {
   const buttons = [];
   const setting = {
     buttons,
+    desc: '',
+    setDesc(text) { setting.desc = text; return setting; },
     addButton(configure) {
       const button = {
         text: '',

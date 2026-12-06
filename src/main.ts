@@ -29,8 +29,10 @@ import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
 import type { DesktopLogging } from './adapters/desktop';
+import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
+import { embeddingGroup } from './ui/settings/embedding-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
 
 /** The embedding worker's source, defined by the build (build.js; ADR 0003). Only read when the worker starts. */
@@ -45,7 +47,7 @@ const sections: SectionList<Values> = {
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
-const groups = [diagnosticsGroup];
+const groups = [embeddingGroup, diagnosticsGroup];
 
 const LOG_FOLDER_NAME = 'logs';
 
@@ -128,12 +130,15 @@ export default class LatentPlugin extends Plugin {
     });
     await diagnostics.start();
 
-    // 4. The settings tab.
+    // 4. The embedding model's services (nothing starts and nothing is downloaded yet), then the settings tab.
+    const { downloads, selfTest } = this.createEmbedding(logger);
     const context: SettingsContext = {
       isDesktop,
       notice: (message) => {
         new Notice(message);
       },
+      confirm: (request) => confirmInModal(this.app, request),
+      embeddingModel: downloads,
       diagnostics: {
         defaultLogPath: desktop?.defaultLogPath ?? '',
         openLogFolder: async (): Promise<OpenFolderOutcome> => {
@@ -146,8 +151,8 @@ export default class LatentPlugin extends Plugin {
     };
     this.addSettingTab(new LatentSettingTab(this.app, this, { groups, store, sections, context }));
 
-    // 5. The embedding model: nothing starts and nothing is downloaded until the test is run.
-    this.registerEmbeddingTest(logger);
+    // 5. The command that tests the embedding model; the first download happens on the user's action only.
+    this.registerEmbeddingTest(selfTest);
 
     // 6. Settings problems: one notice at load, and one for a problem found later.
     if (store.issue) new Notice(settingsIssueMessage(store.issue));
@@ -163,8 +168,8 @@ export default class LatentPlugin extends Plugin {
     void this.diagnostics?.close();
   }
 
-  /** The command "Test the embedding model" (embedding-model), on desktop and on mobile. */
-  private registerEmbeddingTest(logger: Logger): void {
+  /** The embedding worker host, the one download service and the self-test (embedding-model); nothing runs until asked. */
+  private createEmbedding(logger: Logger): { downloads: ModelDownloads; selfTest: SelfTest } {
     const log = logger.forSource('embedding-model');
     const embedder = new WorkerEmbedder({
       createWorker: createEmbeddingWorker,
@@ -206,6 +211,11 @@ export default class LatentPlugin extends Plugin {
         };
       },
     });
+    return { downloads, selfTest };
+  }
+
+  /** The command "Test the embedding model" (embedding-model), on desktop and on mobile. */
+  private registerEmbeddingTest(selfTest: SelfTest): void {
     this.addCommand({
       id: 'test-embedding-model',
       name: 'Test the embedding model',

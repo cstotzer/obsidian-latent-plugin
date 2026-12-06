@@ -20,15 +20,31 @@ class PluginSettingTab {
   }
   update() { this.updates++; }
   refreshDomState() { this.refreshes++; }
+  hide() { this.hidden = (this.hidden ?? 0) + 1; }
 }
 
 // A notice records its message in `Notice.shown`; tests clear it with `Notice.shown.length = 0`.
+// `Notice.created` records each notice with its duration, every `setMessage` and whether it was hidden.
 class Notice {
-  constructor(message) {
+  constructor(message, duration) {
     Notice.shown.push(message);
+    this.message = message;
+    this.duration = duration;
+    this.messages = [message];
+    this.hidden = false;
+    Notice.created.push(this);
+  }
+  setMessage(message) {
+    this.message = message;
+    this.messages.push(message);
+    return this;
+  }
+  hide() {
+    this.hidden = true;
   }
 }
 Notice.shown = [];
+Notice.created = [];
 
 // A desktop app by default; tests set `Platform.isDesktopApp` for mobile.
 const Platform = { isDesktopApp: true };
@@ -42,4 +58,46 @@ function requestUrl(params) {
 requestUrl.calls = [];
 requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
 
-module.exports = { Plugin, PluginSettingTab, Notice, Platform, requestUrl };
+// A dialog: `open()` runs `onOpen`, `close()` runs `onClose`; its buttons come from `Setting`.
+class Modal {
+  constructor(app) {
+    this.app = app;
+    this.title = '';
+    this.buttons = [];
+    this.paragraphs = [];
+    this.contentEl = {
+      createEl: (tag, options) => { this.paragraphs.push(options?.text); },
+      empty: () => { this.emptied = true; },
+      modal: this,
+    };
+  }
+  setTitle(title) { this.title = title; return this; }
+  open() { Modal.opened.push(this); this.onOpen(); }
+  close() { this.onClose(); }
+}
+Modal.opened = [];
+
+// Only `addButton`, as the dialog uses it: buttons record their text, style and click handlers.
+class Setting {
+  constructor(containerEl) {
+    this.containerEl = containerEl;
+  }
+  addButton(configure) {
+    const button = {
+      text: '',
+      style: 'default',
+      handlers: [],
+      setButtonText(text) { button.text = text; return button; },
+      onClick(handler) { button.handlers.push(handler); return button; },
+      setCta() { button.style = 'cta'; return button; },
+      setWarning() { button.style = 'warning'; return button; },
+      setDestructive() { button.style = 'destructive'; return button; },
+      click() { for (const handler of button.handlers) handler(); },
+    };
+    this.containerEl.modal.buttons.push(button);
+    configure(button);
+    return this;
+  }
+}
+
+module.exports = { Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };

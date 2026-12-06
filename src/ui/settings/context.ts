@@ -3,6 +3,7 @@
 // build one without Obsidian and without the desktop adapter.
 
 import type { SettingGroupItem } from 'obsidian';
+import type { DownloadResult, DownloadState } from '../../core/embedding/downloads';
 import type { TabGroupInfo } from '../../core/settings/tab-groups';
 
 /** How "Open log folder" ended (the desktop adapter's result, by shape). */
@@ -25,17 +26,52 @@ export interface DiagnosticsActions {
   copyLog(): Promise<CopyLogOutcome>;
 }
 
+/** What the "Embedding model" group uses of the download service (model-download design D8). */
+export interface EmbeddingModelActions {
+  state(): DownloadState;
+  /** Calls `listener` on every new state; the result removes the listener. */
+  subscribe(listener: (state: DownloadState) => void): () => void;
+  /** Reads the cache (once when the tab is shown); the state events tell the result. */
+  refresh(): Promise<void>;
+  download(): Promise<DownloadResult>;
+  cancel(): void;
+  /** False when a download runs and nothing was deleted. */
+  remove(): Promise<boolean>;
+}
+
+/** A question the user answers in a dialog. */
+export interface ConfirmRequest {
+  readonly title: string;
+  readonly message: string;
+  /** The text of the confirm button, which uses the warning style. */
+  readonly confirmText: string;
+}
+
 export interface SettingsContext {
   /** True on the desktop app (`Platform.isDesktopApp`), false on a phone or tablet. */
   readonly isDesktop: boolean;
   /** Shows a notice. */
   notice(message: string): void;
+  /** Asks in a dialog; true when the user confirmed. */
+  confirm(request: ConfirmRequest): Promise<boolean>;
   readonly diagnostics: DiagnosticsActions;
+  readonly embeddingModel: EmbeddingModelActions;
+}
+
+/** What the tab offers a group while the tab is shown. */
+export interface TabView {
+  /** The tab is on screen: the group may subscribe now (the tab ends it on hide). */
+  shown(): void;
 }
 
 /** One capability's group of settings in the tab. */
 export interface SettingsGroup {
   readonly info: TabGroupInfo;
   /** The group's rows. Called on every render of the tab. */
-  definitions(context: SettingsContext): SettingGroupItem[];
+  definitions(context: SettingsContext, view?: TabView): SettingGroupItem[];
+  /**
+   * Called when the tab is shown: subscribe to what changes while it is open. `refresh` re-evaluates the
+   * rows' `visible` predicates. Returns what to call when the tab is hidden.
+   */
+  onShow?(context: SettingsContext, refresh: () => void): () => void;
 }
