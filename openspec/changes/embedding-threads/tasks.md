@@ -8,7 +8,7 @@ Known gaps this change touches (register kept outside this repo):
 
 ## 1. Thread choice
 
-- [ ] 1.1 Add `src/core/embedding/threads.ts` (D1: `MAX_THREADS`, `ThreadFacts`, `ThreadReason`, `chooseThreads`); `tests/embedding-threads.test.cjs` covers `hardwareConcurrency` undefined, 0, -1, `NaN`, 1, 2, 3, 4, 8, 12 and 64 (expected 1, 1, 1, 1, 1, 1, 1, 2, 4, 4, 4), each reason (`threads`, `no-shared-array-buffer`, `no-wasm-threads`, `one-core`), `crossOriginIsolated` true or false never changing the result, and that `no-shared-array-buffer` wins over `one-core`; then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 1.1 Add `src/core/embedding/threads.ts` (D1: `MAX_THREADS`, `ThreadFacts`, `ThreadReason`, `chooseThreads`); `tests/embedding-threads.test.cjs` covers `hardwareConcurrency` undefined, 0, -1, `NaN`, 1, 2, 3, 4, 8, 12 and 64 (expected 1, 1, 1, 1, 1, 1, 1, 2, 4, 4, 4), each reason (`threads`, `no-shared-array-buffer`, `no-wasm-threads`, `one-core`), `crossOriginIsolated` true or false never changing the result, and that `no-shared-array-buffer` wins over `one-core`; then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 2. Worker, protocol and build
 
