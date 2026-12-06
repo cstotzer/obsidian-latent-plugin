@@ -5,6 +5,7 @@
 // and every other fetch is refused and logged (ADR 0003).
 
 import type { ModelEntry, ModelFile } from '../../../core/embedding/catalog';
+import type { ThreadChoice, ThreadFacts } from '../../../core/embedding/threads';
 import type { LogLevelName } from '../protocol';
 
 /** Where the worker reads complete files: the IndexedDB read side. */
@@ -39,6 +40,7 @@ export type Post = (message: { type: 'log'; level: LogLevelName; message: string
 /** The prefix of every model file's cache key; not a URL, so nothing can mistake it for one. */
 export const LOCAL_MODEL_PATH = 'latent-cache/';
 export const BLOCKED_MESSAGE = 'Blocked a network call from the embedding runtime';
+export const GLUE_FETCH_MESSAGE = 'Embedding thread glue read through fetch';
 export const NO_SIMD_MESSAGE = "this device's WebAssembly has no SIMD support";
 
 /** The key transformers.js asks the cache for a file of the model. */
@@ -72,12 +74,42 @@ export function networkHost(input: unknown): string | null {
   }
 }
 
-/** A function that refuses, for `env.fetch` and `globalThis.fetch`. */
-function refusingFetch(post: Post, mode: 'not-found' | 'reject'): (input: unknown) => Promise<Response> {
+/** The text of a fetch input: a string, a URL or a Request. */
+function inputText(input: unknown): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.href : typeof (input as { url?: unknown } | null)?.url === 'string' ? (input as { url: string }).url : '';
+}
+
+/** What the log says about a refused address: the host of an http(s) address, the scheme of any other absolute one, nothing for a relative cache key. */
+function blockedDetails(input: unknown): Record<string, unknown> | null {
+  try {
+    const url = new URL(inputText(input));
+    return url.protocol === 'http:' || url.protocol === 'https:' ? { host: url.hostname } : { scheme: url.protocol.slice(0, -1) };
+  } catch {
+    return null;
+  }
+}
+
+/** The address the worker's global `fetch` lets through (embedding-threads D6): the Blob URL of the worker's own thread glue. */
+export interface GlueGate {
+  allowGlue(url: string): void;
+}
+
+/**
+ * A function that refuses, for `env.fetch` and `globalThis.fetch`. The global one lets through exactly
+ * the glue's own Blob URL (compared as a string), to the original `fetch`, and logs that at debug.
+ */
+function refusingFetch(post: Post, mode: 'not-found' | 'reject', glue?: { url: string | null; original: unknown }): (input: unknown) => Promise<Response> {
   return (input) => {
-    const host = networkHost(input);
-    if (host !== null) post({ type: 'log', level: 'warn', message: BLOCKED_MESSAGE, details: { host } });
-    if (mode === 'reject') return Promise.reject(new Error(host === null ? 'blocked network call' : `blocked network call to ${host}`));
+    if (glue?.url != null && inputText(input) === glue.url && typeof glue.original === 'function') {
+      post({ type: 'log', level: 'debug', message: GLUE_FETCH_MESSAGE });
+      return (glue.original as (input: unknown) => Promise<Response>)(input);
+    }
+    const details = blockedDetails(input);
+    if (details !== null) post({ type: 'log', level: 'warn', message: BLOCKED_MESSAGE, details });
+    if (mode === 'reject') {
+      const host = details?.host;
+      return Promise.reject(new Error(typeof host === 'string' ? `blocked network call to ${host}` : 'blocked network call'));
+    }
     // transformers.js asks `env.fetch` for a local path when the cache has no answer: "not found".
     return Promise.resolve(new Response(null, { status: 404 }));
   };
@@ -91,6 +123,46 @@ export function assertSimd(validate: (bytes: Uint8Array<ArrayBuffer>) => boolean
   if (!validate(SIMD_PROBE)) throw new Error(NO_SIMD_MESSAGE);
 }
 
+/**
+ * The minimal WebAssembly module that uses an atomic instruction, copied from wasm-feature-detect
+ * 1.10.1 (`threads()`), the same bytes ONNX Runtime's own probe validates.
+ */
+const THREADS_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 4, 1, 3, 1, 1, 10, 11, 1, 9, 0, 65, 0, 254, 16, 2, 0, 26, 11]);
+
+/** The parts of the worker's global scope the thread probe and the facts read. */
+export interface ThreadScope {
+  SharedArrayBuffer?: unknown;
+  MessageChannel?: new () => { port1: { postMessage(message: unknown): void } };
+  navigator?: { hardwareConcurrency?: number };
+  crossOriginIsolated?: boolean;
+}
+
+/**
+ * True when a shared buffer can be created and posted and WebAssembly validates a module with an
+ * atomic instruction (wasm-feature-detect 1.10.1's `threads()`, as ONNX Runtime probes it).
+ */
+export function probeThreads(scope: ThreadScope, validate: (bytes: Uint8Array<ArrayBuffer>) => boolean): boolean {
+  try {
+    const Shared = scope.SharedArrayBuffer;
+    if (typeof Shared !== 'function') return false;
+    if (typeof scope.MessageChannel === 'function') new scope.MessageChannel().port1.postMessage(new (Shared as new (length: number) => object)(1));
+    return validate(THREADS_PROBE);
+  } catch {
+    return false;
+  }
+}
+
+/** What `chooseThreads` needs, gathered from the worker's scope. */
+export function threadFacts(scope: ThreadScope, validate: (bytes: Uint8Array<ArrayBuffer>) => boolean): ThreadFacts {
+  const sharedArrayBuffer = typeof scope.SharedArrayBuffer === 'function';
+  return {
+    hardwareConcurrency: scope.navigator?.hardwareConcurrency,
+    sharedArrayBuffer,
+    threadsProbe: sharedArrayBuffer && probeThreads(scope, validate),
+    crossOriginIsolated: scope.crossOriginIsolated,
+  };
+}
+
 export interface ConfigureOptions {
   env: RuntimeEnv;
   model: ModelEntry;
@@ -101,7 +173,7 @@ export interface ConfigureOptions {
 }
 
 /** Closes every way the runtime could download: only the host's stored files remain. */
-export function configureRuntime({ env, model, source, post, scope }: ConfigureOptions): void {
+export function configureRuntime({ env, model, source, post, scope }: ConfigureOptions): GlueGate {
   env.allowRemoteModels = false;
   // Local models stay on, with a non-URL prefix: transformers.js throws when both are off.
   env.allowLocalModels = true;
@@ -112,18 +184,68 @@ export function configureRuntime({ env, model, source, post, scope }: ConfigureO
   env.customCache = createModelCache(model, source);
   env.useWasmCache = false;
   env.fetch = refusingFetch(post, 'not-found');
-  scope.fetch = refusingFetch(post, 'reject');
+  const glue = { url: null as string | null, original: scope.fetch };
+  scope.fetch = refusingFetch(post, 'reject', glue);
+  return {
+    allowGlue(url) {
+      glue.url = url;
+    },
+  };
 }
 
-/** Hands ONNX Runtime its `.wasm` as bytes, single-threaded, with nothing to fetch. */
-export async function provideWasm(env: RuntimeEnv, wasm: ModelFile, source: BlobSource): Promise<void> {
+const ONE_THREAD: ThreadChoice = { threads: 1, reason: 'one-core' };
+
+/**
+ * Hands ONNX Runtime its `.wasm` as bytes with nothing to fetch. One thread: `wasmPaths` stays
+ * undefined and the glue embedded in the bundle runs, exactly as before threads. Several threads:
+ * `wasmPaths` is exactly `{ mjs: <the worker's own Blob URL of the patched glue> }`, never
+ * transformers.js's jsDelivr default (embedding-threads D2, D6).
+ */
+export async function provideWasm(env: RuntimeEnv, wasm: ModelFile, source: BlobSource, decision: ThreadChoice = ONE_THREAD, makeGlueUrl?: () => string): Promise<void> {
   const blob = await source.read(wasm.sha256);
   if (!blob) throw new Error(`the runtime file (${wasm.id}) is not in the cache`);
   const flags = (env.backends.onnx.wasm ??= {});
   flags.wasmBinary = new Uint8Array(await blob.arrayBuffer());
-  flags.wasmPaths = undefined;
-  flags.numThreads = 1;
   flags.proxy = false;
+  if (decision.threads > 1 && makeGlueUrl) {
+    flags.numThreads = decision.threads;
+    flags.wasmPaths = { mjs: makeGlueUrl() };
+  } else {
+    flags.numThreads = 1;
+    flags.wasmPaths = undefined;
+  }
+}
+
+/** The console of a worker scope: only the two methods the runtime's problems arrive through. */
+export interface ForwardableConsole {
+  warn: (...args: unknown[]) => void;
+  error: (...args: unknown[]) => void;
+}
+
+const FORWARDED_LIMIT = 500;
+
+function argumentText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value !== null && typeof value === 'object') {
+    const message = (value as { message?: unknown }).message;
+    return typeof message === 'string' ? message : '[object]';
+  }
+  return String(value);
+}
+
+/**
+ * Replaces `warn` and `error` of the worker's console with functions that post a log message
+ * (embedding-threads D7): ONNX Runtime reports its thread fallback there. The text is the first line
+ * of the arguments joined, cut at 500 characters; objects and errors contribute their `message`
+ * only. `log`, `info` and `debug` stay untouched.
+ */
+export function forwardConsole(scopeConsole: ForwardableConsole, post: Post): void {
+  const forward = (level: 'warn' | 'error') => (...args: unknown[]): void => {
+    const line = (args.map(argumentText).join(' ').split(/\r?\n/)[0] ?? '').slice(0, FORWARDED_LIMIT);
+    post({ type: 'log', level, message: `ONNX Runtime: ${line}`, details: { source: 'onnxruntime' } });
+  };
+  scopeConsole.warn = forward('warn');
+  scopeConsole.error = forward('error');
 }
 
 /** The part of a transformers.js tokenizer that holds its length cap. */
