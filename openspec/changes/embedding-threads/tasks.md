@@ -31,8 +31,8 @@ Known gaps this change touches (register kept outside this repo):
 
 ## 5. Docs
 
-- [ ] 5.1 `docs/architecture.md`: threads in the worker (the choice in core, the probe, the glue Blob URL as the thread workers' script, the fallback, the lifetime), the ONNX Runtime row no longer "single-threaded", the build's glue patch and bundle checks 4b and 6, the protocol's `loaded.threads`; check every path named exists.
-- [ ] 5.2 `AGENTS.md` ("Embeddings run in a worker": threads, Node globals hidden in the worker by the wrapper and in the thread workers by the glue patch, the glue's own Blob URL let through by the refusing `fetch`, every other address refused; after every transformers.js or onnxruntime-web update re-check `patchThreadGlue`'s count, bundle checks 4b and 6, `npm run test:model` including the thread test, and the dev Obsidian self-test's thread line; Status line) and `README.md` where it states speed or threading; then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 5.1 `docs/architecture.md`: threads in the worker (the choice in core, the probe, the glue Blob URL as the thread workers' script, the fallback, the lifetime), the ONNX Runtime row no longer "single-threaded", the build's glue patch and bundle checks 4b and 6, the protocol's `loaded.threads`; check every path named exists.
+- [x] 5.2 `AGENTS.md` ("Embeddings run in a worker": threads, Node globals hidden in the worker by the wrapper and in the thread workers by the glue patch, the glue's own Blob URL let through by the refusing `fetch`, every other address refused; after every transformers.js or onnxruntime-web update re-check `patchThreadGlue`'s count, bundle checks 4b and 6, `npm run test:model` including the thread test, and the dev Obsidian self-test's thread line; Status line) and `README.md` where it states speed or threading; then `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 6. Manual checks (VERIFY runs them)
 
