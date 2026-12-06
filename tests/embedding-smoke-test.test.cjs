@@ -172,11 +172,28 @@ test('notices: download start with the size, finish, failure with step and reaso
 test('the result notice: numbers and "go criteria are met", or each missed criterion', () => {
   const met = smoke.evaluateGoCriteria({ loadMs: 4200, sectionsPerSecond: 12.3, hits: 9 });
   assert.equal(
-    message.resultNotice({ platform: 'macos', loadMs: 4200, sectionsPerSecond: 12.3, smokeHits: 9, smokeTotal: 10, verdict: met }),
-    'Latent embedding test on macos: load 4.2 s, 12.3 sections/s at 256 tokens, smoke test 9 of 10. The go criteria are met on this device.',
+    message.resultNotice({ platform: 'macos', threads: 4, threadReason: 'threads', loadMs: 4200, sectionsPerSecond: 12.3, sectionsPerSecond128: 25.04, smokeHits: 9, smokeTotal: 10, verdict: met }),
+    'Latent embedding test on macos: 4 threads, load 4.2 s, 12.3 sections/s at 256 tokens (25.0 at 128), smoke test 9 of 10. The go criteria are met on this device.',
   );
   const missed = smoke.evaluateGoCriteria({ loadMs: 25_000, sectionsPerSecond: 3, hits: 9 });
-  const text = message.resultNotice({ platform: 'ios', loadMs: 25_000, sectionsPerSecond: 3, smokeHits: 9, smokeTotal: 10, verdict: missed });
+  const text = message.resultNotice({ platform: 'ios', threads: 1, threadReason: 'no-shared-array-buffer', loadMs: 25_000, sectionsPerSecond: 3, sectionsPerSecond128: 6, smokeHits: 9, smokeTotal: 10, verdict: missed });
   assert.match(text, /Go criteria not met: load time 25\.0 s \(limit 20 s\); 3\.0 sections\/s at 256 tokens \(needs 5\)\.$/);
   assert.ok(!text.includes('smoke test 9 of 10 (needs'), 'a met criterion is not listed as missed');
+});
+
+test('the thread text: the count, or one thread with the reason in words', () => {
+  assert.equal(message.threadsText(4, 'threads'), '4 threads');
+  assert.equal(message.threadsText(2, 'threads'), '2 threads');
+  assert.equal(message.threadsText(1, 'no-shared-array-buffer'), '1 thread (no shared memory on this device)');
+  assert.equal(message.threadsText(1, 'no-wasm-threads'), '1 thread (WebAssembly threads are not supported here)');
+  assert.equal(message.threadsText(1, 'one-core'), '1 thread (few CPU cores)');
+  assert.equal(message.threadsText(1, 'runtime-fallback'), '1 thread (the runtime fell back after the threads failed to start)');
+});
+
+test('the result notice with one thread names the reason', () => {
+  const met = smoke.evaluateGoCriteria({ loadMs: 4200, sectionsPerSecond: 6, hits: 9 });
+  assert.equal(
+    message.resultNotice({ platform: 'android', threads: 1, threadReason: 'one-core', loadMs: 4200, sectionsPerSecond: 6, sectionsPerSecond128: 11.5, smokeHits: 9, smokeTotal: 10, verdict: met }),
+    'Latent embedding test on android: 1 thread (few CPU cores), load 4.2 s, 6.0 sections/s at 256 tokens (11.5 at 128), smoke test 9 of 10. The go criteria are met on this device.',
+  );
 });

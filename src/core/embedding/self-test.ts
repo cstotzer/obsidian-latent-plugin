@@ -1,5 +1,6 @@
-// The embedding self-test (embedding-runtime design D9): downloads missing files, loads the model,
-// measures speed at 256 tokens, runs the retrieval smoke test, logs the numbers and tells the user
+// The embedding self-test (embedding-runtime design D9, embedding-threads D12): downloads missing
+// files, loads the model, measures speed at 256 tokens (the go measure) and, for information, at 128
+// tokens, reports the thread count, runs the retrieval smoke test, logs the numbers and tells the user
 // in notices. One run at a time. Everything outside core comes in through ports; nothing it logs
 // holds a text or a vector, only ids, ranks and numbers.
 
@@ -7,6 +8,7 @@ import type { Log } from '../diagnostics/logger';
 import type { Embedder } from '../ports/embedder';
 import type { ModelEntry } from './catalog';
 import { ensureModelFiles, missingFiles, type ModelFilePorts } from './model-files';
+import type { ThreadReason } from './threads';
 import { benchmarkTexts, FIXTURE_QUERIES, FIXTURE_SECTIONS } from './self-test-fixture';
 import {
   ALREADY_RUNNING,
@@ -22,6 +24,8 @@ import { evaluateGoCriteria, scoreSmokeTest, type GoVerdict, type QueryRank } fr
 export const BATCH_SIZE = 8;
 export const BATCH_COUNT = 4;
 export const BENCHMARK_TOKENS = 256;
+/** The same texts cut at 128 tokens, for information only: the go criteria use the 256-token number. */
+export const SHORT_BENCHMARK_TOKENS = 128;
 
 export interface PlatformFacts {
   /** `ios`, `android`, `macos`, `windows` or `linux`. */
@@ -50,6 +54,12 @@ export interface SelfTestResult {
   readonly warmBatchMs: number;
   readonly msPerSection: number;
   readonly sectionsPerSecond: number;
+  /** How many WebAssembly threads the embedding worker ran, and why (embedding-threads D3). */
+  readonly threads: number;
+  readonly threadReason: ThreadReason;
+  /** The mean of the warm 128-token batches, and the speed they give; for information only. */
+  readonly warmBatchMs128: number;
+  readonly sectionsPerSecond128: number;
   readonly smokeHits: number;
   readonly ranks: readonly QueryRank[];
   readonly maxNormDeviation: number;
@@ -103,6 +113,10 @@ export class SelfTest {
         warmBatchMs: result.warmBatchMs,
         msPerSection: result.msPerSection,
         sectionsPerSecond: result.sectionsPerSecond,
+        threads: result.threads,
+        threadReason: result.threadReason,
+        warmBatchMs128: result.warmBatchMs128,
+        sectionsPerSecond128: result.sectionsPerSecond128,
         smokeHits: result.smokeHits,
         ranks: result.ranks,
         maxNormDeviation: result.maxNormDeviation,
@@ -111,8 +125,11 @@ export class SelfTest {
       this.deps.notice(
         resultNotice({
           platform: result.platform,
+          threads: result.threads,
+          threadReason: result.threadReason,
           loadMs: result.loadMs,
           sectionsPerSecond: result.sectionsPerSecond,
+          sectionsPerSecond128: result.sectionsPerSecond128,
           smokeHits: result.smokeHits,
           smokeTotal: FIXTURE_QUERIES.length,
           verdict: result.verdict,
@@ -146,17 +163,13 @@ export class SelfTest {
 
     // 2. Load the model.
     const loadStarted = now();
-    await inStep('load', () => embedder.load(entry));
+    const loaded = await inStep('load', () => embedder.load(entry));
     const loadMs = now() - loadStarted;
 
-    // 3. Speed: 4 batches of 8 texts of at least 256 tokens, cut at 256.
+    // 3. Speed: 4 batches of 8 texts of at least 256 tokens, cut at 256 (the go measure), then the
+    // same texts cut at 128 (information only).
     const texts = benchmarkTexts(BATCH_SIZE * BATCH_COUNT);
-    const batchMs: number[] = [];
-    for (let batch = 0; batch < BATCH_COUNT; batch++) {
-      const started = now();
-      await inStep('benchmark', () => embedder.embed(texts.slice(batch * BATCH_SIZE, (batch + 1) * BATCH_SIZE), { maxTokens: BENCHMARK_TOKENS }));
-      batchMs.push(now() - started);
-    }
+    const batchMs = await this.timeBatches(texts, BENCHMARK_TOKENS);
     const coldBatchMs = batchMs[0] ?? 0;
     const warm = batchMs.slice(1);
     const warmTotalMs = warm.reduce((sum, ms) => sum + ms, 0);
@@ -164,6 +177,10 @@ export class SelfTest {
     const warmSections = warm.length * BATCH_SIZE;
     const msPerSection = warmTotalMs / warmSections;
     const sectionsPerSecond = warmTotalMs > 0 ? warmSections / (warmTotalMs / 1000) : Number.POSITIVE_INFINITY;
+    const warm128 = (await this.timeBatches(texts, SHORT_BENCHMARK_TOKENS)).slice(1);
+    const warm128TotalMs = warm128.reduce((sum, ms) => sum + ms, 0);
+    const warmBatchMs128 = warm128TotalMs / warm128.length;
+    const sectionsPerSecond128 = warm128TotalMs > 0 ? (warm128.length * BATCH_SIZE) / (warm128TotalMs / 1000) : Number.POSITIVE_INFINITY;
 
     // 4. Retrieval: the fixed sections and queries, ranked by dot product.
     const sectionVectors = await inStep('smoke test', () => this.embedAll(FIXTURE_SECTIONS.map((section) => entry.passagePrefix + section.text)));
@@ -180,11 +197,26 @@ export class SelfTest {
       warmBatchMs,
       msPerSection,
       sectionsPerSecond,
+      threads: loaded.threads.count,
+      threadReason: loaded.threads.reason,
+      warmBatchMs128,
+      sectionsPerSecond128,
       smokeHits: smoke.hits,
       ranks: smoke.ranks,
       maxNormDeviation: smoke.maxNormDeviation,
       verdict,
     };
+  }
+
+  /** Embeds the texts in `BATCH_COUNT` batches of 8 cut at `maxTokens`; the time of each batch. */
+  private async timeBatches(texts: string[], maxTokens: number): Promise<number[]> {
+    const batchMs: number[] = [];
+    for (let batch = 0; batch < BATCH_COUNT; batch++) {
+      const started = this.deps.files.now();
+      await inStep('benchmark', () => this.deps.embedder.embed(texts.slice(batch * BATCH_SIZE, (batch + 1) * BATCH_SIZE), { maxTokens }));
+      batchMs.push(this.deps.files.now() - started);
+    }
+    return batchMs;
   }
 
   /** Embeds `texts` in batches of 8 at the model's cap and returns the vectors in order. */
