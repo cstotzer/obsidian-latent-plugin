@@ -1,5 +1,6 @@
-// The self-test runner with a fake Embedder, the memory store and a manual clock: download notices,
-// the second run, a failure at each step, "already running", the result fields and the log points.
+// The self-test runner with a fake Embedder, the download service over the memory store and a
+// manual clock: the download through the service (its outcomes), the second run, "already loaded",
+// a failure at each step, "already running", the result fields and the log points.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -12,6 +13,8 @@ const { memoryModelStore } = require('./helpers/memory-model-store.cjs');
 const { DEFAULT_MODEL, RUNTIME_WASM } = loadSource('core/embedding/catalog.ts');
 const fixture = loadSource('core/embedding/self-test-fixture.ts');
 const { SelfTest, BATCH_SIZE } = loadSource('core/embedding/self-test.ts');
+const { ModelDownloads } = loadSource('core/embedding/downloads.ts');
+const { lockName } = loadSource('core/embedding/model-files.ts');
 
 const sha256 = {
   create() {
@@ -31,7 +34,6 @@ const files = [
 ];
 const entry = { ...DEFAULT_MODEL, files };
 // The runtime binary is marked cached in these tests, so the download is the two test files.
-const TOTAL = modelBytes.length + smallBytes.length;
 
 /** Unit vectors: section i is axis i; a query is its expected section's axis (the best case). */
 function axis(i) {
@@ -42,7 +44,7 @@ function axis(i) {
 const sectionIndex = new Map(fixture.FIXTURE_SECTIONS.map((s, i) => [s.text, i]));
 const queryExpected = new Map(fixture.FIXTURE_QUERIES.map((q) => [q.query, fixture.FIXTURE_SECTIONS.findIndex((s) => s.id === q.expected)]));
 
-function setup({ handler, runtimeCached = true, embedDelays, embedDelays128, wrongQueries = [], threads = { count: 4, reason: 'threads' } } = {}) {
+function setup({ handler, runtimeCached = true, embedDelays, embedDelays128, wrongQueries = [], threads = { count: 4, reason: 'threads' }, sticky = false, lock } = {}) {
   const store = memoryModelStore();
   if (runtimeCached) store.markComplete(RUNTIME_WASM);
   const timers = fakeTimers();
@@ -54,11 +56,15 @@ function setup({ handler, runtimeCached = true, embedDelays, embedDelays128, wro
     loadCalls: 0,
     failLoad: null,
     failEmbedAtCall: null,
+    /** The model is loaded already (by an earlier call, or by another caller). */
+    loaded: false,
     async load() {
       embedder.loadCalls++;
-      runCalls = 0;
       if (embedder.failLoad) throw embedder.failLoad;
+      runCalls = 0; // the fake's delays count the embed calls of each run
+      if (embedder.loaded) return { ms: 3000, dimensions: 384, threads, alreadyLoaded: true }; // answers at once
       clock += 3200; // the model takes 3.2 s to load
+      if (sticky) embedder.loaded = true;
       return { ms: 3000, dimensions: 384, threads };
     },
     async embed(texts, options) {
@@ -81,27 +87,30 @@ function setup({ handler, runtimeCached = true, embedDelays, embedDelays128, wro
   };
   const { log, entries } = recordingLog();
   const notices = [];
-  const ports = { fetcher, store, sha256, timers, now: () => clock };
+  const ports = { fetcher, store, sha256, timers, now: () => clock, random: () => 0.5, ...(lock ? { lock } : {}) };
+  const downloads = new ModelDownloads({ entry, ports, log });
   const selfTest = new SelfTest({
     entry,
-    files: ports,
+    downloads,
+    now: () => clock,
     embedder,
     log,
     notice: (m) => notices.push(m),
     facts: () => ({ platform: 'macos', hardwareConcurrency: 8, usedJSHeapSize: 123456 }),
   });
-  return { selfTest, embedder, notices, entries, store, fetcher, embedderCalls };
+  return { selfTest, embedder, notices, entries, store, fetcher, embedderCalls, downloads, timers };
 }
 
-test('first run: a notice with the total size, a notice when the download ends, then the result', async () => {
+test('first run: the model is downloaded through the service, no notice of its own, then the result notice', async () => {
   const t = setup();
+  const states = [];
+  t.downloads.subscribe((state) => states.push(state.kind));
   const outcome = await t.selfTest.run();
   assert.equal(outcome.status, 'finished');
-  assert.match(t.notices[0], new RegExp(`^Latent: downloading the embedding model \\(${Math.round(TOTAL / 1e6)} MB\\) …$`));
-  assert.equal(t.notices.length, 3);
-  assert.match(t.notices[1], /^Latent: the embedding model is downloaded \(/);
-  assert.match(t.notices[2], /^Latent embedding test on macos: 4 threads, load 3\.2 s, 20\.0 sections\/s at 256 tokens \(32\.0 at 128\), smoke test 10 of 10\. The go criteria are met on this device\.$/);
+  assert.equal(t.notices.length, 1, 'only the result notice: the progress notice is the presenter\'s');
+  assert.match(t.notices[0], /^Latent embedding test on macos: 4 threads, load 3\.2 s, 20\.0 sections\/s at 256 tokens \(32\.0 at 128\), smoke test 10 of 10\. The go criteria are met on this device\.$/);
   assert.equal(outcome.result.downloaded, true);
+  assert.ok(states.includes('downloading') && states.at(-1) === 'ready', 'the same states the settings group shows');
   assert.ok(t.store.files.has(files[0].sha256), 'the files are in the cache');
 });
 
@@ -187,10 +196,10 @@ test('failure at the download step: the notice names the step and the reason, th
   const outcome = await t.selfTest.run();
   assert.equal(outcome.status, 'failed');
   assert.equal(outcome.step, 'download');
-  assert.match(t.notices.at(-1), /^Latent: the embedding test failed at the download step: Could not download model: files\.example: HTTP 404$/);
+  assert.match(t.notices.at(-1), /^Latent: the embedding test failed at the download step: Could not download model: files\.example: HTTP 404\. Check the network connection/);
   const error = t.entries.find((e) => e.message === 'Embedding self-test failed');
   assert.equal(error.level, 'error');
-  assert.deepEqual(error.details[0], { step: 'download', reason: 'Could not download model: files.example: HTTP 404' });
+  assert.deepEqual(error.details[0], { step: 'download', reason: "Could not download model: files.example: HTTP 404. Check the network connection and Latent's log for details." });
 });
 
 test('failure at the load step', async () => {
@@ -251,7 +260,7 @@ test('log points: the finished line has the numbers and ids with ranks, and no t
   const details = line.details[0];
   assert.deepEqual(
     Object.keys(details).sort(),
-    ['coldBatchMs', 'criteria', 'downloadMs', 'downloaded', 'hardwareConcurrency', 'loadMs', 'maxNormDeviation', 'msPerSection', 'platform', 'ranks', 'sectionsPerSecond', 'sectionsPerSecond128', 'smokeHits', 'threadReason', 'threads', 'usedJSHeapSize', 'warmBatchMs', 'warmBatchMs128'].sort(),
+    ['alreadyLoaded', 'coldBatchMs', 'criteria', 'downloadMs', 'downloaded', 'hardwareConcurrency', 'loadMs', 'maxNormDeviation', 'msPerSection', 'platform', 'ranks', 'sectionsPerSecond', 'sectionsPerSecond128', 'smokeHits', 'threadReason', 'threads', 'usedJSHeapSize', 'warmBatchMs', 'warmBatchMs128'].sort(),
   );
   assert.equal(details.platform, 'macos');
   assert.equal(details.smokeHits, 10);
@@ -280,3 +289,95 @@ function entriesHaveFloatArrays(entries) {
   };
   return entries.some((entry) => entry.details.some(walk));
 }
+
+// --- model-download: the download step -----------------------------------------------------------
+
+test('a cached model makes no download and no download state', async () => {
+  const t = setup();
+  for (const file of files) t.store.markComplete(file);
+  const states = [];
+  t.downloads.subscribe((state) => states.push(state.kind));
+  const outcome = await t.selfTest.run();
+  assert.equal(outcome.status, 'finished');
+  assert.equal(t.fetcher.calls.length, 0);
+  assert.equal(outcome.result.downloaded, false);
+  assert.equal(outcome.result.downloadMs, 0);
+  assert.ok(!states.includes('downloading'));
+});
+
+test('the download is cancelled: the test ends at the download step with a notice', async () => {
+  const t = setup();
+  const full = (url, range, n) => (url.endsWith('model.bin') ? serve(modelBytes) : serve(smallBytes))(url, range, n);
+  t.fetcher.fetch = async (url, range) => { t.downloads.cancel(); return full(url, range); };
+  const outcome = await t.selfTest.run();
+  assert.deepEqual([outcome.status, outcome.step, outcome.reason], ['failed', 'download', 'the download was cancelled']);
+  assert.equal(t.notices.at(-1), 'Latent: the embedding test failed at the download step: the download was cancelled');
+  assert.equal(t.embedder.loadCalls, 0, 'the model is not loaded');
+});
+
+test('a file held by another window: the test says to run it again when that download is done', async () => {
+  const t = setup({ lock: { tryAcquire: async (name) => (name === lockName(files[0]) ? null : () => undefined) } });
+  const outcome = await t.selfTest.run();
+  assert.equal(outcome.step, 'download');
+  assert.equal(t.notices.at(-1), 'Latent: the embedding test failed at the download step: the model is being downloaded in another window; run the test again when it is done');
+});
+
+test('a download that joins one the settings started: one fetch sequence, both get the result', async () => {
+  const t = setup();
+  const settings = t.downloads.download();
+  const outcome = await t.selfTest.run();
+  assert.equal(outcome.status, 'finished');
+  assert.equal((await settings).outcome, 'ready');
+  assert.equal(t.fetcher.calls.length, 2, 'one request per file: model and config');
+});
+
+// --- model-download: roadmap note 1, "already loaded" ----------------------------------------------
+
+test('a second run in one session says "already loaded" with the first load\'s time, never "load 0.0 s"', async () => {
+  const t = setup({ sticky: true });
+  await t.selfTest.run();
+  t.notices.length = 0;
+  const outcome = await t.selfTest.run();
+  assert.equal(outcome.status, 'finished');
+  assert.match(t.notices[0], /^Latent embedding test on macos: 4 threads, already loaded \(first load 3\.2 s\), 20\.0 sections\/s/);
+  assert.ok(!/load 0\.0 s/.test(t.notices[0]));
+  assert.equal(outcome.result.loadMs, 3200);
+  assert.equal(outcome.result.alreadyLoaded, true);
+  const line = t.entries.filter((e) => e.message === 'Embedding self-test finished').at(-1).details[0];
+  assert.deepEqual([line.loadMs, line.alreadyLoaded], [3200, true]);
+});
+
+test('the first run reports alreadyLoaded false', async () => {
+  const t = setup({ sticky: true });
+  const outcome = await t.selfTest.run();
+  assert.equal(outcome.result.alreadyLoaded, false);
+  assert.equal(t.entries.find((e) => e.message === 'Embedding self-test finished').details[0].alreadyLoaded, false);
+});
+
+test('a model loaded by another caller before the first run: the load info\'s own time is the first load', async () => {
+  const t = setup({ sticky: true });
+  t.embedder.loaded = true; // loaded by the indexer, say
+  const outcome = await t.selfTest.run();
+  assert.equal(outcome.result.alreadyLoaded, true);
+  assert.equal(outcome.result.loadMs, 3000);
+  assert.match(t.notices.at(-1), /already loaded \(first load 3\.0 s\)/);
+});
+
+test('the load criterion uses the first load\'s time', async () => {
+  const t = setup({ sticky: true });
+  await t.selfTest.run();
+  const second = await t.selfTest.run();
+  const load = second.result.verdict.criteria.find((c) => c.id === 'load');
+  assert.equal(load.value, 3200);
+  assert.equal(load.met, true);
+});
+
+test('after the worker restarted the next load is a real one again and its time counts', async () => {
+  const t = setup({ sticky: true });
+  await t.selfTest.run();
+  t.embedder.loaded = false; // the worker crashed and was replaced
+  t.notices.length = 0;
+  const outcome = await t.selfTest.run();
+  assert.equal(outcome.result.alreadyLoaded, false);
+  assert.match(t.notices[0], /load 3\.2 s/);
+});

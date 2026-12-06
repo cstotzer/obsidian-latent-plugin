@@ -16,7 +16,7 @@ Planned for v1:
 
 ## Network use and the embedding model
 
-Latent embeds your notes on your device. It needs a model and a runtime that are not part of the plugin, so the first time you run the command **Latent: Test the embedding model** it downloads them once per device (about 137 MB) and keeps them in the app's own browser storage (IndexedDB), outside your vault and the plugin folder, so no sync service copies them. One copy serves every vault on the device. Nothing is downloaded until you run the command, and nothing is ever sent to these hosts but the request for the file.
+Latent embeds your notes on your device. It needs a model and a runtime that are not part of the plugin, so you download them once per device, from the **Embedding model** group in Latent's settings (button **Download**, with **Cancel** and **Remove**) or by running the command **Latent: Test the embedding model**, which downloads what is missing (about 137 MB) and keeps them in the app's own browser storage (IndexedDB), outside your vault and the plugin folder, so no sync service copies them. One copy serves every vault on the device. Nothing is downloaded until you press the button or run the command, and a cancelled or interrupted download continues where it stopped. An older plugin version cannot read the updated model cache. Nothing is ever sent to these hosts but the request for the file.
 
 Downloads go through Obsidian's own network stack (your operating system's proxy and certificate settings apply), from these hosts only, and every file is checked against a SHA-256 checksum pinned in the plugin before it is used:
 
@@ -27,6 +27,15 @@ Downloads go through Obsidian's own network stack (your operating system's proxy
 | ONNX Runtime WebAssembly binary `ort-wasm-simd-threaded.wasm` | 14 MB | `cdn.jsdelivr.net` (the npm package `onnxruntime-web`, pinned version) | MIT |
 
 If your network blocks these hosts, the download fails and the log names each host and the reason. Latent does not host copies of these files.
+
+### Company networks
+
+A download uses the proxy and the certificate store of your operating system, because Obsidian's network stack does. If it fails, the notice and the log say why and what to try:
+
+- **Certificate error** (a company that inspects TLS traffic): the company's root certificate must be in the operating system's store. On Linux, Obsidian reads the NSS database (`~/.pki/nssdb`), not the system store.
+- **Proxy login or refusal**: Obsidian uses the operating system's proxy settings, so sign in to the proxy there, or ask for the three hosts above (`huggingface.co`, `us.aws.cdn.hf.co`, `cdn.jsdelivr.net`) to be allowed.
+- **Host not found or blocked**: the same hosts must resolve and be reachable.
+- **Timeout**: each part is retried three times; press **Download** again to continue where it stopped.
 
 The command downloads what is missing, loads the model in a background worker (it never starts before you ask), measures load time and speed (on a desktop it uses up to four WebAssembly threads; a device that cannot, such as most phones, uses one and says why), runs a small German and English retrieval check and shows the result in a notice and in the diagnostic log. The log never contains the texts that are embedded.
 

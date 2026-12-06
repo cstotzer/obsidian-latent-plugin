@@ -8,6 +8,7 @@
 import { FileSystemAdapter, Notice, Platform, Plugin } from 'obsidian';
 import { IdbModelStore } from './adapters/embedding/idb-model-store';
 import { NobleSha256Factory } from './adapters/embedding/sha256';
+import { WebDownloadLock } from './adapters/embedding/download-lock';
 import { WorkerEmbedder, type WorkerLike } from './adapters/embedding/worker-host';
 import { copyLog } from './adapters/obsidian/copy-log';
 import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
@@ -23,12 +24,16 @@ import {
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import type { LogSink } from './core/ports/log-sink';
 import { DEFAULT_MODEL } from './core/embedding/catalog';
+import { ModelDownloads } from './core/embedding/downloads';
 import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
 import type { DesktopLogging } from './adapters/desktop';
+import { DownloadNotice } from './ui/embedding/download-notice';
+import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
+import { embeddingGroup } from './ui/settings/embedding-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
 
 /** The embedding worker's source, defined by the build (build.js; ADR 0003). Only read when the worker starts. */
@@ -43,7 +48,7 @@ const sections: SectionList<Values> = {
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
-const groups = [diagnosticsGroup];
+const groups = [embeddingGroup, diagnosticsGroup];
 
 const LOG_FOLDER_NAME = 'logs';
 
@@ -75,6 +80,8 @@ function createEmbeddingWorker(): WorkerLike {
 export default class LatentPlugin extends Plugin {
   private diagnostics: DiagnosticsService | null = null;
   private embedder: WorkerEmbedder | null = null;
+  private downloads: ModelDownloads | null = null;
+  private downloadNotice: DownloadNotice | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -125,12 +132,17 @@ export default class LatentPlugin extends Plugin {
     });
     await diagnostics.start();
 
-    // 4. The settings tab.
+    // 4. The embedding model's services (nothing starts and nothing is downloaded yet), then the settings tab.
+    const { downloads, selfTest } = this.createEmbedding(logger);
+    // One notice follows every download, whoever started it (the settings button or the self-test).
+    this.downloadNotice = new DownloadNotice({ downloads, open: (message) => new Notice(message, 0), timers });
     const context: SettingsContext = {
       isDesktop,
       notice: (message) => {
         new Notice(message);
       },
+      confirm: (request) => confirmInModal(this.app, request),
+      embeddingModel: downloads,
       diagnostics: {
         defaultLogPath: desktop?.defaultLogPath ?? '',
         openLogFolder: async (): Promise<OpenFolderOutcome> => {
@@ -143,8 +155,8 @@ export default class LatentPlugin extends Plugin {
     };
     this.addSettingTab(new LatentSettingTab(this.app, this, { groups, store, sections, context }));
 
-    // 5. The embedding model: nothing starts and nothing is downloaded until the test is run.
-    this.registerEmbeddingTest(logger);
+    // 5. The command that tests the embedding model; the first download happens on the user's action only.
+    this.registerEmbeddingTest(selfTest);
 
     // 6. Settings problems: one notice at load, and one for a problem found later.
     if (store.issue) new Notice(settingsIssueMessage(store.issue));
@@ -154,13 +166,15 @@ export default class LatentPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.downloadNotice?.dispose();
+    this.downloads?.dispose();
     this.embedder?.dispose();
     // Obsidian does not wait for this: closing starts writing the pending lines.
     void this.diagnostics?.close();
   }
 
-  /** The command "Test the embedding model" (embedding-model), on desktop and on mobile. */
-  private registerEmbeddingTest(logger: Logger): void {
+  /** The embedding worker host, the one download service and the self-test (embedding-model); nothing runs until asked. */
+  private createEmbedding(logger: Logger): { downloads: ModelDownloads; selfTest: SelfTest } {
     const log = logger.forSource('embedding-model');
     const embedder = new WorkerEmbedder({
       createWorker: createEmbeddingWorker,
@@ -169,15 +183,25 @@ export default class LatentPlugin extends Plugin {
       log,
     });
     this.embedder = embedder;
-    const selfTest = new SelfTest({
+    const now = (): number => performance.now();
+    const downloads = new ModelDownloads({
       entry: DEFAULT_MODEL,
-      files: {
+      ports: {
         fetcher: new RequestUrlFetcher(),
         store: new IdbModelStore({ log, storage: navigator.storage }),
         sha256: new NobleSha256Factory(),
         timers,
-        now: () => performance.now(),
+        now,
+        lock: new WebDownloadLock(navigator.locks, log),
+        random: () => Math.random(),
       },
+      log,
+    });
+    this.downloads = downloads;
+    const selfTest = new SelfTest({
+      entry: DEFAULT_MODEL,
+      downloads,
+      now,
       embedder,
       log,
       notice: (message) => {
@@ -192,6 +216,11 @@ export default class LatentPlugin extends Plugin {
         };
       },
     });
+    return { downloads, selfTest };
+  }
+
+  /** The command "Test the embedding model" (embedding-model), on desktop and on mobile. */
+  private registerEmbeddingTest(selfTest: SelfTest): void {
     this.addCommand({
       id: 'test-embedding-model',
       name: 'Test the embedding model',

@@ -118,11 +118,11 @@ When the data file cannot be read, for example because it is not valid JSON, the
 - **AND** the data file is unchanged after the user changes a setting
 
 ### Requirement: The settings tab has one group per capability, in a fixed order
-The settings tab SHALL show the settings in one group per capability, each under a heading, in a fixed order that does not depend on load order. Each setting SHALL appear in the group of the capability that owns it. Every setting SHALL be found by Obsidian's settings search. Today the tab has one group, "Diagnostics" (diagnostics-logging).
+The settings tab SHALL show the settings in one group per capability, each under a heading, in a fixed order that does not depend on load order. Each setting SHALL appear in the group of the capability that owns it. Every setting SHALL be found by Obsidian's settings search. Today the tab has two groups, in this order: "Embedding model" (embedding-model) and "Diagnostics" (diagnostics-logging).
 
 #### Scenario: Open the settings tab on desktop
 - **WHEN** the user opens Latent's settings tab on desktop
-- **THEN** it shows the group "Diagnostics" with "Log level", "Log-file path" and "Open log folder"
+- **THEN** it shows the group "Embedding model" with the model's status and its buttons, followed by the group "Diagnostics" with "Log level", "Log-file path" and "Open log folder"
 
 #### Scenario: Find a setting through the search
 - **WHEN** the user types "Log level" into Obsidian's settings search
@@ -143,6 +143,10 @@ In the settings tab, at most one button per group SHALL use the call-to-action s
 #### Scenario: Diagnostics buttons
 - **WHEN** the user opens the "Diagnostics" group
 - **THEN** "Open log folder" (desktop) and "Copy log" (mobile) use the default style, and no button in the group uses the call-to-action or warning style
+
+#### Scenario: Embedding model buttons
+- **WHEN** the user opens the "Embedding model" group
+- **THEN** "Download" uses the call-to-action style, "Cancel" the default style, and "Remove" the warning style with a confirmation dialog whose confirm button also uses the warning style
 
 ### Requirement: Settings problems are logged
 The plugin SHALL log, with the source `plugin-settings`: at warn, data from a newer version (both version numbers), data that cannot be read (the reason, never the file's content), and each setting that fell back to its default (its name, never its value); at info, a migration that ran (from and to version); at error, a save that failed (the reason).

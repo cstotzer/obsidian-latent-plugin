@@ -161,12 +161,11 @@ test('go criteria: several misses are all reported', () => {
 
 // --- notices ------------------------------------------------------------------------------
 
-test('notices: download start with the size, finish, failure with step and reason, already running', () => {
-  assert.equal(message.downloadStartedNotice(137_438_683), 'Latent: downloading the embedding model (137 MB) …');
-  assert.equal(message.downloadFinishedNotice(12_345), 'Latent: the embedding model is downloaded (12.3 s).');
+test('notices: failure with step and reason, already running; the download notices are the presenter\'s now', () => {
+  assert.equal(message.downloadStartedNotice, undefined);
+  assert.equal(message.downloadFinishedNotice, undefined);
   assert.equal(message.failedNotice('load', 'the embedding worker stopped: out of memory'), 'Latent: the embedding test failed at the load step: the embedding worker stopped: out of memory');
   assert.equal(message.ALREADY_RUNNING, 'A test of the embedding model is already running.');
-  assert.equal(message.formatSize(12_860), '13 KB');
 });
 
 test('the result notice: numbers and "go criteria are met", or each missed criterion', () => {
@@ -179,6 +178,13 @@ test('the result notice: numbers and "go criteria are met", or each missed crite
   const text = message.resultNotice({ platform: 'ios', threads: 1, threadReason: 'no-shared-array-buffer', loadMs: 25_000, sectionsPerSecond: 3, sectionsPerSecond128: 6, smokeHits: 9, smokeTotal: 10, verdict: missed });
   assert.match(text, /Go criteria not met: load time 25\.0 s \(limit 20 s\); 3\.0 sections\/s at 256 tokens \(needs 5\)\.$/);
   assert.ok(!text.includes('smoke test 9 of 10 (needs'), 'a met criterion is not listed as missed');
+});
+
+test('the result notice for a model that was loaded already names the first load', () => {
+  const met = smoke.evaluateGoCriteria({ loadMs: 3200, sectionsPerSecond: 12.3, hits: 9 });
+  const text = message.resultNotice({ platform: 'macos', threads: 4, threadReason: 'threads', loadMs: 3200, alreadyLoaded: true, sectionsPerSecond: 12.3, sectionsPerSecond128: 25.04, smokeHits: 9, smokeTotal: 10, verdict: met });
+  assert.match(text, /^Latent embedding test on macos: 4 threads, already loaded \(first load 3\.2 s\), 12\.3 sections\/s/);
+  assert.ok(!text.includes(', load '));
 });
 
 test('the thread text: the count, or one thread with the reason in words', () => {

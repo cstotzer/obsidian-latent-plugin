@@ -90,7 +90,7 @@ test('mobile: loads and unloads, never imports the desktop adapter, writes the l
 
 test('mobile: the Diagnostics group shows Log level and Copy log, and Copy log copies the file', async () => {
   const { tabs, plugin } = await loadPlugin({});
-  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group');
+  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group' && d.id === 'diagnostics-logging');
   assert.deepEqual(group.items.filter((i) => i.visible !== false).map((i) => i.name), ['Log level', 'Copy log']);
   await tabs[0].setControlValue('logLevel', 'warn');
   const copied = [];
@@ -134,7 +134,7 @@ test('desktop: loads the adapter once with the vault facts, opens the sink with 
   assert.equal(fake.state.sinks[0].path, '/logs/Notes-abc123.log');
   // The warning from loading the settings (before the sink opened) is the first line in it.
   assert.match(fake.state.sinks[0].records[0], / WARN {2}\[plugin-settings\] Setting fell back to its default: logLevel$/);
-  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group');
+  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group' && d.id === 'diagnostics-logging');
   assert.deepEqual(group.items.filter((i) => i.visible !== false).map((i) => i.name), ['Log level', 'Log-file path', 'Open log folder']);
   assert.equal(group.items.find((i) => i.name === 'Log-file path').control.placeholder, '/logs/Notes-abc123.log');
   await plugin.diagnostics.close();
@@ -242,4 +242,60 @@ test('unload disposes the embedder (a pending request would fail with an unloade
   plugin.onunload();
   assert.equal(disposed, 1);
   await assert.rejects(plugin.embedder.embed(['text']), (error) => error.name === 'EmbeddingUnloaded');
+});
+
+// --- model-download ---------------------------------------------------------------------------------
+
+test('loading the plugin requests no file and opens no IndexedDB; the tab has "Embedding model" before "Diagnostics"', async () => {
+  let indexedDbReads = 0;
+  Object.defineProperty(globalThis, 'indexedDB', { get() { indexedDbReads++; return undefined; }, configurable: true });
+  obsidianStub.requestUrl.calls.length = 0;
+  try {
+    for (const desktop of [false, true]) {
+      const { plugin, tabs } = await loadPlugin({ desktop });
+      await settle();
+      assert.deepEqual(obsidianStub.requestUrl.calls, [], `no request at load (desktop: ${desktop})`);
+      assert.equal(indexedDbReads, 0, `no IndexedDB access at load (desktop: ${desktop})`);
+      const groups = tabs[0].getSettingDefinitions().filter((d) => d.type === 'group');
+      assert.deepEqual(groups.map((g) => g.heading), ['Embedding model', 'Diagnostics']);
+      assert.equal(plugin.downloads.state().kind, 'checking', 'the cache is not even read');
+      plugin.onunload();
+      await plugin.diagnostics.close();
+    }
+  } finally {
+    delete globalThis.indexedDB;
+  }
+});
+
+test('unload disposes the download service: it does nothing afterwards', async () => {
+  const { plugin } = await loadPlugin({});
+  plugin.onunload();
+  assert.deepEqual(await plugin.downloads.download(), { outcome: 'cancelled' });
+  await plugin.diagnostics.close();
+});
+
+test('a download started through the service shows one notice that stays open and ends with the failure and its hint', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  try {
+    const { plugin } = await loadPlugin({});
+    obsidianStub.Notice.created.length = 0;
+    obsidianStub.requestUrl.calls.length = 0;
+    obsidianStub.requestUrl.respond = () => ({ status: 404, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+    const result = await plugin.downloads.download();
+    assert.equal(result.outcome, 'failed');
+    assert.equal(obsidianStub.requestUrl.calls.length, 1, 'a 404 is not asked again');
+    const notices = obsidianStub.Notice.created;
+    assert.equal(notices.length, 1, 'one notice for the download');
+    assert.equal(notices[0].duration, 0, 'it stays open');
+    assert.match(notices[0].messages[0], /^Latent: downloading the embedding model, 0 of 137 MB$/);
+    assert.match(notices[0].message, /^Latent: the embedding model could not be downloaded\. Could not download model: huggingface\.co: HTTP 404\./);
+    plugin.onunload();
+    assert.equal(notices[0].hidden, true, 'unload closes it');
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.indexedDB;
+    obsidianStub.requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+  }
 });

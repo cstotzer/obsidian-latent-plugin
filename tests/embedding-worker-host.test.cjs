@@ -72,6 +72,17 @@ test('a second load of the same model does not post again', async () => {
   t.done();
 });
 
+test('a second load answers alreadyLoaded with the first load\'s time; the first answer does not carry the flag', async () => {
+  const t = setup();
+  const loading = t.embedder.load(DEFAULT_MODEL);
+  t.factory.workers[0].reply({ type: 'loaded', id: t.factory.workers[0].last('load').id, ms: 3200, dimensions: 384, threads: FOUR });
+  const first = await loading;
+  assert.equal(first.alreadyLoaded, undefined);
+  const again = await t.embedder.load(DEFAULT_MODEL);
+  assert.deepEqual([again.alreadyLoaded, again.ms, again.dimensions], [true, 3200, 384]);
+  t.done();
+});
+
 test('embed loads the model first, then returns Float32Array vectors in order with transferred buffers', async () => {
   const t = setup();
   const result = t.embedder.embed(['a', 'b'], { maxTokens: 256 });
