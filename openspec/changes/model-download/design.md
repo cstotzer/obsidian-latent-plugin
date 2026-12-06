@@ -32,12 +32,16 @@ Christoph accepted these twelve picks on 2026-12-06 ("Christoph, 2026-12-06, mod
 | 4 | Offline import matched by size and SHA-256 | Moved to `model-sources` (D1) |
 | 5 | No model setting in this change | Non-Goals |
 | 6 | Downloads only on the user's action; on mobile, the Download row states about 137 MB and warns about mobile data | D2, D8 |
-| 7 | Resume (IndexedDB schema v2, a partial record per file, stored parts re-hashed); 3 tries per part on a network error, 5xx or time-out; 4xx or checksum mismatch go to the next address at once; Cancel after the current part | D3, D4 (one refinement, **Proposed**), D6 |
+| 7 | Resume (IndexedDB schema v2, a partial record per file, stored parts re-hashed); 3 tries per part on a network error, 5xx or time-out; 4xx or checksum mismatch go to the next address at once; Cancel after the current part | D3, D4 (refinement settled at gate P, Q1 = b), D6 |
 | 8 | Failure kinds with hints; PROPOSE records the desktop `requestUrl` texts; mobile texts get the generic hint | D5, Evidence |
 | 9 | Logging under `embedding-model`, hosts only, info at file start and end, warn per failed try and address, debug per part and pause | D10 |
 | 10 | The two roadmap notes | D9, task 6.2 |
 | 11 | No new ADR unless a rule binds later capabilities | D11 |
 | 12 | Out: phone run, go/no-go, proxy check, model choice, WebGPU, indexing triggers, version bump, release | Non-Goals, proposal |
+
+## Accepted at gate P
+
+Christoph accepted D2 to D11 on 2026-12-06 at the model-download gate P: "B" in the project chat at 14:27:26Z, answering the coordinator's "go UPDATE-1 with b (or a or c)" (recorded in the runs file, row 3). That is: D2, D3 and D5 to D11 as changed by UPDATE-1 (D3's resume rule and whole-file `200`, the Mobile scenario's size in D8), and D4 with option (b) for its refinement: certificate, proxy-login and proxy-refused failures end the address at once, a name that does not resolve keeps its 3 tries. No ADR (D11).
 
 ## Decisions
 
@@ -54,7 +58,7 @@ This change prepares for it. The download loop already takes a file's address li
 
 ### D2. One download service in core (Q1)
 
-**Proposed.** A new `ModelDownloads` class in `src/core/embedding/downloads.ts`, created once in `main.ts` and shared by the settings group, the notice and the self-test. It owns:
+**Accepted by Christoph on 2026-12-06, model-download gate P.** A new `ModelDownloads` class in `src/core/embedding/downloads.ts`, created once in `main.ts` and shared by the settings group, the notice and the self-test. It owns:
 
 - **The state** (`DownloadState`): `{ kind: 'checking' }`, `{ kind: 'missing', storedBytes, totalBytes }` (not downloaded, or partly downloaded when `storedBytes > 0`), `{ kind: 'downloading', receivedBytes, totalBytes, file }`, `{ kind: 'ready', storedBytes }`, `{ kind: 'failed', failure, storedBytes, totalBytes }` (with the `FailureSummary` of D5), `{ kind: 'elsewhere', file }` (another window holds the file, D3). `storedBytes` is the storage used.
 - **Events** through the existing `Emitter` (`src/core/events/emitter.ts`): one event type, `state`, with the new state. Listeners subscribe and get back a function that removes them. The notice presenter subscribes for the plugin's lifetime. The settings tab subscribes while it is shown (D8).
@@ -70,7 +74,7 @@ Alternatives: let the settings group call `ensureModelFiles` directly (two calle
 
 ### D3. Resume: IndexedDB schema v2 and a partial record (Q2)
 
-**Proposed.**
+**Accepted by Christoph on 2026-12-06, model-download gate P** (with the resume rule and the whole-file `200` of UPDATE-1).
 
 **Schema.** `latent-model-cache` goes to version 2 with a third store, `partials` (key: the file's SHA-256; value `{ sha256, size, chunkCount, bytesStored, updatedAt }`). `upgrade(db, oldVersion)` creates `files` and `chunks` only when `oldVersion < 1` and `partials` when `oldVersion < 2`. Complete files of version 1 stay as they are. Chunks that an interrupted version 1 write left have neither a `files` nor a `partials` record. The first `beginWrite` for that file deletes them, as today.
 
@@ -87,13 +91,14 @@ Alternatives: let the settings group call `ensureModelFiles` directly (two calle
 
 **Resume in core.** `downloadFrom` gets the writer, and if `stored.bytes > 0` it checks the partial before trusting it:
 
-- `stored.chunks` parts, each `CHUNK_SIZE` long, must add up to `stored.bytes`;
+- every stored chunk but the last is `CHUNK_SIZE` long; the last is at most `CHUNK_SIZE` long, or the whole file when a host answered `200` with it in one chunk (the last part of a file is shorter: `Math.min(position + CHUNK_SIZE, file.size)`);
+- the chunks add up to `stored.bytes`, and `stored.bytes` is at most the file's size;
 - every chunk must be readable;
 - the parts are hashed again in order into a fresh SHA-256.
 
-`@noble/hashes` cannot save a hash's state, so re-hashing is the only way to continue an incremental hash. If any check fails, it calls `discard()` and starts at byte 0. Otherwise it requests the next range from `stored.bytes` on. The final size and checksum check is the same as today. A mismatch calls `discard()` and logs both digests, and the next address starts from 0, as ADR 0003 asks ("a mismatch discards everything received for it"). A partial may hold parts from different addresses: that is safe, because only the whole-file checksum decides.
+`@noble/hashes` cannot save a hash's state, so re-hashing is the only way to continue an incremental hash. If any check fails, it calls `discard()` and starts at byte 0. When `stored.bytes` equals the file's size (a crash, reload or app kill between the last `append` and `commit`), no request is made: it goes straight to the final size and checksum check, which commits the file or discards it. Otherwise it requests the next range from `stored.bytes` on. The final size and checksum check is the same as today. A mismatch calls `discard()` and logs both digests, and the next address starts from 0, as ADR 0003 asks ("a mismatch discards everything received for it"). A partial may hold parts from different addresses: that is safe, because only the whole-file checksum decides.
 
-A host that ignores ranges (`200` to a request starting after byte 0) fails that address with no retry, as today. The next address continues from the stored parts. Both pinned hosts answer ranges (`206` recorded in Evidence).
+A host that ignores ranges may answer `200` to any part, also to the first range requested on a resume. A `200` whose length equals the file's size discards the partial (`discard()`, warn `Model file partial discarded` with reason `host sent the whole file`) and is used as the whole file: it is hashed from a fresh SHA-256, stored as one chunk and verified as a whole. A `200` with any other length does not fit the request and fails the address with no retry. Both pinned hosts answer ranges (`206` recorded in Evidence); the rule matters for a partial from one host resumed on another that ignores ranges (mirrors in `model-sources`).
 
 **Two windows (and two vaults) on one device.** They share the cache, keyed by checksum. A new port `DownloadLock` (`src/core/ports/download-lock.ts`, `tryAcquire(name): Promise<(() => void) | null>`) holds one lock per file while it is downloaded, named `latent-model-download:<sha256>`. The adapter `src/adapters/embedding/download-lock.ts` uses the Web Locks API (`navigator.locks.request(name, { ifAvailable: true }, …)`), which is shared by every window of the app's origin and released by the browser when a window closes or crashes. When the lock is held elsewhere, that file is skipped, the download ends with `elsewhere`, and the status says "Downloading in another window". The user selects Download again when that window is done; the file is then complete and is not fetched again. Without `navigator.locks` (a webview too old for it, logged once at debug) the lock always succeeds. Mobile has one window, so the risk left is two desktop windows with an Electron too old for Web Locks, which Obsidian 1.12 and later do not ship. `commit` keeps today's check: a `files` record written by another window wins, and its bytes are identical.
 
@@ -107,7 +112,7 @@ Alternatives:
 
 ### D4. Retry per part (pick 7)
 
-**Accepted in principle (pick 7); one refinement Proposed (below).** A pure function in core, `src/core/embedding/retry.ts`:
+**Accepted (pick 7); the refinement below accepted by Christoph on 2026-12-06, model-download gate P, option (b).** A pure function in core, `src/core/embedding/retry.ts`:
 
 - `PART_TRIES = 3`: one try and two more.
 - Pauses before the second and the third try: `RETRY_PAUSES_MS = [2_000, 6_000]`, each scaled by a factor from 0.8 to 1.2 taken from an injected `random()`, so two windows do not retry in step. Tests pass a fixed `random`.
@@ -116,10 +121,10 @@ Alternatives:
 
 What is retried comes from the failure's kind and code (D5):
 
-- **Retried:** no answer within `PART_TIMEOUT_MS` (60 s, unchanged), `net::ERR_CONNECTION_TIMED_OUT`, `ERR_TIMED_OUT`, `ERR_CONNECTION_RESET`, `ERR_CONNECTION_CLOSED`, `ERR_CONNECTION_ABORTED`, `ERR_CONNECTION_REFUSED`, `ERR_NETWORK_CHANGED`, `ERR_INTERNET_DISCONNECTED`, `ERR_NETWORK_IO_SUSPENDED` (a suspended app), `ERR_EMPTY_RESPONSE`, HTTP 5xx and 429, and **any rejection whose text is not recognised** (mobile texts are unknown).
-- **Not retried; the address is abandoned at once:** HTTP 4xx other than 429 (pick 7), a checksum mismatch (pick 7), a response that does not fit the request (wrong `Content-Range`, wrong length, `200` for a later part: the host will answer the same way again), and, **Proposed refinement**, failures that a retry cannot fix: certificate errors (`ERR_CERT_*`, `ERR_SSL_*`), a name that does not resolve (`ERR_NAME_NOT_RESOLVED`, `ERR_NAME_RESOLUTION_FAILED`), a proxy that wants a login (HTTP 407, `ERR_PROXY_AUTH_*`, `ERR_UNEXPECTED_PROXY_AUTH`) and a proxy that refuses the host (`ERR_TUNNEL_CONNECTION_FAILED`, `ERR_BLOCKED_BY_*`).
+- **Retried:** no answer within `PART_TIMEOUT_MS` (60 s, unchanged), `net::ERR_CONNECTION_TIMED_OUT`, `ERR_TIMED_OUT`, `ERR_CONNECTION_RESET`, `ERR_CONNECTION_CLOSED`, `ERR_CONNECTION_ABORTED`, `ERR_CONNECTION_REFUSED`, `ERR_NETWORK_CHANGED`, `ERR_INTERNET_DISCONNECTED`, `ERR_NETWORK_IO_SUSPENDED` (a suspended app), `ERR_EMPTY_RESPONSE`, a name that does not resolve (`ERR_NAME_NOT_RESOLVED`, `ERR_NAME_RESOLUTION_FAILED`) and `ERR_ADDRESS_UNREACHABLE`, HTTP 5xx and 429, and **any rejection whose text is not recognised** (mobile texts are unknown).
+- **Not retried; the address is abandoned at once:** HTTP 4xx other than 429 (pick 7), a checksum mismatch (pick 7), a response that does not fit the request (wrong `Content-Range`, a `200` or `206` of the wrong length: the host will answer the same way again), and failures that a retry cannot fix: certificate errors (`ERR_CERT_*`, `ERR_SSL_*`), a proxy that wants a login (HTTP 407, `ERR_PROXY_AUTH_*`, `ERR_UNEXPECTED_PROXY_AUTH`) and a proxy that refuses the host (`ERR_TUNNEL_CONNECTION_FAILED`, `ERR_BLOCKED_BY_*`).
 
-Pick 7 says "a network error" is retried. Read literally, a certificate error is one, and retrying it costs 8 s per address and two more warnings with no chance of success. This refinement is the open question for gate P.
+The refinement (accepted by Christoph on 2026-12-06, model-download gate P: "B"). Pick 7 says "a network error" is retried. Read literally, a certificate error is one, and retrying it costs 8 s per address and two more warnings with no chance of success; the same holds for a proxy's login and refusal. A name that does not resolve keeps its 3 tries: of these failures it is the only one that can pass on its own (a Wi-Fi switch, a VPN still connecting, a captive portal), and with one address per file, ending the address ends the whole download. Retrying it costs at most 8 s of pauses per file; a company DNS block still fails, with the `host-not-found` hint.
 
 The cost of a part that fails on every try is at most 3 × 60 s plus 8 s.
 
@@ -127,7 +132,7 @@ Alternative: `p-retry` (rejected, pick 2: ESM-only with an `AbortController` mod
 
 ### D5. Failure kinds and hints (pick 8)
 
-**Accepted (pick 8); the mapping table is Proposed.** A pure function `classifyFailure(input)` in `src/core/embedding/failures.ts`. Its input is `{ status?: number; reason: string; timeout?: boolean; mismatch?: boolean }` and it returns `{ kind, retry }`. `kind` is one of `certificate`, `proxy-login`, `host-not-found`, `blocked`, `timeout`, `other`. The kind decides the hint; `retry` feeds D4.
+**Accepted (pick 8); the mapping table accepted by Christoph on 2026-12-06, model-download gate P.** A pure function `classifyFailure(input)` in `src/core/embedding/failures.ts`. Its input is `{ status?: number; reason: string; timeout?: boolean; mismatch?: boolean }` and it returns `{ kind, retry }`. `kind` is one of `certificate`, `proxy-login`, `host-not-found`, `blocked`, `timeout`, `other`. The kind decides the hint; `retry` feeds D4. Every `host-not-found` text, `ERR_ADDRESS_UNREACHABLE` included, has `retry` true; `certificate`, `proxy-login` and `blocked` have `retry` false; `timeout` has `retry` true; `other` has `retry` true except for HTTP 4xx, a checksum mismatch and a response that does not fit (D4).
 
 | Kind | Matched by | Hint (shown text) |
 |---|---|---|
@@ -146,7 +151,7 @@ A 403 from the origin itself (for example a removed file) is also `blocked`. The
 
 ### D6. Cancel and unload
 
-**Accepted (pick 7); details Proposed.** A `CancelSignal` (`{ cancelled: boolean }`, set by `ModelDownloads.cancel()` and `dispose()`) is passed down to `ensureModelFiles`. It is checked:
+**Accepted (pick 7); details accepted by Christoph on 2026-12-06, model-download gate P.** A `CancelSignal` (`{ cancelled: boolean }`, set by `ModelDownloads.cancel()` and `dispose()`) is passed down to `ensureModelFiles`. It is checked:
 
 - before each part request;
 - after a part arrives, before its write (after `dispose()` nothing is written; after `cancel()` the part is still written, since it arrived and checks out);
@@ -156,7 +161,7 @@ A cancelled download calls `writer.release()`, logs `Model download cancelled` (
 
 ### D7. Progress and the notice
 
-**Proposed.** `ensureModelFiles` reports progress over all missing files: `totalBytes` is the sum of their pinned sizes, and `receivedBytes` starts at the bytes resumed and grows by each stored part. The service turns it into `downloading` states.
+**Accepted by Christoph on 2026-12-06, model-download gate P.** `ensureModelFiles` reports progress over all missing files: `totalBytes` is the sum of their pinned sizes, and `receivedBytes` starts at the bytes resumed and grows by each stored part. The service turns it into `downloading` states.
 
 The notice presenter, `src/ui/embedding/download-notice.ts` (a new folder under `src/ui/`; the `src/ui/**` lint block covers it), subscribes to the service:
 
@@ -168,7 +173,7 @@ That is about 17 updates for the 137 MB, one per 8 MiB part, so there is no thro
 
 ### D8. The settings group "Embedding model"
 
-**Proposed.** `src/ui/settings/embedding-group.ts`. `embeddingTabGroup` in `src/core/embedding/settings.ts` holds `{ id: 'embedding-model', heading: 'Embedding model', order: 100 }`, so the group comes before "Diagnostics" (900). There is no `SettingsSection`: no setting is stored in this change.
+**Accepted by Christoph on 2026-12-06, model-download gate P.** `src/ui/settings/embedding-group.ts`. `embeddingTabGroup` in `src/core/embedding/settings.ts` holds `{ id: 'embedding-model', heading: 'Embedding model', order: 100 }`, so the group comes before "Diagnostics" (900). There is no `SettingsSection`: no setting is stored in this change.
 
 Rows (`definitions(context)`, reading `context.embeddingModel`):
 
@@ -181,18 +186,18 @@ Rows (`definitions(context)`, reading `context.embeddingModel`):
 
 **Updates while shown.** The context gains `embeddingModel: EmbeddingModelActions`: `state()`, `subscribe(listener)`, `download()`, `cancel()`, `remove()`. `LatentSettingTab` overrides `display()`: it calls `super.display()`, then `refresh()` once and subscribes. Each state change calls `refreshDomState()` (re-evaluates `visible`) and updates the status text. `hide()` unsubscribes. Under L-8 (Settings opens in its own window on Obsidian 1.15) the status element lives in that window's document; the group only writes its `textContent`, so no `document` lookup is needed.
 
-`context.notice` reports a refused action ("A download is running."). The size on mobile comes from the catalog (`allFiles(DEFAULT_MODEL)`, 137,438,683 bytes, shown as 137 MB), never hard-coded.
+`context.notice` reports a refused action ("A download is running."). The size in the Download row comes from the catalog (`allFiles(DEFAULT_MODEL)`, 137,438,683 bytes, about 137 MB today), never hard-coded; the spec only says the row states the download size.
 
 ### D9. The self-test
 
-**Proposed.**
+**Accepted by Christoph on 2026-12-06, model-download gate P.**
 
 - **Download.** `SelfTestDependencies.files` is replaced by `downloads: ModelDownloads`. Step 1 calls `downloads.download()`. `ready` continues; `cancelled` fails the step with "the download was cancelled"; `failed` fails it with the summary's message (hint included); `elsewhere` fails it with "the model is being downloaded in another window; run the test again when it is done". `downloaded` and `downloadMs` in the result come from the outcome. The "already running" rule is unchanged.
 - **Already loaded (roadmap note 1).** `LoadInfo` (`src/core/ports/embedder.ts`, internal, not the public API) gains `alreadyLoaded?: boolean`. `WorkerEmbedder.load` returns `{ ...this.loaded.info, alreadyLoaded: true }` when the model is loaded. `SelfTest` keeps `firstLoadMs`, its own wall-clock time of the load that actually ran in this session (falling back to `info.ms` when another caller loaded the model). On `alreadyLoaded`, `loadMs` is that first time, the result gets `alreadyLoaded: true`, the log line holds both, and the notice says "already loaded (first load 3.2 s)" instead of "load 3.2 s". The load-time criterion uses the first load's time.
 
 ### D10. Log points (pick 9)
 
-Source `embedding-model` for all (ADR 0002, `logger.forSource`). Hosts through `hostOf` (no path, no query: Hugging Face's redirect addresses carry signatures). Never a full URL, never a text, never a vector.
+**Accepted (pick 9); the table accepted by Christoph on 2026-12-06, model-download gate P.** Source `embedding-model` for all (ADR 0002, `logger.forSource`). Hosts through `hostOf` (no path, no query: Hugging Face's redirect addresses carry signatures). Never a full URL, never a text, never a vector.
 
 | Level | Message | Details | Where | Change |
 |---|---|---|---|---|
@@ -200,7 +205,7 @@ Source `embedding-model` for all (ADR 0002, `logger.forSource`). Hosts through `
 | info | `Model file downloaded` | file, host, bytes, ms, hashMs, `resumedFrom` | `downloadFrom` | adds `resumedFrom` |
 | debug | `Model file part downloaded` | file, part, of, ms | `downloadFrom` | unchanged |
 | info | `Model file resume checked` | file, chunks, bytes, hashMs | resume (D3) | new |
-| warn | `Model file partial discarded` | file, reason (`unreadable chunk`, `size mismatch`) | resume (D3) | new |
+| warn | `Model file partial discarded` | file, reason (`unreadable chunk`, `size mismatch`, `host sent the whole file`) | resume (D3) | new |
 | warn | `Model file part failed` | file, host, part, try, of, status or reason, kind, `retry` (true/false) | D4 | new |
 | debug | `Model file retry pause` | file, host, ms | D4 | new |
 | warn | `Model file download failed on a host` | file, host, status, reason, kind | `downloadFile` | adds kind |
@@ -217,7 +222,7 @@ Redaction: the existing guard sees only details; none of these holds a credentia
 
 ### D11. ADR 0003 holds; no new ADR
 
-**Proposed.** Nothing in this change reaches past `embedding-model`.
+**Accepted by Christoph on 2026-12-06, model-download gate P.** Nothing in this change reaches past `embedding-model`.
 
 ADR 0003's decision stays as it is:
 
@@ -275,7 +280,7 @@ Exact values (tries, pauses, part size, notice time) stay in this design, not in
 
 - **Older plugin versions cannot open the version 2 cache.** IndexedDB refuses to open a newer version (`VersionError`). A BRAT tester who goes back to an older version gets a failed download until updating again. This is accepted: pre-releases only, and the error is logged. → Mitigation: the README's update note in task 6.2.
 - **The re-hash on resume costs time.** A 98 MB file takes about 1 s to hash on a desktop and perhaps 5 to 10 s on a phone (to be measured in VERIFY and on the phone). It runs only when resuming. The group shows "Checking stored parts" while it runs (`downloading` with `receivedBytes` growing).
-- **Retry adds time to hard failures.** At most 8 s of pauses per part with D4's refinement. Without the refinement, a certificate failure takes 8 s more per address.
+- **Retry adds time to hard failures.** At most 8 s of pauses per part. Certificate, proxy-login and proxy-refused failures skip the tries (D4); a name that does not resolve keeps them, so a blocked name costs at most 8 s of pauses per file and two warn lines.
 - **Web Locks missing** on an old webview: two windows could write one file at the same time. The final checksum still protects the cache, and mobile has one window.
 - **The notice stays open** during a 137 MB download (minutes on a phone). The user can close it; the group keeps the progress.
 
@@ -337,12 +342,12 @@ Not recordable here: a real proxy's 407 and its refusal of a host (Chromium's ne
 | Download progress is shown | `tests/embedding-downloads.test.cjs` (states), `tests/download-notice.test.cjs` (open, update, final, hide) | 7.1 (a) |
 | One download runs at a time | `tests/embedding-downloads.test.cjs` (join; lock held → `elsewhere`), `tests/download-lock.test.cjs` (Web Locks fake; no `navigator.locks`) | — |
 | A download can be cancelled | `tests/embedding-model-files.test.cjs` (stop after the part, cancel in a pause), `tests/embedding-self-test.test.cjs` (cancelled step) | 7.1 (c) |
-| Downloads resume | `tests/embedding-model-files.test.cjs` (resume, bad partial, mismatch after resume), `tests/idb-model-store.test.cjs` (atomic part, `release`, `discard`, `stored`) | 7.1 (b); "(human, mobile)" for the background case |
+| Downloads resume | `tests/embedding-model-files.test.cjs` (resume, complete partial committed without a request, partial longer than the file, bad partial, mismatch after resume), `tests/idb-model-store.test.cjs` (atomic part, `release`, `discard`, `stored`) | 7.1 (b); "(human, mobile)" for the background case |
 | Parts are retried | `tests/embedding-retry.test.cjs` (pauses, jitter, limits), `tests/embedding-model-files.test.cjs` (timeout then success, tries run out, 404 and certificate not retried) with fake timers | — |
 | Failures carry a hint | `tests/embedding-failures.test.cjs` (every recorded text and status → kind and retry; unknown → `other`), `tests/download-message.test.cjs` (hint texts, NSS database) | 7.1 (d) |
 | The user can remove the model | `tests/embedding-downloads.test.cjs` (remove, refused while running), `tests/embedding-group.test.cjs` (confirmation, warning style) | 7.1 (e) |
 | A file's addresses are tried in order (modified) | `tests/embedding-model-files.test.cjs` (two addresses; second continues after stored parts) | — |
-| Large files are downloaded in parts (modified) | `tests/embedding-model-files.test.cjs` (existing cases kept) | — |
+| Large files are downloaded in parts (modified) | `tests/embedding-model-files.test.cjs` (existing cases kept; a resume answered by a whole-file `200`) | — |
 | Files are cached … (modified): interrupted, earlier version | `tests/idb-model-store.test.cjs` (version 1 → 2 keeps complete files, orphaned chunks cleaned) | 7.1 (b) |
 | The user can test the embedding model (modified) | `tests/embedding-self-test.test.cjs` (via the service, already loaded, failure with hint), `tests/embedding-worker-host.test.cjs` (`alreadyLoaded`) | 7.1 (f) |
 | The embedding runtime never logs content (modified) | recording-log cases in `tests/embedding-model-files.test.cjs` and `tests/embedding-downloads.test.cjs` (no `/` path or `?` in any host field) | — |
@@ -350,5 +355,4 @@ Not recordable here: a real proxy's 407 and its refusal of a host (Chromium's ne
 
 ## Open Questions
 
-1. **D4's refinement (for gate P):** should certificate, name-not-resolved, proxy-login and proxy-refused failures skip the 3 tries and go to the next address at once? Pick 7 says network errors are retried. Recommended: yes, skip them.
-2. D2 to D3 and D5 to D11 are **Proposed** and wait for gate P. Of these, D3's Web Locks (a held file reports "downloading in another window" rather than waiting) and D2's "Remove leaves a loaded worker running" are visible to the user.
+None. Both questions of PROPOSE were settled at gate P on 2026-12-06 (see "Accepted at gate P").

@@ -21,7 +21,7 @@ Latent's settings SHALL have a group "Embedding model", on desktop and mobile. I
 
 #### Scenario: Mobile
 - **WHEN** the user opens the group on iOS or Android and the model is not complete
-- **THEN** the "Download" row states the download size (about 137 MB) and warns that it may use mobile data, and the download behaves as on desktop
+- **THEN** the "Download" row states the download size and warns that it may use mobile data, and the download behaves as on desktop
 
 ### Requirement: Download progress is shown
 While a download runs, Latent SHALL show its progress in megabytes received of the total, both in the "Embedding model" group, when it is open, and in a notice that stays open and updates until the download ends. The notice SHALL end with the outcome: ready, cancelled, or failed with its hint.
@@ -84,7 +84,7 @@ Parts of a file already stored and checked SHALL survive a cancel, a reload, a r
 - **THEN** the part is tried again when the app is active again, and if the app was closed, the next download resumes after the stored parts
 
 ### Requirement: Parts are retried
-A part that fails with a passing problem (no answer in time, a dropped or refused connection, the network changed, HTTP 5xx or 429) SHALL be tried again on the same address, a limited number of times, with a pause between tries. A failure that a retry does not fix SHALL end the address at once: HTTP 4xx other than 429, a certificate error, a host name that does not resolve, a proxy that wants a login or refuses the host, a response that does not fit the request, or a checksum mismatch.
+A part that fails with a passing problem (no answer in time, a dropped or refused connection, the network changed, a host name that does not resolve, HTTP 5xx or 429) SHALL be tried again on the same address, a limited number of times, with a pause between tries. A failure that a retry does not fix SHALL end the address at once: HTTP 4xx other than 429, a certificate error, a proxy that wants a login or refuses the host, a response that does not fit the request, or a checksum mismatch.
 
 #### Scenario: A passing failure
 - **WHEN** one part times out and its next try succeeds
@@ -165,8 +165,8 @@ Latent SHALL download a file in consecutive byte ranges, parts of a bounded size
 - **THEN** the file is assembled from its parts in order and verified as a whole
 
 #### Scenario: The host ignores ranges
-- **WHEN** a host answers the first range request with the whole file
-- **THEN** that response is used as the file and verified as a whole
+- **WHEN** a host answers the first range request with the whole file, also when the download resumes after stored parts
+- **THEN** any stored parts of the file are discarded, that response is used as the file and verified as a whole
 
 #### Scenario: A part fails
 - **WHEN** one part cannot be fetched (network error, error status, or a part of the wrong length) and no further try is allowed
