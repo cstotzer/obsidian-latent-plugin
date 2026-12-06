@@ -31,9 +31,30 @@ Both channels call CI first and attest the release assets (`main.js`, `manifest.
 
 | Channel | How | What lands on `main` |
 |---|---|---|
-| **Pre-release for BRAT** (`0.2.0-beta.1`) | Actions → Release → Run workflow on `main`, version as input. Must be newer than `manifest.json`'s version. Tagged and **published** as a pre-release | Nothing: the version goes only into the built `manifest.json`. BRAT reads the manifest from the release assets, and Obsidian's updater never sees a pre-release |
+| **Pre-release for BRAT** (`0.2.0-beta.1`) | Actions → Release → Run workflow on `main` **or any branch** (a feature branch to test before it merges), version as input. Must be newer than `manifest.json`'s version on that branch. Tagged and **published** as a pre-release | Nothing: the version goes only into the built `manifest.json`. BRAT reads the manifest from the release assets, and Obsidian's updater never sees a pre-release |
 | **Stable** (`0.2.0`) | A version-bump PR (`chore/release-0.2.0`) sets `package.json`, `manifest.json` and `versions.json`. Merging it tags the commit and creates a **draft** release; the maintainer edits the notes and publishes | The new version |
 | **Hotfix** (`0.2.1`) | Branch `hotfix/0.2.1` from the tag, bump there, run the workflow by hand on that branch with `0.2.1`, then merge the branch back to `main` | The hotfix version, after the merge back |
+
+### Beta from a branch (what Claude runs when a BRAT test is needed)
+
+A beta is cut from the branch that holds the change, by hand; nothing triggers it automatically. The branch's own version does not change, and the beta ships a different version only inside the release's `manifest.json`.
+
+1. **Pick the number.** Take the version the branch will release (the next stable version after `manifest.json`'s, per the bump rule) and add `-beta.N`: for a branch that will release `0.2.0`, the betas are `0.2.0-beta.1`, `0.2.0-beta.2`, … The core must be newer than the branch's `manifest.json` version (the workflow checks this). `N` is the next number not yet tagged:
+
+   ```bash
+   git ls-remote --tags origin '0.2.0-beta.*'   # highest N so far; use N+1 (1 if none)
+   ```
+
+2. **Run it** on the branch, which must be pushed:
+
+   ```bash
+   gh workflow run release.yml --ref <branch> -f version=0.2.0-beta.1
+   gh run watch   # or: gh run list --workflow release.yml --limit 1
+   ```
+
+3. **Hand BRAT the release.** Testers add or update the beta in BRAT with the repository and the tag (`0.2.0-beta.1`). The workflow fails when the tag exists, so a repeated run needs the next `N`; betas of different branches share the number space of their target version, so check the tags first.
+
+Pre-releases are refused from a tag ref; stable versions are unchanged (merging the bump PR into `main`, or by hand from `hotfix/*`). The workflow runs CI on the branch's commit before it builds, so a red branch gets no beta.
 
 The plugin version and the API version are independent. The `obsidian-latent` npm package is not published by these workflows yet (L12).
 

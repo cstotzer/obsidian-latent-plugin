@@ -5,10 +5,11 @@ name: Release
 # - Stable (0.2.0): a version-bump PR sets package.json, manifest.json and versions.json.
 #   When it merges into main, this workflow tags the commit and creates a DRAFT release;
 #   the maintainer edits the notes and publishes it.
-# - Pre-release for BRAT (0.2.0-beta.1): run this workflow by hand on main with the
-#   version as input. The version goes only into the BUILT manifest.json; main keeps the
-#   last stable version, so Obsidian's updater never sees a pre-release. The release is
-#   published at once so BRAT testers get it.
+# - Pre-release for BRAT (0.2.0-beta.1): run this workflow by hand on main or on any
+#   branch (for example a feature branch to test before it merges) with the version as
+#   input. The version goes only into the BUILT manifest.json; the branch keeps its
+#   version, so Obsidian's updater never sees a pre-release. The release is published at
+#   once so BRAT testers get it.
 #
 # A hotfix of a published release: branch hotfix/0.2.1 from its tag, bump the version
 # there, run this workflow by hand on that branch with 0.2.1, then merge it back to main.
@@ -23,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release: x.y.z-beta.N from main, or x.y.z from a hotfix/ branch"
+        description: "Version to release: x.y.z-beta.N from any branch, or x.y.z from a hotfix/ branch"
         required: true
         type: string
 
@@ -77,8 +78,8 @@ jobs:
           if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
 
           if [ "$EVENT" = "workflow_dispatch" ]; then
-            if [ "$prerelease" = "true" ] && [ "$REF" != "refs/heads/main" ]; then
-              echo "::error::Pre-releases are cut from main; this run is on $REF."
+            if [ "$prerelease" = "true" ] && [[ "$REF" != refs/heads/* ]]; then
+              echo "::error::Pre-releases are cut from a branch; this run is on $REF."
               exit 1
             fi
             if [ "$prerelease" = "false" ] && [[ "$REF" != refs/heads/hotfix/* ]]; then
