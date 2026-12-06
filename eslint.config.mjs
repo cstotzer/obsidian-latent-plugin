@@ -218,9 +218,19 @@ export default defineConfig([
     },
   },
   {
+    // The opt-in real-model test runs in Node (not in the plugin): it downloads with fetch and loads
+    // the ESM build of transformers.js by a dynamic import of a path it resolved itself.
+    files: ['tests-model/**/*.cjs'],
+    rules: {
+      'obsidianmd/no-nodejs-modules': 'off',
+      'no-restricted-globals': 'off',
+      'no-unsanitized/method': 'off',
+    },
+  },
+  {
     // The plugin's config already treats .cjs as CommonJS; sourceType commonjs here would
     // make no-redeclare report a stub's `Plugin` class against the browser global.
-    files: ['tests/**/*.cjs'],
+    files: ['tests/**/*.cjs', 'tests-model/**/*.cjs'],
     languageOptions: { globals: globals.node },
   },
   {
@@ -228,7 +238,7 @@ export default defineConfig([
     languageOptions: { sourceType: 'module', globals: globals.node },
   },
   {
-    files: ['build.js', 'tests/**/*.cjs', 'eslint-rules/**/*.mjs', '.github/scripts/**/*.mjs'],
+    files: ['build.js', 'tests/**/*.cjs', 'tests-model/**/*.cjs', 'eslint-rules/**/*.mjs', '.github/scripts/**/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { parserOptions: { projectService: false } },
   },

@@ -6,7 +6,7 @@
 import { env, pipeline, type FeatureExtractionPipeline } from '@huggingface/transformers';
 import { IdbModelStore } from '../idb-model-store';
 import type { HostMessage, WorkerMessage } from '../protocol';
-import { assertSimd, configureRuntime, provideWasm, type RuntimeEnv } from './setup';
+import { assertSimd, configureRuntime, provideWasm, countTokens, setTokenCap, type RuntimeEnv } from './setup';
 
 interface WorkerScope {
   postMessage(message: WorkerMessage, transfer?: Transferable[]): void;
@@ -38,25 +38,12 @@ async function load(message: Extract<HostMessage, { type: 'load' }>): Promise<vo
   post({ type: 'loaded', id: message.id, ms: Math.round(performance.now() - started), dimensions });
 }
 
-/** The number of tokens of each text after the cut, from the attention mask. */
-function countTokens(model: FeatureExtractionPipeline, texts: string[]): number[] {
-  const encoded = model.tokenizer(texts, { padding: true, truncation: true }) as { attention_mask: { dims: number[]; data: ArrayLike<number | bigint> } };
-  const [rows = 0, width = 0] = encoded.attention_mask.dims;
-  const counts: number[] = [];
-  for (let row = 0; row < rows; row++) {
-    let count = 0;
-    for (let column = 0; column < width; column++) count += Number(encoded.attention_mask.data[row * width + column]) !== 0 ? 1 : 0;
-    counts.push(count);
-  }
-  return counts;
-}
-
 async function embed(message: Extract<HostMessage, { type: 'embed' }>): Promise<void> {
   if (!extractor) throw new Error('the model is not loaded');
   const started = performance.now();
   // The tokenizer file says 32768; the model's cap (or the benchmark's) applies to every call.
-  (extractor.tokenizer as { model_max_length: number }).model_max_length = message.maxTokens;
-  const tokens = countTokens(extractor, message.text);
+  setTokenCap(extractor.tokenizer, message.maxTokens);
+  const tokens = countTokens(extractor.tokenizer, message.text);
   const output = await extractor(message.text, { pooling: 'cls', normalize: true });
   const [count = 0, size = 0] = output.dims;
   const data = output.data as Float32Array;

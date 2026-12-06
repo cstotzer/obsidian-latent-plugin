@@ -125,3 +125,43 @@ export async function provideWasm(env: RuntimeEnv, wasm: ModelFile, source: Blob
   flags.numThreads = 1;
   flags.proxy = false;
 }
+
+/** The part of a transformers.js tokenizer that holds its length cap. */
+export interface CappableTokenizer {
+  /** Private in transformers.js 4.3.2: `model_max_length` is a getter over this object. */
+  _tokenizerConfig?: { model_max_length?: number };
+}
+
+/**
+ * Sets the number of tokens a text is cut to. The tokenizer file says 32768 and the feature
+ * extraction pipeline passes no `max_length`, so it cuts at `model_max_length`, a read-only getter
+ * over `_tokenizerConfig` in transformers.js 4.3.2: the setter does not exist, so the config is set.
+ * The opt-in real-model test (tests-model/real-model.test.cjs) proves the cut; re-check it after a
+ * transformers.js update.
+ */
+export function setTokenCap(tokenizer: CappableTokenizer, tokens: number): void {
+  const config = tokenizer._tokenizerConfig;
+  if (!config) throw new Error('the tokenizer has no configuration to set the token cap on');
+  config.model_max_length = tokens;
+}
+
+/** The part of a transformers.js tokenizer that `countTokens` calls. */
+export type CountingTokenizer = (
+  texts: string[],
+  options: { padding: boolean; truncation: boolean },
+) => { attention_mask: { dims: number[]; data: ArrayLike<number | bigint> } };
+
+/** The number of tokens of each text after the cut, counted from the attention mask. */
+export function countTokens(tokenizer: CountingTokenizer, texts: string[]): number[] {
+  const { attention_mask: mask } = tokenizer(texts, { padding: true, truncation: true });
+  const [rows = 0, width = 0] = mask.dims;
+  const counts: number[] = [];
+  for (let row = 0; row < rows; row++) {
+    let count = 0;
+    for (let column = 0; column < width; column++) {
+      if (Number(mask.data[row * width + column]) !== 0) count++;
+    }
+    counts.push(count);
+  }
+  return counts;
+}

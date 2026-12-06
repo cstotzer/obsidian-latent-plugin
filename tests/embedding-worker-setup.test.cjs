@@ -145,3 +145,21 @@ test('networkHost: only http(s) addresses have a host', () => {
   assert.equal(setup.networkHost('blob:https://a.example/uuid'), null);
   assert.equal(setup.networkHost(undefined), null);
 });
+
+test('setTokenCap sets the config the tokenizer\'s read-only model_max_length getter reads', () => {
+  const tokenizer = { _tokenizerConfig: { model_max_length: 32768 } };
+  setup.setTokenCap(tokenizer, 256);
+  assert.equal(tokenizer._tokenizerConfig.model_max_length, 256);
+  setup.setTokenCap(tokenizer, 512);
+  assert.equal(tokenizer._tokenizerConfig.model_max_length, 512);
+});
+
+test('setTokenCap fails with a clear message when the tokenizer has no config to set (a changed transformers.js)', () => {
+  assert.throws(() => setup.setTokenCap({}, 256), /no configuration to set the token cap on/);
+});
+
+test('countTokens counts the attention mask of each row', () => {
+  const tokenizer = () => ({ attention_mask: { dims: [3, 4], data: [1n, 1n, 1n, 0n, 1n, 0n, 0n, 0n, 1n, 1n, 1n, 1n] } });
+  assert.deepEqual(setup.countTokens(tokenizer, ['a', 'b', 'c']), [3, 1, 4]);
+  assert.deepEqual(setup.countTokens(() => ({ attention_mask: { dims: [0, 0], data: [] } }), []), []);
+});
