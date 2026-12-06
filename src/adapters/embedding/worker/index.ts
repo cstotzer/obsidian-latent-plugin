@@ -20,6 +20,12 @@ import {
   type RuntimeEnv,
 } from './setup';
 
+/**
+ * ONNX Runtime's standalone WebAssembly glue with its Node check patched out (embedding-threads D2),
+ * defined by `build.js` (`workerBuildOptions`). Declared here: a `*.d.ts` file is gitignored.
+ */
+declare const __LATENT_ORT_THREAD_GLUE__: string;
+
 interface WorkerScope {
   postMessage(message: WorkerMessage, transfer?: Transferable[]): void;
   onmessage: ((event: { data: HostMessage }) => void) | null;

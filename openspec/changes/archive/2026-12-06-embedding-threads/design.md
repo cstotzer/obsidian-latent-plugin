@@ -253,3 +253,7 @@ ONNX Runtime Web's `require` entry in Node 26.13.1 on the pinned `model_quantize
 ## Open Questions
 
 None. D4 is settled by reading ONNX Runtime (Evidence); D2's `import()` of a Blob URL in the classic worker is proven by the spike (task 2.1), with its stop named.
+
+## Post-archive fix
+
+CI's typecheck failed with `Cannot find name '__LATENT_ORT_THREAD_GLUE__'`: the declaration lived in `src/adapters/embedding/worker/globals.d.ts`, which `.gitignore` (`*.d.ts`) kept out of the repository, so only the local checkout had it. The declaration now sits in `worker/index.ts`, next to its only use, as `main.ts` does for `__LATENT_EMBEDDING_WORKER__`. No behaviour change; a clean clone with `npm ci` typechecks.
