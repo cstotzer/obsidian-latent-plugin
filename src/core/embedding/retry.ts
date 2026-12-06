@@ -20,13 +20,24 @@ export function retryPause(attempt: number, random: () => number): number | null
   return Math.round(base * (0.8 + 0.4 * random()));
 }
 
-/** Set by `cancel()` and `dispose()` of the download service; checked between steps of a download. */
+/**
+ * Set by `cancel()` and `dispose()` of the download service; checked between steps of a download.
+ * After a cancel the part in flight is still stored when it arrives; after a dispose (the plugin
+ * unloaded) nothing more is written.
+ */
 export class CancelSignal {
   private flag = false;
+  private gone = false;
   private readonly listeners = new Set<() => void>();
 
+  /** True after `cancel()` or `dispose()`. */
   get cancelled(): boolean {
     return this.flag;
+  }
+
+  /** True after `dispose()`: the plugin unloaded, nothing may be written. */
+  get disposed(): boolean {
+    return this.gone;
   }
 
   cancel(): void {
@@ -34,6 +45,11 @@ export class CancelSignal {
     this.flag = true;
     for (const listener of [...this.listeners]) listener();
     this.listeners.clear();
+  }
+
+  dispose(): void {
+    this.gone = true;
+    this.cancel();
   }
 
   /** Calls `listener` once on cancel (at once when already cancelled); the result removes it. */

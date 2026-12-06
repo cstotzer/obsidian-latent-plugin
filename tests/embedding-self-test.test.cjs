@@ -187,10 +187,10 @@ test('failure at the download step: the notice names the step and the reason, th
   const outcome = await t.selfTest.run();
   assert.equal(outcome.status, 'failed');
   assert.equal(outcome.step, 'download');
-  assert.match(t.notices.at(-1), /^Latent: the embedding test failed at the download step: Could not download model: files\.example: HTTP 404$/);
+  assert.match(t.notices.at(-1), /^Latent: the embedding test failed at the download step: Could not download model: files\.example: HTTP 404\. Check the network connection/);
   const error = t.entries.find((e) => e.message === 'Embedding self-test failed');
   assert.equal(error.level, 'error');
-  assert.deepEqual(error.details[0], { step: 'download', reason: 'Could not download model: files.example: HTTP 404' });
+  assert.deepEqual(error.details[0], { step: 'download', reason: "Could not download model: files.example: HTTP 404. Check the network connection and Latent's log for details." });
 });
 
 test('failure at the load step', async () => {
