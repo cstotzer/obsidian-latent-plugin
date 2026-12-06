@@ -39,6 +39,8 @@ export interface CompiledScope {
   readonly useObsidianExcludedFiles: boolean;
   /** At least one valid include rule. */
   readonly hasInclude: boolean;
+  /** At least one tag or property rule in either list: only then does a decision read metadata. */
+  readonly usesMetadata: boolean;
   readonly includePaths: readonly PathMatcher[];
   readonly includeMeta: readonly MetaMatcher[];
   readonly excludePaths: readonly PathMatcher[];
@@ -124,6 +126,7 @@ export function compileScope(rules: ScopeRules): CompiledScope {
   return {
     useObsidianExcludedFiles: rules.useObsidianExcludedFiles,
     hasInclude: include.paths.length + include.meta.length > 0,
+    usesMetadata: include.meta.length + exclude.meta.length > 0,
     includePaths: include.paths,
     includeMeta: include.meta,
     excludePaths: exclude.paths,
@@ -149,7 +152,7 @@ export function decide(path: string, facts: NoteFacts | null, scope: CompiledSco
   if (scope.excludePaths.some((matches) => matches(path))) return out('excluded');
   const pathIncluded = scope.includePaths.some((matches) => matches(path));
   if (scope.hasInclude && !pathIncluded && scope.includeMeta.length === 0) return out('not-included');
-  if (facts === null && (scope.includeMeta.length > 0 || scope.excludeMeta.length > 0)) return out('pending');
+  if (facts === null && scope.usesMetadata) return out('pending');
   if (facts !== null && scope.excludeMeta.some((matches) => matches(facts))) return out('excluded');
   if (scope.hasInclude && !pathIncluded && !(facts !== null && scope.includeMeta.some((matches) => matches(facts)))) {
     return out('not-included');

@@ -100,4 +100,21 @@ class Setting {
   }
 }
 
-module.exports = { Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+// A note file; `instanceof TFile` tells a note from a folder, as in Obsidian.
+class TFile {
+  constructor(path) {
+    this.path = path;
+  }
+}
+
+// The tags of a metadata cache as Obsidian's getAllTags gives them: inline tags (`cache.tags`) and
+// the frontmatter `tags` (a list or a comma/space-separated string), each with `#`; null when none.
+function getAllTags(cache) {
+  const tags = (cache.tags ?? []).map((entry) => entry.tag);
+  const front = cache.frontmatter?.tags;
+  const names = Array.isArray(front) ? front : typeof front === 'string' ? front.split(/[,\s]+/) : [];
+  for (const name of names) if (name) tags.push(name.startsWith('#') ? name : `#${name}`);
+  return tags.length > 0 ? tags : null;
+}
+
+module.exports = { TFile, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
