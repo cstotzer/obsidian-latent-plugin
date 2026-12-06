@@ -37,8 +37,23 @@ const EXTERNALS = ['obsidian', 'electron', '@codemirror/*', '@lezer/*', ...nodeB
  * the alias swaps it for the WebAssembly-only build of the same package (a 14 MB `.wasm` instead
  * of 27 MB). target es2020: BigInt literals in transformers.js and ONNX Runtime.
  */
+/**
+ * Obsidian desktop starts Web Workers with Node integration: `process` (with `release.name`
+ * "node"), `require` and the other Node globals exist in the worker. transformers.js and ONNX
+ * Runtime's glue would then take their Node paths (device list without "wasm", `fs`, Node's own
+ * network). The worker bundle runs inside a function whose parameters shadow those globals with
+ * `undefined`, so it sees the environment of a browser or a phone (embedding-runtime 7.2, ADR 0003).
+ */
+const WORKER_HIDDEN_GLOBALS = ['process', 'require', 'module', 'exports', 'global', 'Buffer', '__dirname', '__filename', 'setImmediate'];
+const WORKER_WRAPPER = {
+  banner: `(function (${WORKER_HIDDEN_GLOBALS.join(', ')}) {`,
+  footer: '})();',
+};
+
 function workerBuildOptions(isProduction = production) {
   return {
+    banner: { js: WORKER_WRAPPER.banner },
+    footer: { js: WORKER_WRAPPER.footer },
     entryPoints: ['src/adapters/embedding/worker/index.ts'],
     bundle: true,
     format: 'iife',
@@ -135,4 +150,4 @@ async function main() {
 // Run only as a script; tests require this file for EXTERNALS and buildOptions.
 if (require.main === module) main();
 
-module.exports = { EXTERNALS, buildOptions, workerBuildOptions, buildAll };
+module.exports = { EXTERNALS, WORKER_HIDDEN_GLOBALS, WORKER_WRAPPER, buildOptions, workerBuildOptions, buildAll };

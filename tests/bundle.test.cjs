@@ -8,6 +8,8 @@
 //   4. the embedding worker (a second entry, design D3/D7 of embedding-runtime) builds with no
 //      externals, holds ONNX Runtime's WebAssembly-only build and no WebGPU build,
 //      `onnxruntime-node` or `sharp`, and its output has no `require(` call;
+//      Its code runs inside a wrapper that hides Node's globals: Obsidian desktop starts workers
+//      with Node integration, and transformers.js would take its Node path (embedding-runtime 7.2);
 //   5. main.js's own module graph holds nothing from `@huggingface/` or `onnxruntime-*`: the
 //      runtime reaches it only as the worker's source text (ADR 0003).
 // esbuild's `platform: 'browser'` is no guard: every Node built-in is external, so esbuild
@@ -17,7 +19,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
 const { builtinModules } = require('node:module');
-const { EXTERNALS, buildAll, workerBuildOptions } = require('../build.js');
+const { EXTERNALS, WORKER_HIDDEN_GLOBALS, WORKER_WRAPPER, buildAll, workerBuildOptions } = require('../build.js');
 const obsidianStub = require('./helpers/obsidian-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -140,6 +142,19 @@ test('check 4: the worker builds with no externals, holds the WebAssembly-only O
   assert.equal(workerBuildOptions(true).external, undefined);
   assert.equal(workerBuildOptions(true).platform, 'browser');
   assert.ok(workerCode.length > 100_000, 'the worker bundle is real');
+});
+
+test('check 4: the worker runs inside a wrapper that hides Node globals, as Obsidian desktop workers have them', async () => {
+  const { workerCode } = await buildReleaseInMemory();
+  const code = workerCode.trim();
+  assert.ok(code.startsWith(WORKER_WRAPPER.banner), 'the worker starts with the wrapper');
+  assert.ok(code.endsWith(WORKER_WRAPPER.footer), 'the worker ends with the wrapper');
+  for (const name of ['process', 'require', 'module', 'global', 'Buffer']) assert.ok(WORKER_HIDDEN_GLOBALS.includes(name), name);
+  // A context like an Obsidian desktop worker: the Node globals exist.
+  const context = vm.createContext({ result: null, process: { release: { name: 'node' } }, require: () => ({}), module: {}, exports: {}, global: {}, Buffer: {}, __dirname: '/', __filename: '/x', setImmediate: () => undefined });
+  const probe = `result = [${WORKER_HIDDEN_GLOBALS.map((name) => `typeof ${name}`).join(', ')}];`;
+  vm.runInContext(`${WORKER_WRAPPER.banner}\n${probe}\n${WORKER_WRAPPER.footer}`, context);
+  assert.deepEqual([...context.result], WORKER_HIDDEN_GLOBALS.map(() => 'undefined'));
 });
 
 test('check 5: main.js holds nothing from @huggingface/ or onnxruntime-*', async () => {
