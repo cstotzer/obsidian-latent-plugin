@@ -2,7 +2,8 @@
 // storage used, "Download" (the call-to-action; "Continue the download" when partly downloaded),
 // "Import files…" (a normal button), "Cancel" while a download or an import runs, "Remove" with a
 // confirmation, and the two endpoint text rows. The rows show and hide with
-// the download service's state; the status text and the Download button's text follow its events
+// the download service's state; the status text, the Download button's text and the Cancel row's
+// description (a download keeps its parts, an import discards the file in progress) follow its events
 // while the tab is open (the tab subscribes through `onShow` and re-evaluates `visible`).
 // Nothing here downloads on its own: only the user's click does.
 
@@ -25,13 +26,21 @@ const isBusy = (state: DownloadState): boolean => state.kind === 'downloading' |
 interface Rendered {
   status: Setting | null;
   download: { setButtonText(text: string): unknown } | null;
+  cancel: Setting | null;
 }
-const rendered: Rendered = { status: null, download: null };
+const rendered: Rendered = { status: null, download: null, cancel: null };
 
 export function statusDescription(state: DownloadState): string {
   const status = statusText(state).replace(/\.$/, '');
   const stored = storedBytesOf(state);
   return stored === null ? `${DEFAULT_MODEL.label}: ${status}` : `${DEFAULT_MODEL.label}: ${status}. Storage used: ${storageText(stored)}.`;
+}
+
+/** What Cancel keeps: a download keeps its stored parts, an import discards the file in progress. */
+export function cancelDescription(state: DownloadState): string {
+  return state.kind === 'importing'
+    ? 'Stops after the current slice. The file in progress is discarded; files already imported are kept.'
+    : 'Stops after the current part. The parts already stored are kept.';
 }
 
 export function downloadButtonText(state: DownloadState): string {
@@ -118,6 +127,7 @@ function endpointRow(context: SettingsContext, row: (typeof ENDPOINT_ROWS)[numbe
 function updateTexts(state: DownloadState): void {
   rendered.status?.setDesc(statusDescription(state));
   rendered.download?.setButtonText(downloadButtonText(state));
+  rendered.cancel?.setDesc(cancelDescription(state));
 }
 
 export const embeddingGroup: SettingsGroup = {
@@ -171,9 +181,10 @@ export const embeddingGroup: SettingsGroup = {
       },
       {
         name: 'Cancel',
-        desc: 'Stops after the current part. The parts already stored are kept.',
         visible: () => isBusy(model.state()),
         render: (setting) => {
+          rendered.cancel = setting;
+          setting.setDesc(cancelDescription(model.state()));
           setting.addButton((button) => {
             button.setButtonText('Cancel').onClick(() => {
               model.cancel();

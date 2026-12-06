@@ -131,13 +131,34 @@ test('the button styles: Download call-to-action, Cancel default, Remove warning
   assert.equal(styles.filter((style) => style === 'cta').length, 1, 'one call-to-action in the group');
 });
 
+const CANCEL_DOWNLOAD = 'Stops after the current part. The parts already stored are kept.';
+const CANCEL_IMPORT = 'Stops after the current slice. The file in progress is discarded; files already imported are kept.';
+
+test('the Cancel description follows the state: a download keeps its parts, an import discards the file in progress (model-sources 6.3)', () => {
+  assert.equal(render(embeddingGroup.definitions(context(fakeModel(STATES.downloading))), 'Cancel').desc, CANCEL_DOWNLOAD);
+  assert.equal(render(embeddingGroup.definitions(context(fakeModel(STATES.importing))), 'Cancel').desc, CANCEL_IMPORT);
+});
+
+test('while shown: the Cancel description changes with the state events', () => {
+  const model = fakeModel(STATES.fresh);
+  const ctx = context(model);
+  const items = embeddingGroup.definitions(ctx);
+  const cancel = render(items, 'Cancel');
+  const off = embeddingGroup.onShow(ctx, () => {});
+  model.emit(STATES.importing);
+  assert.equal(cancel.desc, CANCEL_IMPORT);
+  model.emit(STATES.downloading);
+  assert.equal(cancel.desc, CANCEL_DOWNLOAD);
+  off();
+});
+
 test('the status text for each state, with the storage used', () => {
   const text = (state) => {
     const setting = render(embeddingGroup.definitions(context(fakeModel(state))), 'Status');
     return setting.desc;
   };
   assert.equal(text(STATES.fresh), `${LABEL}: Not downloaded. Storage used: 0 MB.`);
-  assert.equal(text(STATES.partly), `${LABEL}: Partly downloaded (42 of ${MB} MB). Storage used: 42 MB.`);
+  assert.equal(text(STATES.partly), `${LABEL}: Partly stored (42 of ${MB} MB). Storage used: 42 MB.`);
   assert.equal(text(STATES.downloading), `${LABEL}: Downloading: 42 of ${MB} MB. Storage used: 42 MB.`);
   assert.equal(text(STATES.importing), `${LABEL}: Importing: 42 of ${MB} MB. Storage used: 42 MB.`);
   assert.equal(text(STATES.ready), `${LABEL}: Ready. Storage used: ${MB} MB.`);
@@ -206,7 +227,7 @@ test('while shown: the group reads the cache once, follows the state events and 
   assert.deepEqual(model.calls, ['refresh']);
   assert.equal(model.listenerCount(), 1);
   model.emit(STATES.partly);
-  assert.match(status.desc, /Partly downloaded \(42 of /);
+  assert.match(status.desc, /Partly stored \(42 of /);
   assert.equal(download.buttons[0].text, 'Continue the download');
   model.emit(STATES.downloading);
   assert.match(status.desc, /Downloading: 42 of /);

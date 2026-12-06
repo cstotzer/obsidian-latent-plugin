@@ -6,10 +6,25 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const message = loadSource('core/embedding/download-message.ts');
 
-test('sizes in decimal megabytes, kilobytes below one', () => {
+test('sizes in decimal megabytes, kilobytes below one, bytes below 1,000 (model-sources 6.3)', () => {
   assert.equal(message.formatSize(137_438_683), '137 MB');
+  assert.equal(message.formatSize(1_000_000), '1 MB');
   assert.equal(message.formatSize(12_860), '13 KB');
-  assert.equal(message.formatSize(10), '1 KB');
+  assert.equal(message.formatSize(1_000), '1 KB');
+  assert.equal(message.formatSize(999), '999 bytes');
+  assert.equal(message.formatSize(16), '16 bytes');
+  assert.equal(message.formatSize(10), '10 bytes');
+  assert.equal(message.formatSize(1), '1 byte');
+  assert.equal(message.formatSize(0), '0 bytes');
+});
+
+test('the status with parts stored says "Partly stored", fitting a download and an import (model-sources 6.3)', () => {
+  assert.equal(message.statusText({ kind: 'missing', storedBytes: 40_000_000, totalBytes: 137_438_683 }), 'Partly stored (40 of 137 MB)');
+  assert.equal(message.statusText({ kind: 'missing', storedBytes: 0, totalBytes: 137_438_683 }), 'Not downloaded');
+});
+
+test('an unmatched file under 1 KB is listed in bytes', () => {
+  assert.equal(message.unmatchedText([{ name: 'notes.txt', size: 16 }]), 'Not part of the model: notes.txt (16 bytes).');
 });
 
 test('progress: "42 of 137 MB"', () => {

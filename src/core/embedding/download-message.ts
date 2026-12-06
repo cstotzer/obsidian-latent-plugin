@@ -5,9 +5,11 @@
 import type { DownloadState, ImportRunResult } from './downloads';
 import type { FailureKind, FailureSummary } from './failures';
 
-/** Decimal megabytes, as Hugging Face and the file manager show them. */
+/** Decimal megabytes, as Hugging Face and the file manager show them; kilobytes below one, bytes below 1,000. */
 export function formatSize(bytes: number): string {
-  return bytes >= 1_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
+  if (bytes >= 1_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
+  if (bytes >= 1000) return `${Math.round(bytes / 1000)} KB`;
+  return bytes === 1 ? '1 byte' : `${Math.max(0, Math.round(bytes))} bytes`;
 }
 
 /** "42 of 137 MB" (megabytes unless the total is under one). */
@@ -112,13 +114,13 @@ export function storedBytesOf(state: DownloadState): number | null {
   }
 }
 
-/** The status of the model in the settings: "Not downloaded", "Partly downloaded (42 of 137 MB)", … */
+/** The status of the model in the settings: "Not downloaded", "Partly stored (42 of 137 MB)" (downloaded or imported), … */
 export function statusText(state: DownloadState): string {
   switch (state.kind) {
     case 'checking':
       return 'Checking …';
     case 'missing':
-      return state.storedBytes > 0 ? `Partly downloaded (${progressSize(state.storedBytes, state.totalBytes)})` : 'Not downloaded';
+      return state.storedBytes > 0 ? `Partly stored (${progressSize(state.storedBytes, state.totalBytes)})` : 'Not downloaded';
     case 'downloading':
       return `Downloading: ${progressSize(state.receivedBytes, state.totalBytes)}`;
     case 'importing':
