@@ -299,3 +299,17 @@ test('a download started through the service shows one notice that stays open an
     obsidianStub.requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
   }
 });
+
+// --- model-sources ----------------------------------------------------------------------------------
+
+test('the endpoint keys are stored by the tab without a new settings version', async () => {
+  const { tabs, saved, plugin } = await loadPlugin({});
+  assert.equal(tabs[0].getControlValue('huggingFaceEndpoint'), '');
+  await tabs[0].setControlValue('huggingFaceEndpoint', 'https://repo.example.com/hf');
+  const last = saved[saved.length - 1];
+  assert.equal(last.settingsVersion, 1, 'a new setting with a default needs no migration');
+  assert.equal(last.huggingFaceEndpoint, 'https://repo.example.com/hf');
+  assert.equal(last.runtimeEndpoint, '');
+  plugin.onunload();
+  await plugin.diagnostics.close();
+});

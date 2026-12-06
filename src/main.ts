@@ -22,6 +22,7 @@ import {
   type SinkHandlers,
 } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
+import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import type { LogSink } from './core/ports/log-sink';
 import { DEFAULT_MODEL } from './core/embedding/catalog';
 import { ModelDownloads } from './core/embedding/downloads';
@@ -42,9 +43,11 @@ declare const __LATENT_EMBEDDING_WORKER__: string;
 /** The settings sections of every capability; a capability adds one line here. */
 interface Values {
   diagnostics: DiagnosticsSettings;
+  embedding: EmbeddingSettings;
 }
 const sections: SectionList<Values> = {
   diagnostics: diagnosticsSection,
+  embedding: embeddingSection,
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
