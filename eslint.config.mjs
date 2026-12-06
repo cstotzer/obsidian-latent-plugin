@@ -27,7 +27,9 @@ const message = {
   obsidianDesktop: 'src/adapters/desktop/ must not import obsidian (ADR 0002): main.ts passes the facts it needs.',
   node: 'Node built-ins do not exist on mobile (ADR 0001). Only src/adapters/desktop/ loads them, lazily behind Platform.isDesktopApp (ADR 0002).',
   electron: 'electron does not exist on mobile (ADR 0001). Only src/adapters/desktop/ may use it.',
-  transformers: '@huggingface/transformers is used only in src/adapters/embedding/ (ADR 0001).',
+  transformers: '@huggingface/transformers is used only in src/adapters/embedding/worker/ (ADR 0001, ADR 0003).',
+  onnxruntime: 'onnxruntime-web is used only in src/adapters/embedding/worker/ (ADR 0003).',
+  obsidianEmbedding: 'src/adapters/embedding/ must not import obsidian (ADR 0003): the worker cannot, and the host gets what it needs through ports wired in main.ts.',
   mcp: '@modelcontextprotocol/sdk is used only in src/adapters/desktop/ (ADR 0001).',
   codemirror: '@codemirror/* is not available in this layer (ADR 0001).',
 };
@@ -37,12 +39,15 @@ const ban = {
   obsidianDesktop: [{ name: 'obsidian', message: message.obsidianDesktop }],
   node: nodeBuiltins.map((name) => ({ name, message: message.node })),
   electron: [{ name: 'electron', message: message.electron }],
+  obsidianEmbedding: [{ name: 'obsidian', message: message.obsidianEmbedding }],
   transformers: [{ name: '@huggingface/transformers', message: message.transformers }],
+  onnxruntime: ['onnxruntime-web', 'onnxruntime-common', 'onnxruntime-node'].map((name) => ({ name, message: message.onnxruntime })),
   mcp: [{ name: '@modelcontextprotocol/sdk', message: message.mcp }],
 };
 const banPatterns = {
   node: { group: ['node:*'], message: message.node },
   transformers: { group: ['@huggingface/transformers/*'], message: message.transformers },
+  onnxruntime: { group: ['onnxruntime-web/*', 'onnxruntime-common/*', 'onnxruntime-node/*'], message: message.onnxruntime },
   mcp: { group: ['@modelcontextprotocol/sdk/*'], message: message.mcp },
   codemirror: { group: ['@codemirror/*'], message: message.codemirror },
 };
@@ -108,7 +113,7 @@ export default defineConfig([
     plugins: { architecture },
     rules: {
       'architecture/folder-boundaries': 'error',
-      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'mcp', 'codemirror'),
+      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'onnxruntime', 'mcp', 'codemirror'),
       // Not covered by no-restricted-imports: import('obsidian').App types, dynamic import()
       // and require(). Core has no use for any of them.
       'no-restricted-syntax': [
@@ -125,12 +130,19 @@ export default defineConfig([
     plugins: { architecture },
     rules: {
       'architecture/folder-boundaries': 'error',
-      '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'mcp'),
+      '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'onnxruntime', 'mcp'),
     },
   },
   {
+    // The worker host and the model cache run on the main thread: no obsidian (ADR 0003) and no
+    // runtime libraries, which would put the runtime into main.js's module graph.
     files: ['src/adapters/embedding/**/*.ts'],
-    rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'mcp') },
+    rules: { '@typescript-eslint/no-restricted-imports': restrict('obsidianEmbedding', 'node', 'electron', 'transformers', 'onnxruntime', 'mcp') },
+  },
+  {
+    // The worker's code is the one place the runtime libraries are imported (ADR 0003).
+    files: ['src/adapters/embedding/worker/**/*.ts'],
+    rules: { '@typescript-eslint/no-restricted-imports': restrict('obsidianEmbedding', 'node', 'electron', 'mcp') },
   },
   {
     // The desktop adapter loads Node built-ins and electron, so the Node rule of the
@@ -138,7 +150,7 @@ export default defineConfig([
     // does not import obsidian (ADR 0002).
     files: ['src/adapters/desktop/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-restricted-imports': restrict('obsidianDesktop', 'transformers'),
+      '@typescript-eslint/no-restricted-imports': restrict('obsidianDesktop', 'transformers', 'onnxruntime'),
       'obsidianmd/no-nodejs-modules': 'off',
     },
   },
@@ -147,7 +159,7 @@ export default defineConfig([
     plugins: { architecture },
     rules: {
       'architecture/folder-boundaries': 'error',
-      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'mcp'),
+      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'onnxruntime', 'mcp'),
     },
   },
   {
@@ -155,14 +167,15 @@ export default defineConfig([
     plugins: { architecture },
     rules: {
       'architecture/folder-boundaries': 'error',
-      '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'mcp'),
+      '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'onnxruntime', 'mcp'),
     },
   },
   {
     // The composition root imports everything, but never a Node built-in or electron
-    // statically: the desktop adapter is loaded lazily behind Platform.isDesktopApp.
+    // statically (the desktop adapter is loaded lazily behind Platform.isDesktopApp), and never the
+    // embedding runtime (it reaches main.js only as the worker's source text, ADR 0003).
     files: ['src/main.ts'],
-    rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron') },
+    rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'onnxruntime') },
   },
   {
     // The only .ts file that may sit directly in src/ is main.ts; the folder-boundaries rule
@@ -184,7 +197,7 @@ export default defineConfig([
     plugins: { architecture },
     rules: {
       'architecture/folder-boundaries': 'error',
-      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'mcp', 'codemirror'),
+      '@typescript-eslint/no-restricted-imports': restrict('obsidian', 'node', 'electron', 'transformers', 'onnxruntime', 'mcp', 'codemirror'),
     },
   },
 
@@ -205,9 +218,19 @@ export default defineConfig([
     },
   },
   {
+    // The opt-in real-model test runs in Node (not in the plugin): it downloads with fetch and loads
+    // the ESM build of transformers.js by a dynamic import of a path it resolved itself.
+    files: ['tests-model/**/*.cjs'],
+    rules: {
+      'obsidianmd/no-nodejs-modules': 'off',
+      'no-restricted-globals': 'off',
+      'no-unsanitized/method': 'off',
+    },
+  },
+  {
     // The plugin's config already treats .cjs as CommonJS; sourceType commonjs here would
     // make no-redeclare report a stub's `Plugin` class against the browser global.
-    files: ['tests/**/*.cjs'],
+    files: ['tests/**/*.cjs', 'tests-model/**/*.cjs'],
     languageOptions: { globals: globals.node },
   },
   {
@@ -215,7 +238,7 @@ export default defineConfig([
     languageOptions: { sourceType: 'module', globals: globals.node },
   },
   {
-    files: ['build.js', 'tests/**/*.cjs', 'eslint-rules/**/*.mjs', '.github/scripts/**/*.mjs'],
+    files: ['build.js', 'tests/**/*.cjs', 'tests-model/**/*.cjs', 'eslint-rules/**/*.mjs', '.github/scripts/**/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { parserOptions: { projectService: false } },
   },

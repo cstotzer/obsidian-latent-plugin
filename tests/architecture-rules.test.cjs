@@ -184,6 +184,7 @@ const FILES = {
   },
   'src/adapters/embedding/forbidden.ts': {
     forbidden: [
+      "import { Plugin } from 'obsidian';",
       "import { readFile } from 'node:fs';",
       "import { createServer } from 'http';",
       "import { BrowserWindow } from 'electron';",
@@ -192,18 +193,40 @@ const FILES = {
       "import { view } from '../../ui/allowed';",
       "import { handle } from '../../api/allowed';",
       "import { main } from '../../main';",
-    ],
-    allowed: [
       "import { pipeline } from '@huggingface/transformers';",
+      "import { env } from '@huggingface/transformers/src/env';",
+      "import * as ort from 'onnxruntime-web';",
+      "import * as ortWasm from 'onnxruntime-web/wasm';",
+      "import { Tensor } from 'onnxruntime-common';",
     ],
+    allowed: [],
   },
   'src/adapters/embedding/allowed.ts': {
     forbidden: [],
     allowed: [
-      "import { pipeline } from '@huggingface/transformers';",
       "import { value } from '../../core/allowed';",
-      "export type Other = typeof pipeline;",
+      "import { sibling } from './worker/allowed';",
+      "export type Other = typeof sibling;",
       "export const other = value;",
+    ],
+  },
+  'src/adapters/embedding/worker/forbidden.ts': {
+    forbidden: [
+      "import { Plugin } from 'obsidian';",
+      "import { readFile } from 'node:fs';",
+      "import { thing } from '../../obsidian/allowed';",
+      "import { main } from '../../../main';",
+    ],
+    allowed: [],
+  },
+  'src/adapters/embedding/worker/allowed.ts': {
+    forbidden: [],
+    allowed: [
+      "import { pipeline } from '@huggingface/transformers';",
+      "import * as ort from 'onnxruntime-web/wasm';",
+      "import { value } from '../../../core/allowed';",
+      "import { other } from '../allowed';",
+      "export const sibling = [pipeline, ort, value, other];",
     ],
   },
   'src/adapters/desktop/forbidden.ts': {
@@ -237,6 +260,8 @@ const FILES = {
       "import { readFileSync } from 'fs';",
       "import { createServer } from 'http';",
       "import { BrowserWindow } from 'electron';",
+      "import { pipeline } from '@huggingface/transformers';",
+      "import * as ort from 'onnxruntime-web';",
     ],
     allowed: [
       "import { Plugin } from 'obsidian';",
@@ -397,6 +422,25 @@ test('the desktop adapter must not import obsidian', () => {
   const r = results['src/adapters/desktop/forbidden.ts'];
   const errors = r.errors.filter((e) => e.line === lineOf(r, "import { Plugin } from 'obsidian';"));
   assert.ok(errors.some((e) => e.ruleId === '@typescript-eslint/no-restricted-imports' && /ADR 0002/.test(e.message)));
+});
+
+test('the embedding adapter must not import obsidian, and the error names ADR 0003', () => {
+  for (const file of ['src/adapters/embedding/forbidden.ts', 'src/adapters/embedding/worker/forbidden.ts']) {
+    const r = results[file];
+    const errors = r.errors.filter((e) => e.line === lineOf(r, "import { Plugin } from 'obsidian';"));
+    assert.ok(errors.some((e) => e.ruleId === '@typescript-eslint/no-restricted-imports' && /ADR 0003/.test(e.message)), file);
+  }
+});
+
+test('transformers.js and onnxruntime-web are allowed only in src/adapters/embedding/worker/', () => {
+  const runtime = /from '(@huggingface\/transformers|onnxruntime-web[^']*|onnxruntime-common)'/;
+  for (const [file, { allowed }] of Object.entries(FILES)) {
+    const inWorker = file === 'src/adapters/embedding/worker/allowed.ts';
+    assert.equal(allowed.some((l) => runtime.test(l)), inWorker, `${file}: allowed lines`);
+  }
+  for (const file of ['src/main.ts', 'src/adapters/embedding/forbidden.ts', 'src/adapters/desktop/forbidden.ts']) {
+    assert.ok(FILES[file].forbidden.some((l) => runtime.test(l)), `${file}: a forbidden runtime import`);
+  }
 });
 
 test('src/flat.ts: a file directly in src/ is reported', () => {
