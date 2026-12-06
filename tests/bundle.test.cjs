@@ -1,10 +1,15 @@
 // The mobile-safe bundle (design D7 of settings-and-logging, ADR 0002): builds the release bundle
 // in memory with build.js's options and checks that nothing on the path a phone takes reaches for
-// Node or Electron. Three checks, next to lint (ADR 0001, ADR 0002) and tsconfig's `types: []`:
+// Node or Electron. Five checks, next to lint (ADR 0001, ADR 0002, ADR 0003) and tsconfig's `types: []`:
 //   1. static reach from src/main.ts finds no Node built-in or `electron`, and the desktop
 //      adapter is reached by a dynamic import from src/main.ts only;
 //   2. only src/adapters/desktop/ and the packages reached only from it import them;
-//   3. the bundle loads in a sandbox whose `require` knows only `obsidian`.
+//   3. the bundle loads in a sandbox whose `require` knows only `obsidian`;
+//   4. the embedding worker (a second entry, design D3/D7 of embedding-runtime) builds with no
+//      externals, holds ONNX Runtime's WebAssembly-only build and no WebGPU build,
+//      `onnxruntime-node` or `sharp`, and its output has no `require(` call;
+//   5. main.js's own module graph holds nothing from `@huggingface/` or `onnxruntime-*`: the
+//      runtime reaches it only as the worker's source text (ADR 0003).
 // esbuild's `platform: 'browser'` is no guard: every Node built-in is external, so esbuild
 // rejects none.
 const test = require('node:test');
@@ -12,8 +17,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
 const { builtinModules } = require('node:module');
-const esbuild = require('esbuild');
-const { EXTERNALS, buildOptions } = require('../build.js');
+const { EXTERNALS, buildAll, workerBuildOptions } = require('../build.js');
 const obsidianStub = require('./helpers/obsidian-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -30,8 +34,12 @@ const isForbidden = (specifier) => specifier === 'electron' || nodeBuiltinSpecif
 const inDesktop = (input) => input.startsWith(DESKTOP);
 const STATIC_KINDS = new Set(['import-statement', 'require-call']);
 
-async function buildReleaseInMemory() {
-  return esbuild.build({ ...buildOptions(true), absWorkingDir: ROOT, write: false, metafile: true, logLevel: 'silent' });
+// Builds the worker, then main.js with the worker inside, in memory; returns main.js's result with
+// `workerResult` and `workerCode` added. `mainOptions` and `workerOptions` override esbuild options.
+async function buildReleaseInMemory({ mainOptions = {}, workerOptions = {} } = {}) {
+  const quiet = { absWorkingDir: ROOT, write: false, metafile: true, logLevel: 'silent' };
+  const { main, worker, workerCode } = await buildAll(true, { main: { ...quiet, ...mainOptions }, worker: { ...quiet, ...workerOptions } });
+  return Object.assign(main, { workerResult: worker, workerCode });
 }
 
 test('EXTERNALS: obsidian, electron, the CodeMirror and Lezer packages, every Node built-in', () => {
@@ -114,4 +122,28 @@ test('check 3: the release bundle loads where only obsidian can be required, as 
   assert.deepEqual([...new Set(required)], ['obsidian']);
   assert.equal(typeof module.exports.default, 'function', 'module.exports.default is the plugin class');
   assert.equal(module.exports.default.prototype instanceof obsidianStub.Plugin, true);
+});
+
+// The worker's inputs, by path relative to the repo root (esbuild reports them that way).
+const inputsOf = (result) => Object.keys(result.metafile.inputs);
+
+test('check 4: the worker builds with no externals, holds the WebAssembly-only ONNX Runtime and no WebGPU build, onnxruntime-node or sharp, and has no require() call', async () => {
+  const { workerResult, workerCode } = await buildReleaseInMemory();
+  const inputs = inputsOf(workerResult);
+  assert.ok(inputs.some((input) => input.endsWith('onnxruntime-web/dist/ort.wasm.bundle.min.mjs')), 'ort.wasm.bundle.min.mjs is bundled');
+  assert.ok(inputs.some((input) => input.endsWith('@huggingface/transformers/dist/transformers.web.js')), 'the web build of transformers.js is bundled');
+  assert.deepEqual(inputs.filter((input) => /ort\.webgpu|ort\.jsep|ort\.bundle\.min\.mjs|\.jsep\.|\.asyncify\./.test(input)), [], 'no WebGPU build');
+  assert.deepEqual(inputs.filter((input) => /node_modules\/(onnxruntime-node|sharp|@img)\//.test(input)), [], 'no install-time-only packages');
+  assert.deepEqual(inputs.filter((input) => !input.startsWith('node_modules/') && !input.startsWith('src/')), [], 'only sources and packages');
+  assert.deepEqual(workerCode.match(/\brequire\(/g) ?? [], [], 'no require() call in the output');
+  // No externals: a Node built-in or `obsidian` reached from the worker fails its build.
+  assert.equal(workerBuildOptions(true).external, undefined);
+  assert.equal(workerBuildOptions(true).platform, 'browser');
+  assert.ok(workerCode.length > 100_000, 'the worker bundle is real');
+});
+
+test('check 5: main.js holds nothing from @huggingface/ or onnxruntime-*', async () => {
+  const result = await buildReleaseInMemory();
+  const offenders = inputsOf(result).filter((input) => /node_modules\/(@huggingface\/|onnxruntime-)/.test(input));
+  assert.deepEqual(offenders, []);
 });

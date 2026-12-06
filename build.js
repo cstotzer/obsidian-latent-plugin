@@ -30,8 +30,32 @@ const nodeBuiltins = [
  */
 const EXTERNALS = ['obsidian', 'electron', '@codemirror/*', '@lezer/*', ...nodeBuiltins];
 
-/** The esbuild options of the plugin bundle; tests build with them in memory. */
-function buildOptions(isProduction = production) {
+/**
+ * The esbuild options of the embedding worker (embedding-runtime design D3): a second entry,
+ * built first and put into main.js as a string. No externals: any Node built-in or `obsidian`
+ * reached from the worker fails the build. transformers.js imports ONNX Runtime's WebGPU build;
+ * the alias swaps it for the WebAssembly-only build of the same package (a 14 MB `.wasm` instead
+ * of 27 MB). target es2020: BigInt literals in transformers.js and ONNX Runtime.
+ */
+function workerBuildOptions(isProduction = production) {
+  return {
+    entryPoints: ['src/adapters/embedding/worker/index.ts'],
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2020',
+    outfile: 'dist/embedding-worker.js',
+    write: false,
+    sourcemap: false,
+    minify: isProduction,
+    alias: { 'onnxruntime-web/webgpu': 'onnxruntime-web/wasm' },
+    metafile: true,
+    logLevel: 'info',
+  };
+}
+
+/** The esbuild options of the plugin bundle; tests build with them in memory. `workerCode` is the worker's source, the value of `__LATENT_EMBEDDING_WORKER__`. */
+function buildOptions(isProduction = production, workerCode = '') {
   return {
     entryPoints: ['src/main.ts'],
     bundle: true,
@@ -46,9 +70,18 @@ function buildOptions(isProduction = production) {
     banner: {
       js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */',
     },
+    define: { __LATENT_EMBEDDING_WORKER__: JSON.stringify(workerCode) },
     metafile: true,
     logLevel: 'info',
   };
+}
+
+/** Builds the worker, then the plugin with the worker's code inside; returns both results. */
+async function buildAll(isProduction = production, overrides = {}) {
+  const worker = await esbuild.build({ ...workerBuildOptions(isProduction), ...overrides.worker });
+  const workerCode = worker.outputFiles[0].text;
+  const main = await esbuild.build({ ...buildOptions(isProduction, workerCode), ...overrides.main });
+  return { worker, main, workerCode };
 }
 
 // Runs the local copy script after a successful rebuild (watch mode); a no-op without it.
@@ -68,12 +101,30 @@ const copyAfterBuild = {
 async function main() {
   try {
     if (watch) {
-      const context = await esbuild.context({ ...buildOptions(false), plugins: [copyAfterBuild] });
-      await context.watch();
+      // The worker's code is a build-time constant of main.js, so a rebuilt worker means a new main
+      // context; main.ts's own changes are rebuilt by the current one.
+      let mainContext = null;
+      const startMain = async (workerCode) => {
+        await mainContext?.dispose();
+        mainContext = await esbuild.context({ ...buildOptions(false, workerCode), plugins: [copyAfterBuild] });
+        await mainContext.rebuild().catch(() => undefined);
+        await mainContext.watch();
+      };
+      const rebuildMain = {
+        name: 'rebuild-main-on-worker-change',
+        setup(build) {
+          build.onEnd(async (result) => {
+            if (result.errors.length > 0 || !result.outputFiles) return;
+            await startMain(result.outputFiles[0].text);
+          });
+        },
+      };
+      const workerContext = await esbuild.context({ ...workerBuildOptions(false), plugins: [rebuildMain] });
+      await workerContext.watch();
       console.log('Watching for changes…');
       return;
     }
-    await esbuild.build(buildOptions());
+    await buildAll();
     console.log('✓ Build complete');
   } catch (error) {
     console.error('Build failed:', error);
@@ -84,4 +135,4 @@ async function main() {
 // Run only as a script; tests require this file for EXTERNALS and buildOptions.
 if (require.main === module) main();
 
-module.exports = { EXTERNALS, buildOptions };
+module.exports = { EXTERNALS, buildOptions, workerBuildOptions, buildAll };
