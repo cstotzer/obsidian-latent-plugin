@@ -146,4 +146,9 @@ test('check 5: main.js holds nothing from @huggingface/ or onnxruntime-*', async
   const result = await buildReleaseInMemory();
   const offenders = inputsOf(result).filter((input) => /node_modules\/(@huggingface\/|onnxruntime-)/.test(input));
   assert.deepEqual(offenders, []);
+  // The worker is in main.js as the defined constant: its text, not its modules.
+  const js = result.outputFiles.find((file) => file.path.endsWith('main.js')).text;
+  assert.ok(js.includes('Blocked a network call from the embedding runtime'), "the worker's source is a string in main.js");
+  assert.ok(js.length > result.workerCode.length, 'main.js holds the worker source');
+  console.log(`worker source ${result.workerCode.length} bytes, main.js ${js.length} bytes`);
 });

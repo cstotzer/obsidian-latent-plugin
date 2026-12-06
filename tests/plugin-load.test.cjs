@@ -62,9 +62,11 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   plugin.saveData = async (data) => { saved.push(structuredClone(data)); adapter.files[DATA] = JSON.stringify(data); };
   const tabs = [];
   plugin.addSettingTab = (tab) => tabs.push(tab);
+  const commands = [];
+  plugin.addCommand = (command) => commands.push(command);
   if (mkdirError) adapter.fail.mkdir = mkdirError;
   await plugin.onload();
-  return { plugin, adapter, tabs, saved, fake, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
+  return { plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
 }
 
 test.afterEach(() => { delete globalThis.window; obsidianStub.Platform.isDesktopApp = true; });
@@ -206,4 +208,38 @@ test('unload starts writing the pending lines (Obsidian does not await it)', asy
   plugin.onunload(); // returns at once; the write follows
   for (let i = 0; i < 10 && adapter.files[LOG] === undefined; i++) await settle();
   assert.match(adapter.files[LOG], /Log level changed from info to warn/);
+});
+
+// --- the embedding model's command (embedding-runtime 4.3) ------------------------------------
+
+/** Counts Worker constructions, so a test can see that none starts. */
+function countWorkers() {
+  const created = [];
+  globalThis.Worker = class { constructor(url) { created.push(url); } };
+  return created;
+}
+
+for (const desktop of [true, false]) {
+  test(`${desktop ? 'desktop' : 'mobile'}: the command "Test the embedding model" is registered, and no worker is created at load`, async () => {
+    const created = countWorkers();
+    try {
+      const { commands, plugin } = await loadPlugin(desktop ? { desktop: true } : {});
+      assert.deepEqual(commands.map((c) => [c.id, c.name]), [['test-embedding-model', 'Test the embedding model']]);
+      assert.equal(typeof commands[0].callback, 'function');
+      assert.deepEqual(created, [], 'no worker at load');
+      await plugin.diagnostics.close();
+    } finally {
+      delete globalThis.Worker;
+    }
+  });
+}
+
+test('unload disposes the embedder (a pending request would fail with an unloaded error)', async () => {
+  const { plugin } = await loadPlugin({});
+  let disposed = 0;
+  const original = plugin.embedder.dispose.bind(plugin.embedder);
+  plugin.embedder.dispose = () => { disposed++; original(); };
+  plugin.onunload();
+  assert.equal(disposed, 1);
+  await assert.rejects(plugin.embedder.embed(['text']), (error) => error.name === 'EmbeddingUnloaded');
 });

@@ -6,7 +6,11 @@
 // Platform.isDesktopApp (ADR 0002), so the bundle loads on a phone.
 
 import { FileSystemAdapter, Notice, Platform, Plugin } from 'obsidian';
+import { IdbModelStore } from './adapters/embedding/idb-model-store';
+import { NobleSha256Factory } from './adapters/embedding/sha256';
+import { WorkerEmbedder, type WorkerLike } from './adapters/embedding/worker-host';
 import { copyLog } from './adapters/obsidian/copy-log';
+import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
 import { VaultLogSink } from './adapters/obsidian/vault-log-sink';
 import { ConsoleSink } from './core/diagnostics/console-sink';
@@ -18,12 +22,17 @@ import {
 } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import type { LogSink } from './core/ports/log-sink';
+import { DEFAULT_MODEL } from './core/embedding/catalog';
+import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
 import type { DesktopLogging } from './adapters/desktop';
 import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
+
+/** The embedding worker's source, defined by the build (build.js; ADR 0003). Only read when the worker starts. */
+declare const __LATENT_EMBEDDING_WORKER__: string;
 
 /** The settings sections of every capability; a capability adds one line here. */
 interface Values {
@@ -43,8 +52,29 @@ const timers = {
   clearTimeout: (handle: unknown): void => window.clearTimeout(handle as number),
 };
 
+/** The platform the self-test reports: ios, android, macos, windows or linux. */
+function platformName(): string {
+  if (Platform.isIosApp) return 'ios';
+  if (Platform.isAndroidApp) return 'android';
+  if (Platform.isMacOS) return 'macos';
+  if (Platform.isWin) return 'windows';
+  return 'linux';
+}
+
+/** Starts the embedding worker from its source text through a Blob URL (design D8). */
+function createEmbeddingWorker(): WorkerLike {
+  const url = URL.createObjectURL(new Blob([__LATENT_EMBEDDING_WORKER__], { type: 'text/javascript' }));
+  const worker = new Worker(url);
+  // The worker has read its script when it first answers; the URL is not needed after that.
+  const revoke = (): void => URL.revokeObjectURL(url);
+  worker.addEventListener('message', revoke, { once: true });
+  worker.addEventListener('error', revoke, { once: true });
+  return worker;
+}
+
 export default class LatentPlugin extends Plugin {
   private diagnostics: DiagnosticsService | null = null;
+  private embedder: WorkerEmbedder | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -113,7 +143,10 @@ export default class LatentPlugin extends Plugin {
     };
     this.addSettingTab(new LatentSettingTab(this.app, this, { groups, store, sections, context }));
 
-    // 5. Settings problems: one notice at load, and one for a problem found later.
+    // 5. The embedding model: nothing starts and nothing is downloaded until the test is run.
+    this.registerEmbeddingTest(logger);
+
+    // 6. Settings problems: one notice at load, and one for a problem found later.
     if (store.issue) new Notice(settingsIssueMessage(store.issue));
     store.onIssue((issue) => {
       new Notice(settingsIssueMessage(issue));
@@ -121,8 +154,51 @@ export default class LatentPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.embedder?.dispose();
     // Obsidian does not wait for this: closing starts writing the pending lines.
     void this.diagnostics?.close();
+  }
+
+  /** The command "Test the embedding model" (embedding-model), on desktop and on mobile. */
+  private registerEmbeddingTest(logger: Logger): void {
+    const log = logger.forSource('embedding-model');
+    const embedder = new WorkerEmbedder({
+      createWorker: createEmbeddingWorker,
+      model: DEFAULT_MODEL,
+      timers,
+      log,
+    });
+    this.embedder = embedder;
+    const selfTest = new SelfTest({
+      entry: DEFAULT_MODEL,
+      files: {
+        fetcher: new RequestUrlFetcher(),
+        store: new IdbModelStore({ log, storage: navigator.storage }),
+        sha256: new NobleSha256Factory(),
+        timers,
+        now: () => performance.now(),
+      },
+      embedder,
+      log,
+      notice: (message) => {
+        new Notice(message);
+      },
+      facts: (): PlatformFacts => {
+        const memory = (performance as { memory?: { usedJSHeapSize?: number } }).memory;
+        return {
+          platform: platformName(),
+          hardwareConcurrency: navigator.hardwareConcurrency,
+          ...(Platform.isDesktopApp && memory?.usedJSHeapSize !== undefined ? { usedJSHeapSize: memory.usedJSHeapSize } : {}),
+        };
+      },
+    });
+    this.addCommand({
+      id: 'test-embedding-model',
+      name: 'Test the embedding model',
+      callback: () => {
+        void selfTest.run();
+      },
+    });
   }
 
   /** Loads the desktop adapter; null (after a log line) when it cannot be loaded. */
