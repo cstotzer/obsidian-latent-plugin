@@ -89,6 +89,8 @@ interface Run extends Waiter {
   cut: number;
   outOfScope: number;
   failedInARow: number;
+  /** This run has loaded the model, before its first batch (index-sync design D11). */
+  modelLoaded: boolean;
 }
 
 /** A note whose parts are being embedded. */
@@ -197,6 +199,7 @@ export class VaultIndex {
         cut: 0,
         outOfScope: 0,
         failedInARow: 0,
+        modelLoaded: false,
       };
       this.run = run;
       // What was asked for before this build runs first.
@@ -405,14 +408,6 @@ export class VaultIndex {
     run.total = deps.scope.count().inScope;
     this.progress(run);
 
-    const loading = deps.now();
-    try {
-      await deps.embedder.load(deps.entry);
-    } catch (error) {
-      throw new BuildFailure('model-load-failed', error);
-    }
-    deps.log.debug('Model loaded', { ms: Math.round(deps.now() - loading) });
-
     const builtNow = { chunker: CHUNKER_VERSION, properties: this.indexedProperties() };
     // An empty store has no older split: what this run stores is split with the current values.
     if (!deps.store.builtWith) deps.store.markBuiltWith(builtNow.chunker, builtNow.properties);
@@ -565,8 +560,24 @@ export class VaultIndex {
     });
   }
 
+  /** The model is loaded only once a run has a text to embed. */
+  private async ensureModel(run: Run): Promise<void> {
+    if (run.modelLoaded) return;
+    const { deps } = this;
+    const loading = deps.now();
+    try {
+      await deps.embedder.load(deps.entry);
+    } catch (error) {
+      throw new BuildFailure('model-load-failed', error);
+    }
+    run.modelLoaded = true;
+    deps.log.debug('Model loaded', { ms: Math.round(deps.now() - loading) });
+  }
+
   private async embedBatch(run: Run, queue: QueuedText[]): Promise<void> {
     const { deps } = this;
+    await this.ensureModel(run);
+    if (this.stopped(run)) return;
     const batch = queue.splice(0, BATCH_SIZE);
     let result;
     try {
@@ -621,9 +632,12 @@ export class VaultIndex {
     this.progress(run);
   }
 
-  /** Puts a whole note into the index, unless it left scope while it was embedded. */
+  /** Puts a whole note into the index, unless it left scope or the vault while it was embedded. */
   private storeNote(run: Run, note: QueuedNote): void {
-    if (!this.deps.scope.decide(note.path).inScope) {
+    // A file removed or renamed meanwhile is not put back under its old path (index-sync design D4).
+    if (this.deps.reader.stamp(note.path) === null) {
+      run.skipped.missing++;
+    } else if (!this.deps.scope.decide(note.path).inScope) {
       run.outOfScope++;
       this.readAgain(run, note.path);
     } else {
