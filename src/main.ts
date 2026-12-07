@@ -31,6 +31,7 @@ import {
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import { KeywordIndex } from './core/retrieval/keyword-index';
+import { SearchService } from './core/retrieval/search';
 import { IndexScope } from './core/index-scope/scope';
 import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
 import type { LogSink } from './core/ports/log-sink';
@@ -47,6 +48,7 @@ import { VaultIndex } from './core/vault-index/vault-index';
 import type { DesktopLogging } from './adapters/desktop';
 import { DownloadNotice } from './ui/embedding/download-notice';
 import { pickFiles } from './ui/embedding/file-picker';
+import { SearchModal } from './ui/search/search-modal';
 import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, IndexActions, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
@@ -110,6 +112,8 @@ export default class LatentPlugin extends Plugin {
   private vaultIndex: VaultIndex | null = null;
   private indexSync: IndexSync | null = null;
   private buildNotice: BuildNotice | null = null;
+  /** Search (retrieval); kept as a field so the manual checks can call it from the developer console. */
+  private searchService: SearchService | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -176,7 +180,8 @@ export default class LatentPlugin extends Plugin {
       now: () => performance.now(),
       indexedProperties: () => indexScope.properties().indexed,
     });
-    const vaultIndex = this.createVaultIndex(logger, vaultNotes, noteReader, indexScope, downloads, keywords);
+    const { vaultIndex, sections: sectionStore } = this.createVaultIndex(logger, vaultNotes, noteReader, indexScope, downloads, keywords);
+    const searchService = this.createSearch(logger, { keywords, store: sectionStore, vaultIndex, scope: indexScope, vault: vaultNotes, reader: noteReader }, downloads);
     const indexSync = this.createIndexSync(logger, vaultIndex, noteReader, indexScope);
     // One notice follows every build by hand, and the first run on its own into an empty index.
     this.buildNotice = new BuildNotice({ index: vaultIndex, open: (message) => new Notice(message, 0), timers });
@@ -229,9 +234,11 @@ export default class LatentPlugin extends Plugin {
     this.registerBuildIndex(vaultIndex);
     this.registerDeleteIndex(vaultIndex);
     this.registerPauseIndexing(indexSync);
+    this.registerSearch(searchService);
     // Once the layout is ready (before that, Obsidian reports every file as created): watch the
     // vault, load the saved index in the background and bring it up to date.
     this.app.workspace.onLayoutReady(() => {
+      searchService.start();
       void indexSync.start();
     });
 
@@ -279,7 +286,7 @@ export default class LatentPlugin extends Plugin {
     scope: IndexScope,
     downloads: ModelDownloads,
     keywords: KeywordIndex,
-  ): VaultIndex {
+  ): { vaultIndex: VaultIndex; sections: PersistentSectionStore } {
     const embedder = this.embedder;
     if (!embedder) throw new Error('The embedder is created first.');
     const log = logger.forSource('vault-index');
@@ -319,7 +326,45 @@ export default class LatentPlugin extends Plugin {
       log,
     });
     this.vaultIndex = vaultIndex;
-    return vaultIndex;
+    return { vaultIndex, sections: store };
+  }
+
+  /** The one search service (retrieval), over both indexes and the embedding worker; starts when the layout is ready. */
+  private createSearch(
+    logger: Logger,
+    index: Pick<ConstructorParameters<typeof SearchService>[0], 'keywords' | 'store' | 'vaultIndex' | 'scope' | 'vault' | 'reader'>,
+    downloads: ModelDownloads,
+  ): SearchService {
+    const embedder = this.embedder;
+    if (!embedder) throw new Error('The embedder is created first.');
+    const searchService = new SearchService({
+      ...index,
+      embedder,
+      entry: DEFAULT_MODEL,
+      now: () => performance.now(),
+      log: logger.forSource('retrieval'),
+    });
+    this.searchService = searchService;
+    // A model that failed to load is tried again once it was downloaded, imported or removed.
+    let ready = downloads.state().kind === 'ready';
+    // The download service drops its listeners when it is disposed on unload.
+    downloads.subscribe((state) => {
+      if ((state.kind === 'ready') === ready) return;
+      ready = !ready;
+      searchService.modelChanged();
+    });
+    return searchService;
+  }
+
+  /** The command "Search notes" (retrieval), on desktop and on mobile. */
+  private registerSearch(searchService: SearchService): void {
+    this.addCommand({
+      id: 'search-notes',
+      name: 'Search notes',
+      callback: () => {
+        new SearchModal(this.app, { service: searchService, timers }).open();
+      },
+    });
   }
 
   /** The index's sync with the vault, per device (index-sync, ADR 0007); starts when the layout is ready. */

@@ -139,4 +139,45 @@ function parseFrontMatterAliases(frontmatter) {
   return aliases.length > 0 ? aliases : null;
 }
 
-module.exports = { parseFrontMatterAliases, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+// A DOM element as Obsidian extends it, as far as the code under test uses it: `createDiv`,
+// `createEl`, `setText`, `before`, `toggle`. `texts()` is everything written into it.
+function fakeElement(tag = 'div', options = {}) {
+  const element = {
+    tag,
+    cls: options.cls ?? '',
+    text: options.text ?? '',
+    children: [],
+    shown: true,
+    siblingsBefore: [],
+    createDiv: (childOptions) => element.createEl('div', childOptions),
+    createEl(childTag, childOptions) {
+      const child = fakeElement(childTag, childOptions);
+      element.children.push(child);
+      return child;
+    },
+    setText(text) { element.text = text; },
+    before(...nodes) { element.siblingsBefore.push(...nodes); },
+    toggle(show) { element.shown = show; },
+    texts: () => [element.text, ...element.children.flatMap((child) => child.texts())].filter(Boolean),
+  };
+  return element;
+}
+
+// A suggestion dialog: the test calls `getSuggestions` as typing does.
+class SuggestModal extends Modal {
+  constructor(app) {
+    super(app);
+    this.limit = 100;
+    this.emptyStateText = '';
+    this.placeholder = '';
+    this.modalEl = fakeElement();
+    this.resultContainerEl = fakeElement();
+    this.closed = false;
+  }
+  setPlaceholder(placeholder) { this.placeholder = placeholder; }
+  open() { SuggestModal.opened.push(this); this.onOpen?.(); }
+  close() { this.closed = true; this.onClose?.(); }
+}
+SuggestModal.opened = [];
+
+module.exports = { SuggestModal, fakeElement, parseFrontMatterAliases, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };

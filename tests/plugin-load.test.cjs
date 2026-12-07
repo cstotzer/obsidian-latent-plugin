@@ -246,6 +246,7 @@ for (const desktop of [true, false]) {
         ['delete-index', 'Delete the index on this device'],
         ['pause-indexing', 'Pause indexing'],
         ['resume-indexing', 'Resume indexing'],
+        ['search-notes', 'Search notes'],
       ]);
       assert.equal(typeof commands[0].callback, 'function');
       assert.deepEqual(created, [], 'no worker at load');
@@ -616,6 +617,50 @@ test('on a phone "Index on this device" starts off: Pause is not offered', async
   assert.deepEqual(group.items.filter((i) => (typeof i.visible === 'function' ? i.visible() : i.visible !== false)).map((i) => i.name), [
     'Index on this device', 'Status', 'Build index', 'Delete index on this device',
   ]);
+  plugin.onunload();
+  await plugin.diagnostics.close();
+});
+
+// --- hybrid-search ----------------------------------------------------------------------------------
+
+test('search: it starts only after layout ready; the command opens the search dialog; no worker starts', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  const created = countWorkers();
+  try {
+    const { plugin, commands, ready } = await loadPlugin({});
+    await assert.rejects(plugin.searchService.search('zebra'), (error) => error.code === 'not-ready');
+    obsidianStub.SuggestModal.opened.length = 0;
+    commands.find((command) => command.id === 'search-notes').callback();
+    assert.equal(obsidianStub.SuggestModal.opened.length, 1);
+    assert.equal(obsidianStub.SuggestModal.opened[0].placeholder, 'Search notes by meaning and keywords');
+    ready();
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual((await plugin.searchService.search('zebra')).results, []);
+    assert.deepEqual(created, []);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.Worker;
+    delete globalThis.indexedDB;
+  }
+});
+
+test('search is told when the model becomes ready or stops being ready, and only then', async () => {
+  const { plugin } = await loadPlugin({});
+  let told = 0;
+  plugin.searchService.modelChanged = () => { told++; };
+  const to = (kind) => plugin.downloads.set({ kind });
+  to('missing');
+  to('downloading');
+  assert.equal(told, 0);
+  to('ready');
+  to('ready');
+  assert.equal(told, 1);
+  to('missing');
+  to('failed');
+  assert.equal(told, 2);
   plugin.onunload();
   await plugin.diagnostics.close();
 });
