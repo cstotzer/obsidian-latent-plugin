@@ -1,0 +1,47 @@
+// The status of the index (section-index design D10), shaped like the API sketch's `IndexStatus`.
+
+export type IndexState = 'idle' | 'indexing' | 'ready' | 'error';
+export type IndexErrorCode = 'model-load-failed' | 'embedding-failed' | 'internal';
+
+export interface SkippedCounts {
+  /** Scope not decided yet. */
+  readonly pending: number;
+  readonly noMetadata: number;
+  readonly missing: number;
+}
+
+export interface RunSummary {
+  readonly outcome: 'finished' | 'cancelled' | 'failed';
+  /** Who cancelled it. */
+  readonly by?: 'user' | 'scope-change';
+  /** Notes stored, skipped or failed, of the notes in scope when the run began. */
+  readonly done: number;
+  readonly total: number;
+  /** Notes and sections stored by this run. */
+  readonly notes: number;
+  readonly sections: number;
+  readonly skipped: SkippedCounts;
+  readonly failed: number;
+  /** Embedded texts cut at the model's token limit. */
+  readonly cut: number;
+  readonly ms: number;
+  readonly sectionsPerSecond: number;
+}
+
+export interface IndexStatus {
+  readonly state: IndexState;
+  /** While indexing, after the metadata wait; counts notes. */
+  readonly progress?: { readonly done: number; readonly total: number };
+  /** What the index holds. */
+  readonly counts: { readonly notes: number; readonly sections: number };
+  /** Notes in scope that the index lacks; null until first counted. */
+  readonly notIndexed: number | null;
+  /** ISO time of the last change of the index's contents. */
+  readonly updatedAt?: string;
+  readonly error?: { readonly code: IndexErrorCode; readonly message: string };
+  readonly lastRun?: RunSummary;
+}
+
+export type BuildResult =
+  | { readonly outcome: 'finished' | 'cancelled' | 'failed' }
+  | { readonly outcome: 'refused'; readonly reason: 'model-missing' };
