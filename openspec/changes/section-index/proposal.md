@@ -17,7 +17,7 @@ The product requirement "the index follows vault changes and survives restarts" 
 - **Scope changes** (ADR 0004): when the index scope announces a change, notes that left scope are removed from the index at once and a running build is cancelled; notes that entered scope wait for the next build, and the status says how many in-scope notes are not indexed.
 - **Status and the settings group "Index"** (order 300, between "Index scope" and "Diagnostics"): a status line (state, progress, notes and sections, notes not indexed, last run), "Build index" (the group's call-to-action) and "Cancel"; a progress notice during a build like the download's. Same rows on every platform.
 - **Logging** under the source `vault-index` (counts at info, failures at warn, paths of failed notes at debug only; no path of an out-of-scope note and no note text at any level).
-- **ADR 0005 (Proposed): "A section is a note path plus its heading path"**, the identity rule that binds L6, L7 and L9.
+- **ADR 0005 (Accepted by Christoph on 2026-12-07, gate P): "A section is a note path plus its heading path"**, the identity rule that binds L6, L7 and L9.
 - Docs: `docs/architecture.md`, `AGENTS.md` (pitfall "Vault index"), `README.md` ("Building the index").
 
 ## Capabilities
@@ -52,5 +52,5 @@ None fixed or partly fixed. L-6 and L-7 (UI checks borrow Copilot Agents' dev in
 - New: `src/core/vault-index/` (sections, parts, embedded text, hash, store, status, the build service, the tab group info), `src/core/ports/note-reader.ts`, `src/adapters/obsidian/note-reader.ts`, `src/ui/settings/vault-index-group.ts`, `src/ui/vault-index/build-notice.ts`, a German/English Markdown fixture and fakes under `tests/`.
 - Changed: `src/main.ts` (wiring, command), `src/ui/settings/context.ts` (index actions), docs.
 - No new dependency. Bundle grows by the core code only.
-- ADR 0005 (Proposed) in `docs/adr/`.
+- ADR 0005 (Accepted by Christoph on 2026-12-07, gate P) in `docs/adr/`.
 - Version `0.3.0` → `0.4.0` at ARCHIVE, with the phone beta `0.4.0-beta.1` cut from the branch before the bump.

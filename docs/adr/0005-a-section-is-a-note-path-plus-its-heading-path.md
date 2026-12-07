@@ -1,6 +1,6 @@
 # 0005. A section is a note path plus its heading path
 
-- Status: Proposed
+- Status: Accepted (Christoph, 2026-12-07)
 - Date: 2026-12-07
 - Capabilities: vault-index, retrieval, public-api, mcp-endpoint, query-view
 
@@ -17,7 +17,7 @@ A note can hold two sibling headings with the same text (`## Notes` under each w
 ## Decision
 
 1. **Identity.** A section is identified by the note's vault path (with extension) and its heading path: the texts of its heading and of every heading above it, outermost first. Nothing else is part of the identity: not the line range, not a hash, not a chunk number.
-2. **The preamble.** Text before a note's first heading is a section with an empty heading path. A note without headings has exactly that one section.
+2. **The preamble.** Text before a note's first heading is a section with an empty heading path. A note without headings has exactly that one section, unless its body is empty; a note with an empty body has no section and is still indexed.
 3. **Duplicate siblings.** Each heading-path element carries its ordinal among the siblings with the same text under the same parent, in document order, starting at 1. The ordinal is part of the identity; when it is 1 for every element it may be left out wherever the identity is written down (store keys, a published locator), so the common case reads as plain heading texts. Headings are siblings when they have the same nearest enclosing heading of a lower level (a skipped level does not create a parent).
 4. **Parts.** A long section split into parts keeps the section's identity; each part adds its part number (1, 2, …). A part is an indexing detail: a result points at the section, and L7 decides how parts are merged into one hit.
 5. **Line ranges are hints.** Each section and part records its line range (0-based, inclusive) as of indexing. Consumers use it to scroll; `readSection` re-resolves by path and heading path and reports `stale` when the lines no longer match (L7).

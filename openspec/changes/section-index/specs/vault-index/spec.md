@@ -18,7 +18,7 @@ Latent SHALL split each indexed note into sections at its headings: every headin
 - **THEN** it has one section with no heading path
 
 ### Requirement: Frontmatter and empty headings make no section
-The note's frontmatter SHALL NOT be part of any section. A heading with no text before the next heading SHALL have no section of its own, but SHALL stay in the heading path of the sections under it.
+The note's frontmatter SHALL NOT be part of any section. A heading whose body is empty after the cleanup of hidden content and embeds SHALL have no section of its own, but SHALL stay in the heading path of the sections under it. A note that has no section at all SHALL still be indexed, with no sections.
 
 #### Scenario: Frontmatter
 - **GIVEN** a note with frontmatter followed by a paragraph
@@ -29,6 +29,11 @@ The note's frontmatter SHALL NOT be part of any section. A heading with no text 
 - **GIVEN** a note with `# Projekte` directly followed by `## Alpha` with a paragraph
 - **WHEN** the note is indexed
 - **THEN** there is no section for `Projekte` alone, and the section under `## Alpha` has the heading path `Projekte > Alpha`
+
+#### Scenario: A note with only frontmatter
+- **GIVEN** a note in scope with frontmatter and no body
+- **WHEN** the user builds the index
+- **THEN** it has no section and the status does not count it as not indexed
 
 ### Requirement: Each section has one identity
 Each section SHALL be identified by the note's vault path and its heading path. When sibling headings under the same parent have the same text, each SHALL carry its ordinal among them (first, second, …) in document order, so no two sections of a note share an identity. A part of a long section SHALL carry the section's identity and its part number. The section's line range SHALL be recorded as a hint, not as part of the identity.
@@ -90,7 +95,7 @@ Before embedding, Latent SHALL remove Obsidian comments (`%%…%%`) and HTML com
 - **THEN** the embedded body reads `Siehe das Mesh und Lakehouse.` followed by the code block, without `intern` or `diagram.png`
 
 ### Requirement: Excluded notes are never read
-A build SHALL ask the index scope for each note before reading it. A note that is out of scope SHALL NOT be read, embedded or stored. A note whose scope cannot be decided yet (its metadata not read by Obsidian) SHALL NOT be read and SHALL be counted as skipped.
+A build SHALL ask the index scope for each note before reading it. A note that is out of scope SHALL NOT be read, embedded or stored. A note whose scope cannot be decided yet (its metadata not read by Obsidian) SHALL NOT be read and SHALL be counted as skipped. A note SHALL be stored only when it is still in scope at the moment its sections are stored.
 
 #### Scenario: An excluded folder
 - **GIVEN** "Exclude rules" holds `folder: Privat` and the vault has notes in `Privat/`
@@ -101,6 +106,11 @@ A build SHALL ask the index scope for each note before reading it. A note that i
 - **GIVEN** an exclude rule `tag: #hr` and a note whose metadata Obsidian has not read
 - **WHEN** the user builds the index
 - **THEN** that note is not read, and the build's result counts it as skipped because its scope is not decided
+
+#### Scenario: A scope change while a batch is embedded
+- **GIVEN** a build whose batch in flight holds the last part of `Projekte/a.md`
+- **WHEN** the user saves the exclude rule `folder: Projekte` before the batch ends
+- **THEN** the build is cancelled and `Projekte/a.md` is not in the index after the batch ends
 
 ### Requirement: The index is built on the user's action
 The index SHALL be built only when the user selects "Build index" in the "Index" settings group or runs the command "Build the index", on desktop and on mobile. Nothing SHALL start a build on its own in this version. A build SHALL wait until Obsidian has read the vault's metadata before it reads notes. While a build runs, starting another SHALL NOT start a second build.

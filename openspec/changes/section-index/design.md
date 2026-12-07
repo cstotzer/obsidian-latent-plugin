@@ -13,7 +13,7 @@ See proposal.md for why. What exists (`origin/main` at `f114667`, `0.3.0`):
 
 ## Goals / Non-Goals
 
-**Goals:** the chunker, the embedded text and the hash as pure core; an in-memory store with a contract L6 can persist; a build run that asks the scope before every read, skips undecided notes, batches, cancels and refuses without the model; the scope-change reaction; a status shaped like the API sketch's `IndexStatus`; the "Index" group, the command and a progress notice; log points; ADR 0005 (Proposed); docs.
+**Goals:** the chunker, the embedded text and the hash as pure core; an in-memory store with a contract L6 can persist; a build run that asks the scope before every read, skips undecided notes, batches, cancels and refuses without the model; the scope-change reaction; a status shaped like the API sketch's `IndexStatus`; the "Index" group, the command and a progress notice; log points; ADR 0005 (Accepted at gate P, 2026-12-07); docs.
 
 **Non-Goals:** reading or embedding outside a build; any persistence; vault events (`modify`, `rename`, `delete`, metadata `changed`); search or any reader of the store (L7); mapping the status to `api.v1` (L9); a setting for the budget or the header.
 
@@ -34,13 +34,13 @@ Christoph accepted these twelve picks on 2026-12-07 ("Christoph, 2026-12-07, sec
 | 9 | Scope change: removal at once, running build cancelled, entered notes wait, status counts them; L6 before L7 | D9 |
 | 10 | Core status shaped like `IndexStatus` with an event; group "Index" at 300 with a status line, "Build index" (CTA) and "Cancel"; progress notice; no settings, no migration | D10 (Q6) |
 | 11 | Logging under `vault-index`: counts at info, failures at warn, paths of failed notes at debug, out-of-scope notes only as counts, no text | D11 |
-| 12 | ADR 0005 Proposed; German/English fixture and about 5 German dev-vault notes at VERIFY; `0.4.0` and `0.4.0-beta.1` at ARCHIVE | ADR 0005, D12, tasks 6.1, 6.2 |
+| 12 | ADR 0005 Proposed; German/English fixture and about 5 German dev-vault notes at VERIFY; `0.4.0` and `0.4.0-beta.1` at ARCHIVE | ADR 0005 (accepted by Christoph on 2026-12-07, gate P), D12, tasks 6.1, 6.2 |
 
 ## Decisions
 
-Status: D1 to D12 carry out the accepted picks. Where a decision settles one of the brief's open questions (Q1 to Q7), it says **Proposed** with the pick and its reasons; only Christoph accepts it (gate P). ADR 0005 is **Proposed**.
+Status: D1 to D12 carry out the accepted picks. Where a decision settles one of the brief's open questions (Q1 to Q7), it gives the pick and its reasons; Christoph accepted Q1 to Q7 as proposed and ADR 0005 on 2026-12-07 at section-index gate P ("Accept all incl. ADR 0005", 13:53:29Z), together with the gate P findings applied in UPDATE-1. Those decisions are marked "accepted by Christoph on 2026-12-07". ADR 0005 is **Accepted**.
 
-### D1. Folders, ports and files (Q3 for the port) — Proposed
+### D1. Folders, ports and files (Q3 for the port) — accepted by Christoph on 2026-12-07
 
 New core folder `src/core/vault-index/` (capability name), covered by the existing `src/core/**` lint block; no new lint block or fixture (the architecture fixtures already prove a nested core folder). New UI folder `src/ui/vault-index/`, covered by `src/ui/**`.
 
@@ -53,7 +53,7 @@ New core folder `src/core/vault-index/` (capability name), covered by the existi
 | `src/core/vault-index/store.ts` | `SectionStore` (the contract) and `MemorySectionStore` (D7) |
 | `src/core/vault-index/status.ts` | `IndexStatus`, `IndexState`, `IndexErrorCode`, `RunSummary` (D10) |
 | `src/core/vault-index/status-message.ts` | the texts of the status line and the notice (pure, like `download-message.ts`) |
-| `src/core/vault-index/vault-index.ts` | `VaultIndex`, the one service: `build()`, `cancel()`, `status()`, `subscribe()`, `refreshNotIndexed()`, the scope reaction, the log points (D8, D9, D11) |
+| `src/core/vault-index/vault-index.ts` | `VaultIndex`, the one service: `build()`, `cancel()`, `status()`, `subscribe()`, `refreshNotIndexed()`, `METADATA_WAIT_MS` (30 s), the scope reaction, the log points (D8, D9, D11) |
 | `src/core/vault-index/settings.ts` | `vaultIndexTabGroup` (`vault-index`, "Index", 300); no section (D10) |
 | `src/core/ports/note-reader.ts` | `NoteReader` (below) |
 | `src/adapters/obsidian/note-reader.ts` | `ObsidianNoteReader` over `vault.getAbstractFileByPath`, `cachedRead`, `metadataCache.getFileCache`, `getAllTags`, `parseFrontMatterAliases`, `metadataCache.on('resolved')`, `workspace.onLayoutReady` |
@@ -90,7 +90,7 @@ export interface NoteReader {
 }
 ```
 
-"Metadata ready" uses only documented names (no undocumented `metadataCache.resolved` flag): the layout is ready (`workspace.layoutReady`, else `onLayoutReady`) and no Markdown file lacks a cache entry. Otherwise the build waits for the next `resolved` event (cancellable) and checks again.
+"Metadata ready" uses only documented names (no undocumented `metadataCache.resolved` flag): the layout is ready (`workspace.layoutReady`, else `onLayoutReady`) and no Markdown file lacks a cache entry. Otherwise the build waits, once, for the next `resolved` event **or `METADATA_WAIT_MS` (30 s), whichever comes first** (cancellable), and then goes on whether or not every file has an entry: a note still without a cache entry is skipped as `no-metadata` (D8 step 6). The wait is bounded so a file that never gets an entry, or a `resolved` that already fired with nothing left to change, cannot hold the build at "Waiting for Obsidian's metadata." until the user cancels.
 
 ### D2. Section boundaries and identity (pick 3, ADR 0005) — accepted pick
 
@@ -98,13 +98,13 @@ export interface NoteReader {
 
 1. The body is `text[bodyStart..]`; frontmatter is never in a section.
 2. Each heading starts a section that runs from the end of the heading line (`endOffset` of the heading's position) to the start of the next heading, of any level, or the end of the text. The preamble runs from `bodyStart` to the first heading.
-3. A section whose body is only whitespace after cleanup (D4) has no section of its own; its heading stays in the heading path of the headings under it.
+3. A section whose body is only whitespace after cleanup (D4) has no section of its own (a body of only `![[diagram.png]]` or `%%note%%` included); its heading stays in the heading path of the headings under it, and a heading with no body and no children appears nowhere. The same holds for the preamble. A note left with no section at all (empty, only frontmatter, or a body that is only whitespace, comments or embeds after the cleanup) is still indexed: it is stored with no sections (D7, ADR 0005 point 2).
 4. Heading path: the stack of the nearest enclosing headings of a lower level (a skipped level does not create a parent, ADR 0005 point 3). Each element is `{ text, ordinal }`; `ordinal` counts siblings with the same `text` under the same parent, from 1, in document order.
 5. Line range: `[first line of the section's first block, last line of its last block]`, 0-based, inclusive (the API sketch's `lines`). The preamble's and a section's range exclude the heading line.
 6. The blocks of a section are the cache's `sections` entries whose start offset lies in it (types other than `heading` and `yaml`).
 7. **Consistency check.** If a heading's or block's offset lies beyond the text, or the text at a heading's offset does not start with `#`, the cache and the text disagree (the note changed between Obsidian's parse and the read): the note fails with the kind `stale-metadata` (D8), and the next build reads it again.
 
-### D3. Long sections and the character budget (pick 4, Q1) — Proposed: 1,500 characters, header counted, greedy by blocks
+### D3. Long sections and the character budget (pick 4, Q1) — accepted by Christoph on 2026-12-07: 1,500 characters, header counted, greedy by blocks
 
 **Q1 pick:** `CHAR_BUDGET = 1500` characters per embedded text, header included; `HEADER_CAP = 400` characters (D4). A section is split greedily: blocks are appended in order while header + body stay within the budget; the next block starts a new part. A part therefore holds whole blocks only. A block longer than the budget on its own is one part and is not split inside (a long code block, a long table): the embedder cuts it at 512 tokens, and the cut is counted. Parts are numbered from 1; a section that fits is a single part with no number.
 
@@ -112,7 +112,7 @@ export interface NoteReader {
 
 **Exact token counts rejected** (pick 4): a round trip to the worker's tokenizer per batch, and the main thread would need the 25 MB tokenizer or a second protocol message. The embedder's returned `tokens` per text catch what is still cut: a text with `tokens >= maxTokens` counts as cut.
 
-### D4. The embedded text (pick 5, Q2) — Proposed: English labels, one line per field
+### D4. The embedded text (pick 5, Q2) — accepted by Christoph on 2026-12-07: English labels, one line per field
 
 **Q2 pick:**
 
@@ -143,7 +143,7 @@ summary: Ein Überblick über das Lakehouse-Muster
 
 Through the existing `Embedder` port with `maxTokens: DEFAULT_MODEL.maxTokens` (512) and the empty passage prefix. The build loads the model once at its start (`load(entry)`; an `alreadyLoaded` answer is fine). Vectors are unit length already (the worker normalizes).
 
-### D7. The store (pick 7, Q4) — Proposed
+### D7. The store (pick 7, Q4) — accepted by Christoph on 2026-12-07
 
 **Q4 pick:** an interface in core, `SectionStore`, and one implementation, `MemorySectionStore`; L6 adds a persistent one behind the same interface (or wraps this one).
 
@@ -174,23 +174,24 @@ export interface SectionStore {
 
 - **Layout:** one `Float32Array` of `capacity × 384`, grown by doubling (from 1,024 rows); a row index per section; a `Map<path, rows[]>`. `putNote` puts a note's rows in place when the count is the same, else frees the old rows and appends. Freed rows are reused by later puts of the same size and **compacted** (rows moved down, indexes rewritten) when more than a quarter of the used rows are free. Memory: 1,536 bytes of vectors per section (10,000 sections ≈ 15 MB plus metadata).
 - `putNote` refuses a `vectors` length that is not `sections.length × dimensions` (programming error, throws).
-- `putNote` is called once per note, after all its sections are embedded, so a note is in the store whole or not at all (cancel, failure).
+- **A note with no section** (D2 step 3) is stored as `putNote(path, [], new Float32Array(0))`, which the length rule allows (0 × 384 = 0): it takes no row, counts in `counts().notes` (not in `sections`), `hasNote` is true, so `notIndexed` does not count it after a build, and the scope reaction removes it like any note.
+- `putNote` is called once per note, after all its sections are embedded (at once for a note with none), so a note is in the store whole or not at all (cancel, failure).
 - **What L6 will persist** (for its design, not built here): per note its sections (`StoredSection`) and their vectors, plus `modelId`, `dimensions` and a chunking version (budget, header layout, cleanup) so a change of either re-embeds. Recorded as finding F2.
 
-### D8. The build (pick 8, Q5) — Proposed
+### D8. The build (pick 8, Q5) — accepted by Christoph on 2026-12-07
 
 `VaultIndex.build(): Promise<BuildResult>`:
 
 1. **Joins or refuses.** While a build runs, `build()` returns the running build's promise and starts nothing (Q5 pick: no restart; a restart would throw away the work done, and the scope reaction already cancels when the input changed). The command shows "A build is running." when it joined.
 2. **Model check.** `ModelPresence.isReady()` (a narrow interface over `ModelDownloads`: `refresh()` then `state().kind === 'ready'`). Not ready: the result is `{ outcome: 'refused', reason: 'model-missing' }`, the status is unchanged, and the caller shows the notice "Download or import the embedding model in Latent's settings ("Embedding model") first." Nothing is downloaded.
-3. **State `indexing`**, progress `0 of total` where `total` is `scope.count().inScope` at the start; info line "Index build started".
-4. **Waits for metadata** (`NoteReader.metadataReady()`, else the next `resolved`), cancellable.
+3. **State `indexing`** without `progress` (the status line reads "Waiting for Obsidian's metadata."); info line "Index build started".
+4. **Waits for metadata** (`NoteReader.metadataReady()`, else the next `resolved` or `METADATA_WAIT_MS` 30 s, whichever comes first, once; D1), cancellable; debug line `Waiting for Obsidian's metadata` with `ms`. Then the build goes on; a note still without a cache entry is skipped as `no-metadata` in step 6. **Only now** `progress` is set to `0 of total`, where `total` is `scope.count().inScope` after the wait. `total` stays fixed for the run; `done` counts every note decided in scope during this build once it is stored, skipped (`no-metadata`, `missing`) or failed, so a build with skipped or failed notes still ends at `total of total`; `done` is capped at `total` in the status (a note that enters scope during the run cannot push it past, and a scope change cancels the build anyway).
 5. **Loads the model** (`embedder.load(DEFAULT_MODEL)`); a failure ends the build with `model-load-failed`.
-6. **Per note**, in `markdownPaths()` order: `scope.decide(path)` **immediately before** the read. Out of scope: counted (`outOfScope`), never read, never named. `pending`: counted as skipped `pending`. In scope: `reader.read(path)`; `no-metadata` and `missing` are counted as skipped by that reason; a rejected read or a failed split (`stale-metadata`, an exception) counts as failed (warn with the kind; path at debug). Otherwise the note's parts are composed (D2–D5) and queued.
-7. **Batches of 16 texts** (Q5 pick: 16 keeps a batch at phone speed, about 1.5 sections/s at ~350 tokens, near 11 s, well inside the host's 60 s limit, while giving the worker enough texts per call on desktop). A batch can hold parts of several notes; a note is put into the store when its last part is embedded. Texts with `tokens >= 512` are counted as cut (debug line with path and part).
+6. **Per note**, in `markdownPaths()` order: `scope.decide(path)` **immediately before** the read. Out of scope: counted (`outOfScope`), never read, never named. `pending`: counted as skipped `pending`. In scope: `reader.read(path)`; `no-metadata` and `missing` are counted as skipped by that reason; a rejected read or a failed split (`stale-metadata`, an exception) counts as failed (warn with the kind; path at debug). Otherwise the note's parts are composed (D2–D5) and queued; a note with no section (D2 step 3) is stored at once with no sections (D7), after the same re-decision as in step 7.
+7. **Batches of 16 texts** (Q5 pick: 16 keeps a batch at phone speed, about 1.5 sections/s at ~350 tokens, near 11 s, well inside the host's 60 s limit, while giving the worker enough texts per call on desktop). A batch can hold parts of several notes; a note is put into the store when its last part is embedded. **Immediately before `putNote`, `scope.decide(path)` is called again**: when the note is no longer in scope (any reason, `pending` included), its vectors are dropped and it is counted under `outOfScope`, with no path and no log line naming it. So a note excluded by the scope change that cancels a build (D9) is not stored by the batch in flight after the removal pass ran. Texts with `tokens >= 512` are counted as cut (debug line with path and part).
 8. **A failed batch** (an `embed` rejection, a worker crash): the notes with parts in it are counted as failed (warn: count and failure kind), their other parts dropped; the build goes on. **Three failed batches in a row** end the build with `embedding-failed`.
 9. **Yielding:** the main thread only reads and splits between batches and waits while the worker embeds, so no extra yield is needed; the cancel flag is checked before each read and each batch.
-10. **Cancel** (`cancel()`, or a scope change, D9): the build stops after the batch in flight; notes completed stay (Q5 pick: keep, no roll back, because every stored note is whole and still in scope, and throwing them away would waste minutes on a phone). The state returns to what it was before the build (`idle` or `ready`), `lastRun.outcome` is `cancelled` with `by: 'user' | 'scope-change'`.
+10. **Cancel** (`cancel()`, or a scope change, D9): the build stops after the batch in flight; notes completed stay (Q5 pick: keep, no roll back, because every stored note is whole and still in scope, and throwing them away would waste minutes on a phone). After a cancel the state is `ready` when the store holds at least one note, else `idle` (so a first build cancelled after 42 stored notes is `ready`, not "Not built yet."); `lastRun.outcome` is `cancelled` with `by: 'user' | 'scope-change'`, so the status line can still say "Cancelled after 42 of 214 notes."
 11. **End:** `ready`, `updatedAt` set, `lastRun` with the counts; info line "Index build finished". A thrown error outside the cases above ends the build with `internal` (error line).
 
 **Error codes (Q5 pick)** in `status.error.code`: `model-load-failed`, `embedding-failed`, `internal`. `model-missing` is a refusal, not a status error, so a ready index does not turn into an error because the model was removed.
@@ -207,7 +208,7 @@ export interface SectionStore {
 
 Notes that entered scope wait for the next build. Notes whose allowed properties changed keep their old embedded text until the next build (L6 re-embeds by hash). **L6 must land before L7 serves anything**: until then a note renamed into an excluded folder, edited or deleted after a build stays in memory as it was (finding F1).
 
-### D10. Status, the group and the notice (pick 10, Q6) — Proposed
+### D10. Status, the group and the notice (pick 10, Q6) — accepted by Christoph on 2026-12-07
 
 **Q6 pick:**
 
@@ -216,7 +217,7 @@ export type IndexState = 'idle' | 'indexing' | 'ready' | 'error';
 export type IndexErrorCode = 'model-load-failed' | 'embedding-failed' | 'internal';
 export interface IndexStatus {
   readonly state: IndexState;
-  readonly progress?: { readonly done: number; readonly total: number };   // while indexing; notes
+  readonly progress?: { readonly done: number; readonly total: number };   // while indexing, after the metadata wait; notes (D8 step 4)
   readonly counts: { readonly notes: number; readonly sections: number };  // what the store holds
   readonly notIndexed: number | null;      // in-scope notes not in the store; null until first counted
   readonly updatedAt?: string;             // ISO time of the last change of the store's contents
@@ -225,6 +226,7 @@ export interface IndexStatus {
 }
 ```
 
+- After a cancel the state is `ready` when the store holds a note, else `idle` (D8 step 10); the line still shows the cancel from `lastRun`.
 - State names: `indexing`, `ready` and `error` as in the API sketch's `IndexState`; `idle` ("not built in this session") has no sketch equivalent, because the sketch's `disabled`/`starting` describe an automatic index; L9 maps `idle` (finding F4). Progress counts notes (what the user thinks in); `counts.sections` rises as notes are stored.
 - `updatedAt` is set whenever the store's contents change: at the end of a finished or cancelled build that stored at least one note, and after a scope removal that removed at least one.
 - `notIndexed` counts notes whose decision is in scope and that the store lacks; `pending` notes are not counted (they are not known to be in scope). It is computed in one pass (`markdownPaths`, `decide`, `hasNote`) after a build, after a scope change and when the group renders (`refreshNotIndexed()`), never per keystroke and never at load.
@@ -234,7 +236,7 @@ export interface IndexStatus {
 
 | Row | Kind | Shown |
 |---|---|---|
-| "Status" | `render` row, description from `statusText(status)` ("Not built yet. 214 notes in scope are not indexed." / "Building: 42 of 214 notes." / "Ready: 214 notes, 1,032 sections. Updated 11:42." plus the last run's skipped and failed counts when not zero / "Failed: <message>" / "Cancelled after 42 of 214 notes."), recomputed on render and on each status event while the tab is shown | always |
+| "Status" | `render` row, description from `statusText(status)` ("Not built yet. 214 notes in scope are not indexed." / "Waiting for Obsidian's metadata." / "Building: 42 of 214 notes." / "Ready: 214 notes, 1,032 sections. Updated 11:42." plus the last run's skipped and failed counts when not zero / "Failed: <message>" / "Cancelled after 42 of 214 notes."), recomputed on render and on each status event while the tab is shown | always |
 | "Build index" | button, call-to-action; description "Reads the notes in scope and embeds them on this device. Nothing leaves the device." | while not `indexing` |
 | "Cancel" | button, default style; description "Stops after the current batch. Notes already indexed are kept." | while `indexing` |
 
@@ -251,7 +253,7 @@ Source `vault-index` (`logger.forSource('vault-index')` in `main.ts`), all in co
 | Level | Text | Details | Never |
 |---|---|---|---|
 | info | `Index build started` | `inScope`, `model` (id), `dimensions` | paths |
-| info | `Index build finished` | `notes`, `sections`, `skipped` `{ pending, noMetadata, missing }`, `failed`, `cut`, `outOfScope`, `ms`, `sectionsPerSecond` | paths |
+| info | `Index build finished` | `notes`, `sections`, `skipped` `{ pending, noMetadata, missing }`, `failed`, `cut`, `outOfScope` (decided out of scope before the read, or no longer in scope just before `putNote`, D8 step 7), `ms`, `sectionsPerSecond` | paths |
 | info | `Index build cancelled` | `by`, `done`, `total` | paths |
 | info | `Notes removed after a scope change` | `removed`, `cause` | paths |
 | info | `Index build refused` | `reason` (`model-missing`) | — |
@@ -297,7 +299,7 @@ None in behaviour: the group, the command, the build and the notice are the same
 - [A build blocks nothing but takes minutes on a phone] → progress notice, Cancel, completed notes kept.
 - [Stale index between builds (renames, edits, deletes)] → nothing reads the index before L7, and L6 lands before L7 (F1).
 - [Header shaped wrongly for retrieval quality] → the layout is one function; L7's evaluation can change it, and the hash re-embeds what changed.
-- [ADR 0005 not accepted] → identity affects only `StoredSection` and the heading-path code; an UPDATE would change those before APPLY.
+- [ADR 0005 accepted at gate P (2026-12-07)] → identity affects only `StoredSection` and the heading-path code; a later change to it is a new ADR that supersedes 0005.
 
 ## Migration Plan
 
@@ -345,24 +347,24 @@ Raw (uncleaned) slices of 1,500 characters reached 1,004 tokens, driven by long 
 | Requirement (vault-index) | Test (`tests/`) |
 |---|---|
 | Notes are split into sections at headings | `vault-index-sections.test.cjs`: fixture preamble, H1–H6, no headings, skipped level |
-| Frontmatter and empty headings make no section | `vault-index-sections.test.cjs`: no frontmatter text in any section, empty heading only in its children's paths |
+| Frontmatter and empty headings make no section | `vault-index-sections.test.cjs`: no frontmatter text in any section, empty heading only in its children's paths, a heading whose body is only an embed and a comment (no section; in its children's path, nowhere without children); `vault-index-build.test.cjs`: a frontmatter-only note is stored with no sections, `notIndexed` 0 after the build |
 | Each section has one identity | `vault-index-sections.test.cjs`: duplicate siblings ordinals, line ranges 0-based, a line inserted above |
 | Long sections are split into parts | `vault-index-parts.test.cjs`: greedy by blocks, header counted, consecutive ranges, one over-budget code block whole; `vault-index-build.test.cjs`: cut count from `tokens >= 512` |
 | Each section's embedded text carries the note's metadata | `vault-index-embedded-text.test.cjs`: header order, empty fields left out, tags without `#`, no ordinals, header cap |
 | Only allowed properties are embedded | `vault-index-embedded-text.test.cjs`: allowlist case-insensitive, value types, empty and object values left out |
 | Hidden content and embeds are left out | `vault-index-embedded-text.test.cjs`: comments, links, embeds, code untouched |
-| Excluded notes are never read | `vault-index-build.test.cjs`: the fake reader records reads; excluded and `pending` paths never read |
-| The index is built on the user's action | `plugin-load.test.cjs` (nothing read at load); `vault-index-build.test.cjs` (second build joins, metadata wait) |
+| Excluded notes are never read | `vault-index-build.test.cjs`: the fake reader records reads; excluded and `pending` paths never read; a scope change while the batch holding a note's last part is embedded (the fake `Embedder` holds the batch until the scope event fired) → the note is not in the index after the batch, counted under `outOfScope` |
+| The index is built on the user's action | `plugin-load.test.cjs` (nothing read at load); `vault-index-build.test.cjs` (second build joins, metadata wait until `resolved`, and after 30 s without `resolved` with fake timers, the uncached note skipped as `noMetadata`) |
 | A build needs the downloaded model | `vault-index-build.test.cjs`: refusal, no read, no download call |
-| A build can be cancelled | `vault-index-build.test.cjs`: cancel after a batch, completed notes kept, partial note not stored |
+| A build can be cancelled | `vault-index-build.test.cjs`: cancel after a batch, completed notes kept, partial note not stored; cancel from `idle` after one batch → `ready`, cancel before any note was stored → `idle` |
 | A note that cannot be indexed is skipped | `vault-index-build.test.cjs`: read rejection, stale metadata, failed batch, three in a row → `embedding-failed` |
 | A scope change removes notes that left scope | `vault-index-build.test.cjs`: removal, cancel during a build, `notIndexed` after the rule is removed |
-| The status shows the state, progress and counts | `vault-index-build.test.cjs`: status sequence |
+| The status shows the state, progress and counts | `vault-index-build.test.cjs`: status sequence (no progress during the metadata wait, then 0 of 40 to 40 of 40; with one unreadable note among 40 it still ends at 40 of 40) |
 | The Index group holds the status and the build buttons | `vault-index-group.test.cjs` (fake context, setting stub); `settings-tab-groups.test.cjs` (100, 200, 300, 900) |
 | A build shows its progress in a notice | `vault-index-notice.test.cjs` (fake timers) |
 | The index logs counts and failures | `vault-index-build.test.cjs` with the recording log |
 | Index logs never carry note content or out-of-scope paths | `vault-index-build.test.cjs` at debug: no excluded or pending path, no fixture sentence, in any text or detail |
-| (store, D7) | `vault-index-store.test.cjs`: put, replace in place, append, remove, compaction keeps vectors, `forEach` views, length refusal |
+| (store, D7) | `vault-index-store.test.cjs`: put, replace in place, append, remove, compaction keeps vectors, `forEach` views, length refusal, a note with no sections (`hasNote`, `counts`, remove) |
 | (hash, D5) | `vault-index-hash.test.cjs`: stable, changes with title/tag/property/heading path |
 | (adapter, D1) | `obsidian-note-reader.test.cjs`: stub app; `no-metadata`, `missing`, aliases, tags, blocks without `yaml`/`heading`, `bodyStart`, `metadataReady` |
 
