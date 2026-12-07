@@ -12,6 +12,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const IDLE = { state: 'idle', counts: { notes: 0, sections: 0 }, notIndexed: null, bytes: 0, modelMissing: false, unsaved: false };
 const run = (over) => ({
   outcome: 'cancelled',
+  reason: 'user',
   by: 'user',
   done: 42,
   total: 214,

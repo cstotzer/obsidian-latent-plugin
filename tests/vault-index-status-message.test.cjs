@@ -6,9 +6,9 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const { statusText, outcomeNoticeText, formatBytes, errorMessage } = loadSource('core/vault-index/status-message.ts');
 
-const base = { state: 'ready', counts: { notes: 226, sections: 879 }, notIndexed: 0, bytes: 879 * 1536, modelMissing: false, unsaved: false };
+const base = { state: 'ready', counts: { notes: 226, sections: 879 }, notIndexed: 0, bytes: 879 * 1536, modelMissing: false, unsaved: false, paused: false, deviceOff: false };
 const run = (over) => ({
-  outcome: 'finished', done: 226, total: 226, notes: 0, sections: 0, unchanged: 0, reused: 0,
+  outcome: 'finished', reason: 'user', done: 226, total: 226, notes: 0, sections: 0, unchanged: 0, reused: 0,
   skipped: { pending: 0, noMetadata: 0, missing: 0 }, failed: 0, cut: 0, ms: 1, sectionsPerSecond: 0, ...over,
 });
 const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date('2026-12-07T11:42:00Z'));
@@ -50,4 +50,30 @@ test('loading, a failed load, a missing model and an unsaved index', () => {
 test('the finished notice gives what the index holds and the unchanged notes, never what the run stored', () => {
   assert.equal(outcomeNoticeText({ ...base, lastRun: run({ unchanged: 220 }) }), 'Latent: index built, 226 notes, 879 sections (220 unchanged).');
   assert.equal(outcomeNoticeText({ ...base, lastRun: run({ notes: 226, sections: 879 }) }), 'Latent: index built, 226 notes, 879 sections.');
+});
+
+// --- runs on their own, pause and the device toggle (index-sync design D9) -------------------------
+
+const running = (reason) => ({ kind: 'reconcile', reason, notice: false });
+const PAUSED = 'Paused until Obsidian restarts.';
+const OFF = 'Not kept up to date on this device.';
+
+test('a run on its own is an update, a build by hand a build', () => {
+  const during = { ...base, state: 'indexing', progress: { done: 3, total: 12 } };
+  assert.equal(statusText({ ...during, running: running('interval') }), 'Updating: 3 of 12 notes.');
+  assert.equal(statusText({ ...during, running: running('events') }), 'Updating: 3 of 12 notes.');
+  assert.equal(statusText({ ...during, running: running('user') }), 'Building: 3 of 12 notes.');
+});
+
+test('after a run on its own the line says Last update', () => {
+  assert.match(statusText({ ...base, lastRun: run({ reason: 'interval', unchanged: 5 }) }), /Last update: 5 unchanged\.$/);
+  assert.match(statusText({ ...base, lastRun: run({ reason: 'user', unchanged: 5 }) }), /Last build: 5 unchanged\.$/);
+});
+
+test('off on this device and paused add their sentence, before a missing model and an unsaved index', () => {
+  assert.match(statusText({ ...base, deviceOff: true }), new RegExp(`^Ready: 226 notes.*in memory\\. ${OFF}$`));
+  assert.ok(statusText({ ...base, paused: true }).endsWith(PAUSED));
+  assert.ok(statusText({ ...base, paused: true, modelMissing: true, unsaved: true }).endsWith(`${PAUSED} ${MISSING} ${UNSAVED}`));
+  assert.ok(statusText({ ...base, state: 'idle', deviceOff: true, modelMissing: true }).endsWith(`${OFF} ${MISSING}`));
+  assert.equal(statusText({ ...base, state: 'loading', paused: true, deviceOff: true }), 'Loading the index saved on this device.');
 });

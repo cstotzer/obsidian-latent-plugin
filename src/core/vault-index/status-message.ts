@@ -1,5 +1,5 @@
-// The texts of the "Index" status line and the progress notice (section-index design D10, index-store design D9),
-// and of the Delete dialog (D8).
+// The texts of the "Index" status line and the progress notice (section-index design D10, index-store design D9,
+// index-sync design D9), and of the Delete dialog (D8).
 
 import type { IndexErrorCode, IndexStatus, RunSummary } from './status';
 
@@ -16,6 +16,8 @@ export const DELETE_INDEX_CONFIRMATION = {
 
 const MODEL_MISSING_SENTENCE = 'Semantic search is not available on this device until the embedding model is downloaded or imported.';
 const UNSAVED_SENTENCE = 'The latest changes are not saved on this device yet.';
+const PAUSED_SENTENCE = 'Paused until Obsidian restarts.';
+const DEVICE_OFF_SENTENCE = 'Not kept up to date on this device.';
 
 const ERROR_MESSAGES: Record<IndexErrorCode, string> = {
   'model-load-failed': 'The embedding model could not be loaded. The log has the details.',
@@ -53,7 +55,7 @@ function lastRunText(run: RunSummary | undefined): string {
     run.failed > 0 ? `${numbers.format(run.failed)} failed` : '',
   ];
   const text = parts.filter(Boolean).join(', ');
-  return text ? `Last build: ${text}.` : '';
+  return text ? `${run.reason === 'user' ? 'Last build' : 'Last update'}: ${text}.` : '';
 }
 
 const sentences = (...parts: string[]): string => parts.filter(Boolean).join(' ');
@@ -67,8 +69,10 @@ function stateText(status: IndexStatus): string {
   switch (status.state) {
     case 'loading':
       return 'Loading the index saved on this device.';
-    case 'indexing':
-      return progress ? `Building: ${numbers.format(progress.done)} of ${count(progress.total, 'note')}.` : "Waiting for Obsidian's metadata.";
+    case 'indexing': {
+      const verb = status.running && status.running.reason !== 'user' ? 'Updating' : 'Building';
+      return progress ? `${verb}: ${numbers.format(progress.done)} of ${count(progress.total, 'note')}.` : "Waiting for Obsidian's metadata.";
+    }
     case 'error':
       return `Failed: ${status.error?.message ?? ''}`;
     case 'idle':
@@ -86,7 +90,13 @@ function stateText(status: IndexStatus): string {
 
 export function statusText(status: IndexStatus): string {
   if (status.state === 'loading') return stateText(status);
-  return sentences(stateText(status), status.modelMissing ? MODEL_MISSING_SENTENCE : '', status.unsaved ? UNSAVED_SENTENCE : '');
+  return sentences(
+    stateText(status),
+    status.paused ? PAUSED_SENTENCE : '',
+    status.deviceOff ? DEVICE_OFF_SENTENCE : '',
+    status.modelMissing ? MODEL_MISSING_SENTENCE : '',
+    status.unsaved ? UNSAVED_SENTENCE : '',
+  );
 }
 
 export function progressNoticeText(done: number, total: number): string {
