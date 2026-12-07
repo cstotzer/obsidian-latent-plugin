@@ -29,6 +29,7 @@ const run = (over) => ({
 
 function fakeContext({ isDesktop = true, outcome = 'finished', confirmed = true } = {}) {
   const asked = [];
+  const askedFrom = [];
   const listeners = new Set();
   const calls = [];
   const notices = [];
@@ -38,7 +39,8 @@ function fakeContext({ isDesktop = true, outcome = 'finished', confirmed = true 
     calls,
     notices,
     asked,
-    confirm: async (request) => { asked.push(request); return confirmed; },
+    askedFrom,
+    confirm: async (request, doc) => { asked.push(request); askedFrom.push(doc); return confirmed; },
     notice: (message) => notices.push(message),
     set(next) {
       status = { ...status, ...next };
@@ -138,6 +140,7 @@ for (const confirmed of [true, false]) {
       message: 'Removes the index from this device. Notes and the embedding model are not touched. Build again to make a new index.',
       confirmText: 'Delete',
     }]);
+    assert.deepEqual(context.askedFrom, [{ name: 'settings window document' }], 'asked in the window of the button');
     assert.deepEqual(context.calls, confirmed ? ['delete'] : []);
   });
 }

@@ -68,7 +68,7 @@ export const vaultIndexGroup: SettingsGroup = {
               .setButtonText(DELETE_INDEX_NAME)
               .setDestructive()
               .onClick(() => {
-                void remove(context);
+                void remove(context, setting.settingEl.ownerDocument);
               });
           });
         },
@@ -91,6 +91,6 @@ async function build(context: SettingsContext): Promise<void> {
   if (result.outcome === 'refused') context.notice(MODEL_MISSING_MESSAGE);
 }
 
-async function remove(context: SettingsContext): Promise<void> {
-  if (await context.confirm(DELETE_INDEX_CONFIRMATION)) await context.index.deleteIndex();
+async function remove(context: SettingsContext, doc: Document): Promise<void> {
+  if (await context.confirm(DELETE_INDEX_CONFIRMATION, doc)) await context.index.deleteIndex();
 }
