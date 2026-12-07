@@ -2,7 +2,7 @@
 
 **Semantic search for your notes, with a stable API other plugins can build on.**
 
-Latent keeps a semantic index of your Obsidian vault on your device and offers it to other plugins through a versioned API, to AI agents through an MCP endpoint (desktop), and to you through a simple search view. Status: early development; the embedding model can be tested (see below), there is no search yet.
+Latent keeps a semantic index of your Obsidian vault on your device and offers it to other plugins through a versioned API, to AI agents through an MCP endpoint (desktop), and to you through a simple search view. Status: early development; you can search your notes (see "Searching"), the API, the MCP endpoint and the search view are not there yet.
 
 Planned for v1:
 
@@ -47,7 +47,13 @@ A build splits each note in scope into sections at its headings and embeds them 
 
 The index is kept on this device, in the app's own browser storage (IndexedDB), and loaded again when Obsidian starts. It is not synced and nothing of it is written to your vault or the plugin folder, so each device builds its own. Building again only does what is needed: a note whose file did not change is not read, and in a changed note only the changed sections are embedded. **Delete index on this device** (in the **Index** group, or the command **Latent: Delete the index on this device**) removes it; your notes and the embedding model are not touched. If you remove the embedding model, the index is kept, but semantic search is not available on that device until the model is back.
 
-In this version nothing searches the index yet.
+## Searching
+
+The command **Latent: Search notes** (desktop and phone) searches the notes in scope by meaning and by keywords, section by section. Type, pick a result with Enter or a click, and the note opens at that section. Words are found regardless of case and accents, also by their beginning and with a small typo.
+
+The dialog says **Keyword search only** when results come from words alone: while the embedding model is not on the device, cannot be loaded or no vectors are built yet (also for the short moment the model is loading). Keyword search works on every device, also with **Index on this device** off: for it, Latent reads the notes in scope when Obsidian starts and keeps their words in memory only, never on disk. **Pause** stops that reading too. With **Index on this device** off, vectors are only as current as your last build.
+
+**Partial: some notes are not indexed yet** means the results may miss notes that are still being read or embedded.
 
 ## Network use and the embedding model
 
