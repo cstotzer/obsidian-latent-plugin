@@ -1,6 +1,6 @@
 {
   "name": "latent-plugin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Latent: a semantic index of the vault with a stable API for other plugins",
   "main": "main.js",
@@ -25,6 +25,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "^24.19.4",
+    "@types/picomatch": "4.0.3",
     "esbuild": "^0.28.2",
     "eslint": "10.16.0",
     "eslint-plugin-obsidianmd": "0.6.0",
@@ -38,6 +39,7 @@
     "@huggingface/transformers": "4.3.2",
     "@noble/hashes": "2.4.0",
     "idb": "8.0.4",
+    "picomatch": "4.0.7",
     "rotating-file-stream": "3.2.10"
   }
 }

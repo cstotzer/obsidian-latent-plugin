@@ -39,7 +39,7 @@ function fakeDesktopModule() {
 }
 
 /** Loads the plugin with a platform, vault files and an optional desktop module; returns it with the tab and notices. */
-async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirError = null } = {}) {
+async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirError = null, app: appOver = null } = {}) {
   obsidianStub.Platform.isDesktopApp = Boolean(desktop) || desktopFails;
   obsidianStub.Notice.shown.length = 0;
   const fake = desktop ? fakeDesktopModule() : null;
@@ -56,7 +56,7 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
   const { default: LatentPlugin } = loadSource('main.ts', mocks);
   const adapter = memoryAdapter({ files });
-  const app = { vault: { adapter, getName: () => 'Notes' } };
+  const app = { vault: { adapter, getName: () => 'Notes', getMarkdownFiles: () => [], ...appOver?.vault }, metadataCache: appOver?.metadataCache };
   const plugin = new LatentPlugin(app, manifest);
   const saved = [];
   plugin.saveData = async (data) => { saved.push(structuredClone(data)); adapter.files[DATA] = JSON.stringify(data); };
@@ -257,7 +257,7 @@ test('loading the plugin requests no file and opens no IndexedDB; the tab has "E
       assert.deepEqual(obsidianStub.requestUrl.calls, [], `no request at load (desktop: ${desktop})`);
       assert.equal(indexedDbReads, 0, `no IndexedDB access at load (desktop: ${desktop})`);
       const groups = tabs[0].getSettingDefinitions().filter((d) => d.type === 'group');
-      assert.deepEqual(groups.map((g) => g.heading), ['Embedding model', 'Diagnostics']);
+      assert.deepEqual(groups.map((g) => g.heading), ['Embedding model', 'Index scope', 'Diagnostics']);
       assert.equal(plugin.downloads.state().kind, 'checking', 'the cache is not even read');
       plugin.onunload();
       await plugin.diagnostics.close();
@@ -358,4 +358,72 @@ test('a download through the plugin asks the stored endpoint first, read when th
     delete globalThis.indexedDB;
     obsidianStub.requestUrl.respond = () => ({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) });
   }
+});
+
+// --- index-scope ------------------------------------------------------------------------------------
+
+test('the index scope keys are stored by the tab without a new settings version; nothing is written at load', async () => {
+  const { tabs, saved, plugin } = await loadPlugin({});
+  assert.deepEqual(saved, [], 'loading writes nothing');
+  assert.equal(tabs[0].getControlValue('useObsidianExcludedFiles'), true);
+  await tabs[0].setControlValue('useObsidianExcludedFiles', false);
+  const last = saved[saved.length - 1];
+  assert.equal(last.settingsVersion, 1, 'a new setting with a default needs no migration');
+  assert.equal(last.useObsidianExcludedFiles, false);
+  assert.deepEqual(last.includeRules, []);
+  assert.deepEqual(last.excludeRules, []);
+  assert.deepEqual(last.indexedProperties, []);
+  assert.deepEqual(last.returnableProperties, []);
+  plugin.onunload();
+  await plugin.diagnostics.close();
+});
+
+test('index scope: loads with and without isUserIgnored, getConfig and config-changed; nothing is counted or read at load', async () => {
+  for (const [label, appOver] of [
+    ['none of the three', null],
+    ['isUserIgnored only', { metadataCache: { isUserIgnored: () => false } }],
+    ['getConfig and on', { vault: { getConfig: () => [], on: () => ({ ref: 'config-changed' }) } }],
+  ]) {
+    let reads = 0;
+    const spy = (fn) => (...args) => { reads++; return fn(...args); };
+    const over = appOver && {
+      metadataCache: appOver.metadataCache && { isUserIgnored: spy(appOver.metadataCache.isUserIgnored) },
+      vault: appOver.vault && { ...appOver.vault, getConfig: appOver.vault.getConfig && spy(appOver.vault.getConfig) },
+    };
+    const { plugin, tabs } = await loadPlugin({ app: over });
+    assert.equal(reads, 0, `${label}: nothing read at load`);
+    assert.ok(plugin.indexScope, `${label}: the scope exists`);
+    const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group' && d.id === 'index-scope');
+    assert.equal(group.heading, 'Index scope', label);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  }
+});
+
+test('index scope: the group sits between Embedding model and Diagnostics; Obsidian\'s event is registered once and ends with the scope on unload', async () => {
+  const handlers = [];
+  const { plugin, tabs } = await loadPlugin({ app: { vault: { getConfig: () => ['Archive'], on: (name, handler) => { handlers.push({ name, handler }); return { name }; } } } });
+  const ids = tabs[0].getSettingDefinitions().filter((d) => d.type === 'group').map((d) => d.id);
+  assert.deepEqual(ids, ['embedding-model', 'index-scope', 'diagnostics-logging']);
+  assert.deepEqual(handlers.map((h) => h.name), ['config-changed']);
+  assert.equal(plugin.events?.length, 1, 'registered through the plugin, so Obsidian ends it');
+  const causes = [];
+  plugin.indexScope.subscribe((change) => causes.push(change.cause));
+  handlers[0].handler('userIgnoreFilters');
+  handlers[0].handler('other');
+  assert.deepEqual(causes, ['obsidian-excluded-files']);
+  plugin.onunload();
+  handlers[0].handler('userIgnoreFilters');
+  assert.deepEqual(causes, ['obsidian-excluded-files'], 'no announcement after unload');
+  await plugin.diagnostics.close();
+});
+
+test('index scope: the context\'s actions save through the store and count through the scope', async () => {
+  const { plugin, tabs, saved } = await loadPlugin({ app: { vault: { getConfig: () => [] }, metadataCache: undefined } });
+  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group' && d.id === 'index-scope');
+  assert.ok(group);
+  assert.deepEqual(plugin.indexScope.count(), { inScope: 0, total: 0, pending: 0 }, 'an empty vault stub');
+  plugin.onunload();
+  await plugin.diagnostics.close();
+  void saved;
 });

@@ -11,6 +11,8 @@ import { NobleSha256Factory } from './adapters/embedding/sha256';
 import { WebDownloadLock } from './adapters/embedding/download-lock';
 import { WorkerEmbedder, type WorkerLike } from './adapters/embedding/worker-host';
 import { copyLog } from './adapters/obsidian/copy-log';
+import { ObsidianExcludedFiles } from './adapters/obsidian/excluded-files';
+import { ObsidianVaultNotes } from './adapters/obsidian/vault-notes';
 import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
 import { VaultLogSink } from './adapters/obsidian/vault-log-sink';
@@ -23,6 +25,8 @@ import {
 } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
+import { IndexScope } from './core/index-scope/scope';
+import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
 import type { LogSink } from './core/ports/log-sink';
 import { DEFAULT_MODEL } from './core/embedding/catalog';
 import { ModelDownloads } from './core/embedding/downloads';
@@ -36,6 +40,7 @@ import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
 import { embeddingGroup } from './ui/settings/embedding-group';
+import { indexScopeGroup } from './ui/settings/index-scope-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
 
 /** The embedding worker's source, defined by the build (build.js; ADR 0003). Only read when the worker starts. */
@@ -45,14 +50,16 @@ declare const __LATENT_EMBEDDING_WORKER__: string;
 interface Values {
   diagnostics: DiagnosticsSettings;
   embedding: EmbeddingSettings;
+  indexScope: IndexScopeSettings;
 }
 const sections: SectionList<Values> = {
   diagnostics: diagnosticsSection,
   embedding: embeddingSection,
+  indexScope: indexScopeSection,
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
-const groups = [embeddingGroup, diagnosticsGroup];
+const groups = [embeddingGroup, indexScopeGroup, diagnosticsGroup];
 
 const LOG_FOLDER_NAME = 'logs';
 
@@ -86,6 +93,7 @@ export default class LatentPlugin extends Plugin {
   private embedder: WorkerEmbedder | null = null;
   private downloads: ModelDownloads | null = null;
   private downloadNotice: DownloadNotice | null = null;
+  private indexScope: IndexScope | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -140,6 +148,8 @@ export default class LatentPlugin extends Plugin {
     const { downloads, selfTest } = this.createEmbedding(logger, store);
     // One notice follows every download, whoever started it (the settings button or the self-test).
     this.downloadNotice = new DownloadNotice({ downloads, open: (message) => new Notice(message, 0), timers });
+    // The one scope decision (index-scope); nothing is counted or read here beyond the settings.
+    const indexScope = this.createIndexScope(logger, store);
     const context: SettingsContext = {
       isDesktop,
       notice: (message) => {
@@ -153,6 +163,22 @@ export default class LatentPlugin extends Plugin {
           store.update('embedding', (settings) => {
             settings[key] = value;
           }),
+      },
+      indexScope: {
+        get: () => store.get('indexScope'),
+        setRules: (list, lines) =>
+          store.update('indexScope', (settings) => {
+            if (list === 'include') settings.includeRules = lines;
+            else settings.excludeRules = lines;
+          }),
+        setProperties: (list, names) =>
+          store.update('indexScope', (settings) => {
+            if (list === 'indexed') settings.indexedProperties = names;
+            else settings.returnableProperties = names;
+          }),
+        count: () => indexScope.count(),
+        obsidianExcludedFilesAvailable: () => indexScope.obsidianExcludedFilesAvailable(),
+        subscribe: (listener) => indexScope.subscribe(listener),
       },
       pickFiles: (doc) => pickFiles(doc, timers),
       diagnostics: {
@@ -179,10 +205,28 @@ export default class LatentPlugin extends Plugin {
 
   onunload(): void {
     this.downloadNotice?.dispose();
+    this.indexScope?.dispose();
     this.downloads?.dispose();
     this.embedder?.dispose();
     // Obsidian does not wait for this: closing starts writing the pending lines.
     void this.diagnostics?.close();
+  }
+
+  /** The one index scope: the ports over Obsidian, the decision and the event; Obsidian's change event ends on unload. */
+  private createIndexScope(logger: Logger, store: SettingsStore<Values>): IndexScope {
+    const log = logger.forSource('index-scope');
+    const indexScope = new IndexScope({
+      settings: {
+        get: () => store.get('indexScope'),
+        subscribe: (listener) => store.subscribe('indexScope', listener),
+      },
+      vault: new ObsidianVaultNotes(this.app),
+      excluded: new ObsidianExcludedFiles({ app: this.app, register: (ref) => this.registerEvent(ref), log }),
+      log,
+      now: () => performance.now(),
+    });
+    this.indexScope = indexScope;
+    return indexScope;
   }
 
   /** The embedding worker host, the one download service and the self-test (embedding-model); nothing runs until asked. */

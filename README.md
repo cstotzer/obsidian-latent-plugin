@@ -14,6 +14,27 @@ Planned for v1:
 - Desktop and mobile; the embedding model runs on your device
 - A diagnostic log you can attach to a bug report: a rotating file outside the vault on desktop ("Open log folder" in the settings), a small file in the plugin folder on mobile ("Copy log"). It never contains note content or credentials
 
+## What gets indexed
+
+You decide which notes Latent may index, in the **Index scope** group of Latent's settings. Only Markdown notes (`.md`) are ever in scope; images, PDFs and canvases are not. Notes that are not in scope are never read, embedded, stored or returned.
+
+**Include rules** and **Exclude rules** are two text boxes with one rule per line, written as a kind, a colon and a value (the kind in any case). A box is saved, and its rules apply, when you leave it, never while you type. A line that is not a valid rule is shown under the box with its line number and the reason, stays in the box so you can correct it, and is not used.
+
+| Kind | Example | Matches |
+|---|---|---|
+| `folder` | `folder: Private` | notes inside the folder and its subfolders (not `Private notes/`), case-sensitive |
+| `glob` | `glob: **/*.secret.md` | notes whose whole path matches the pattern, case-sensitive; `*` stays inside one folder, `**/` goes through any depth, `{a,b}` and `[ab]` work; `*.md` alone matches only top-level notes; extended patterns like `+(…)` and a leading `!` are not supported |
+| `tag` | `tag: #secret` | notes with the tag in their frontmatter or text, any case, with or without `#`; `#secret` also matches `#secret/hr` but not `#secretive` |
+| `property` | `property: draft` or `property: share-with-ai = true` | notes whose frontmatter has the property, or has it equal to the value (text compared without case, numbers as numbers, a list property holds it); property names are compared without case |
+
+- An empty **Include rules** list includes every note; with include rules, a note needs to match at least one.
+- **Exclusion always wins**: a note that matches an exclude rule is out, even when an include rule matches it.
+- While Obsidian is still reading a note's tags and properties, a note that a tag or property rule could decide is not counted in scope and the settings say how many are not decided yet.
+- **Use Obsidian's excluded files** (on by default) also leaves out what is listed in Obsidian's Settings → Files and links → Excluded files, with Obsidian's own matching: a plain entry is a case-insensitive prefix (`Archive` also excludes `Archive old/`), unlike Latent's `folder:` rule, which is case-sensitive and ends at a folder boundary. If this version of Obsidian does not let Latent read that list, no note is in scope and the settings say so; turn the toggle off to use only your rules.
+- The settings show how many notes are in scope, for example "312 of 1,204 notes in scope".
+- **Indexed properties** and **Returnable properties** are two separate lists of property names (separated by commas, any case), empty by default: the first names the properties that are embedded with a note's sections, the second the properties that may be returned in results. They do not change which notes are in scope.
+- The log (source `index-scope`) records how many rules and notes there are and which lines are invalid; it names a rule's folder, glob, tag or property only at debug level, and never a note's path or content at info or warn.
+
 ## Network use and the embedding model
 
 Latent embeds your notes on your device. It needs a model and a runtime that are not part of the plugin, so you download them once per device, from the **Embedding model** group in Latent's settings (button **Download**, with **Import files…**, **Cancel** and **Remove**) or by running the command **Latent: Test the embedding model**, which downloads what is missing (about 137 MB) and keeps them in the app's own browser storage (IndexedDB), outside your vault and the plugin folder, so no sync service copies them. One copy serves every vault on the device. Nothing is downloaded until you press the button or run the command, and a cancelled or interrupted download continues where it stopped. An older plugin version cannot read the updated model cache. Nothing is ever sent to these hosts but the request for the file.

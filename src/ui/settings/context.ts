@@ -5,6 +5,9 @@
 import type { SettingGroupItem } from 'obsidian';
 import type { DownloadResult, DownloadState, ImportRunResult } from '../../core/embedding/downloads';
 import type { EmbeddingSettings } from '../../core/embedding/settings';
+import type { ScopeChange, ScopeCount } from '../../core/index-scope/scope';
+import type { StoredRuleLine } from '../../core/index-scope/rules';
+import type { IndexScopeSettings } from '../../core/index-scope/settings';
 import type { ImportFile } from '../../core/ports/import-file';
 import type { TabGroupInfo } from '../../core/settings/tab-groups';
 
@@ -50,6 +53,22 @@ export interface EmbeddingSettingsActions {
   set(key: keyof EmbeddingSettings, value: string): Promise<void>;
 }
 
+/** What the "Index scope" group uses of the scope service and the stored settings (index-scope design D7). */
+export interface IndexScopeActions {
+  /** The stored scope settings (live: the group reads them when it renders). */
+  get(): IndexScopeSettings;
+  /** Saves one list of rule lines; the caller has parsed them. */
+  setRules(list: 'include' | 'exclude', lines: StoredRuleLine[]): Promise<void>;
+  /** Saves one property allowlist. */
+  setProperties(list: 'indexed' | 'returnable', names: string[]): Promise<void>;
+  /** One pass over the notes: how many are in scope, in all, and not decided yet. */
+  count(): ScopeCount;
+  /** False when this Obsidian lets Latent read none of its excluded files. */
+  obsidianExcludedFilesAvailable(): boolean;
+  /** Calls `listener` on each change that may move notes in or out of scope; the result removes it. */
+  subscribe(listener: (change: ScopeChange) => void): () => void;
+}
+
 /** A question the user answers in a dialog. */
 export interface ConfirmRequest {
   readonly title: string;
@@ -68,6 +87,7 @@ export interface SettingsContext {
   readonly diagnostics: DiagnosticsActions;
   readonly embeddingModel: EmbeddingModelActions;
   readonly embeddingSettings: EmbeddingSettingsActions;
+  readonly indexScope: IndexScopeActions;
   /** Opens the device's file picker in `doc` (the settings window's document); no files when it is closed without a choice. */
   pickFiles(doc: Document): Promise<ImportFile[]>;
 }

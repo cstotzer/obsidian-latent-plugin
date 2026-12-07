@@ -4,7 +4,9 @@ function recordingSetting() {
   const buttons = [];
   const texts = [];
   const lines = [];
+  const areas = [];
   const setting = {
+    areas,
     buttons,
     texts,
     lines,
@@ -35,6 +37,26 @@ function recordingSetting() {
       };
       texts.push(text);
       configure(text);
+      return setting;
+    },
+    /** A text area: like a text field, plus the box's class list and rows. */
+    addTextArea(configure) {
+      const listeners = {};
+      const classes = [];
+      const area = {
+        classes,
+        inputEl: {
+          value: '',
+          rows: 0,
+          classList: { add(name) { classes.push(name); } },
+          addEventListener(type, handler) { (listeners[type] ??= []).push(handler); },
+          type(value) { area.inputEl.value = value; },
+          dispatch(type) { for (const handler of listeners[type] ?? []) handler(); },
+        },
+        setValue(value) { area.inputEl.value = value; return area; },
+      };
+      areas.push(area);
+      configure(area);
       return setting;
     },
     setDesc(text) { setting.desc = text; return setting; },
