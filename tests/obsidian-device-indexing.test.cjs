@@ -12,10 +12,11 @@ function setup() {
   const calls = [];
   const app = {
     loadLocalStorage: (key) => { calls.push(['load', key]); return stored.get(key) ?? null; },
+    // As Obsidian 1.15.1 does it: any falsy value removes the key (index-sync VERIFY-1).
     saveLocalStorage: (key, value) => {
       calls.push(['save', key]);
-      if (value === null) stored.delete(key);
-      else stored.set(key, value);
+      if (value) stored.set(key, value);
+      else stored.delete(key);
     },
     // Anything else of the app would be a mistake.
     get vault() { throw new Error('the toggle never touches the vault'); },
@@ -24,20 +25,23 @@ function setup() {
   return { device: new ObsidianDeviceIndexing(app), app, stored, calls };
 }
 
-test('null at first; set is kept and read back', () => {
-  const { device, stored, calls } = setup();
+test('null at first; set is kept and read back, off too', () => {
+  const { device, app, stored, calls } = setup();
   assert.equal(device.get(), null);
   device.set(false);
   assert.equal(device.get(), false);
+  assert.deepEqual([...stored], [['latent-index-on-this-device', 'off']]);
   device.set(true);
   assert.equal(device.get(), true);
-  assert.deepEqual([...stored], [['latent-index-on-this-device', true]]);
+  assert.deepEqual([...stored], [['latent-index-on-this-device', 'on']]);
+  device.set(false);
+  assert.equal(new ObsidianDeviceIndexing(app).get(), false, 'off is still off for a new adapter (a restart)');
   assert.ok(calls.every(([, key]) => key === 'latent-index-on-this-device'));
 });
 
-test('anything but true or false reads as null', () => {
+test('anything but on or off reads as null', () => {
   const { device, stored } = setup();
-  for (const value of ['true', 'false', 0, 1, '', {}]) {
+  for (const value of [true, 'true', 'false', 0, 1, 'ON', {}]) {
     stored.set('latent-index-on-this-device', value);
     assert.equal(device.get(), null, JSON.stringify(value));
   }

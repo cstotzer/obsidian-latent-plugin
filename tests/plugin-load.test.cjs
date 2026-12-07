@@ -69,7 +69,8 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
     metadataCache: { ...emitter('metadata'), ...appOver?.metadataCache },
     workspace: { layoutReady: false, onLayoutReady: (callback) => layoutReady.push(callback) },
     loadLocalStorage: (key) => local.get(key) ?? null,
-    saveLocalStorage: (key, value) => (value === null ? local.delete(key) : local.set(key, value)),
+    // As Obsidian does it: any falsy value removes the key.
+    saveLocalStorage: (key, value) => (value ? local.set(key, value) : local.delete(key)),
   };
   const plugin = new LatentPlugin(app, manifest);
   const saved = [];
@@ -600,7 +601,8 @@ test('the index commands are registered; Pause and Resume are offered only when 
   assert.deepEqual(offered(), [true, false]);
   plugin.indexSync.setDeviceIndexing(false);
   assert.deepEqual(offered(), [false, false]);
-  assert.equal(local.get('latent-index-on-this-device'), false);
+  assert.equal(local.get('latent-index-on-this-device'), 'off');
+  assert.equal(plugin.indexSync.deviceIndexing(), false);
   plugin.onunload();
   await plugin.diagnostics.close();
 });
