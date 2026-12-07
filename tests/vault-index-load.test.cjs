@@ -169,7 +169,7 @@ for (const [label, break_] of [
   });
 }
 
-test('excluded, gone and undecided notes are removed after the metadata wait, and from the device', async () => {
+test('excluded and gone notes are removed after the metadata wait, and from the device; an undecided one is kept', async () => {
   const { device } = await built({ 'Projekte/p.md': 'p', 'weg.md': 'w', 'neu.md': 'n', 'bleibt.md': 'b' });
   const files = { 'Projekte/p.md': 'p', 'neu.md': 'n', 'bleibt.md': 'b' };
   const restarted = setup({ files, device, unread: ['neu.md'], excludeRules: 'folder: Projekte\ntag: #hr' });
@@ -180,10 +180,10 @@ test('excluded, gone and undecided notes are removed after the metadata wait, an
   assert.equal(restarted.store.counts().notes, 4, 'nothing is decided before the metadata is there');
   restarted.timers.advance(METADATA_WAIT_MS);
   await load;
-  assert.deepEqual(restarted.store.paths(), ['bleibt.md']);
-  assert.equal(restarted.line('Index loaded').details[0].removed, 3);
+  assert.deepEqual(restarted.store.paths().sort(), ['bleibt.md', 'neu.md']);
+  assert.equal(restarted.line('Index loaded').details[0].removed, 2);
   assert.equal(device.writes.length, 1);
-  assert.deepEqual((await device.saved()).buckets.flatMap((b) => b.notes.map((n) => n.path)), ['bleibt.md']);
+  assert.deepEqual((await device.saved()).buckets.flatMap((b) => b.notes.map((n) => n.path)).sort(), ['bleibt.md', 'neu.md']);
   assert.deepEqual(restarted.reader.reads, []);
   assert.doesNotMatch(JSON.stringify(restarted.entries), /Projekte|weg\.md|neu\.md/);
 });
@@ -250,4 +250,46 @@ test('the model fingerprint of the running entry is what is saved', async () => 
   const { device } = await built();
   const { id, revision, dtype, dimensions, pooling, normalize } = DEFAULT_MODEL;
   assert.deepEqual((await device.saved()).manifest.model, { id, revision, dtype, dimensions, pooling, normalize });
+});
+
+// --- undecided notes are kept (index-sync design D12) ----------------------------------------------
+
+/** An index saved with `a.md` and `b.md`, loaded again while Obsidian has no metadata for them. */
+async function loadedUndecided() {
+  const files = { 'a.md': 'a', 'b.md': 'b' };
+  const { device } = await built(files);
+  const again = setup({ files, device, excludeRules: 'tag: #hr', unread: ['a.md', 'b.md'] });
+  again.reader.ready = false;
+  const load = again.index.load();
+  await settle();
+  again.timers.advance(METADATA_WAIT_MS);
+  await load;
+  return again;
+}
+
+const decided = (run, path, tags = []) => {
+  const note = run.vault.notes.find((candidate) => candidate.path === path);
+  delete note.unread;
+  note.tags = tags;
+};
+
+test('metadata late at load: the note is kept and never read, then stays when in scope', async () => {
+  const run = await loadedUndecided();
+  assert.deepEqual(run.store.paths().sort(), ['a.md', 'b.md']);
+  assert.deepEqual(run.index.undecided().sort(), ['a.md', 'b.md']);
+  decided(run, 'a.md');
+  const applied = await run.index.applyChanges({ paths: ['a.md'], renames: new Map() });
+  assert.deepEqual(applied, { reads: [], removed: 0, moved: 0 });
+  assert.equal(run.store.hasNote('a.md'), true);
+  assert.deepEqual([run.reader.reads, run.embedder.loads], [[], 0]);
+  assert.deepEqual(run.index.undecided(), ['b.md']);
+});
+
+test('late metadata that excludes removes the note and saves', async () => {
+  const run = await loadedUndecided();
+  decided(run, 'b.md', ['#hr']);
+  run.device.writes.length = 0;
+  await run.index.applyChanges({ paths: ['b.md'], renames: new Map() });
+  assert.deepEqual(run.store.paths(), ['a.md']);
+  assert.equal(run.device.writes.length, 1);
 });

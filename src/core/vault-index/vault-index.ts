@@ -1,11 +1,14 @@
-// VaultIndex (section-index design D8, D9, D11; index-store design D5 to D9): the one service that
-// loads, builds, saves and deletes the index. A build runs only when asked: it asks the index scope
-// about each note immediately before reading it, skips a note whose file did not change, embeds only
-// the parts it has no vector for, in batches, and stores a note only when all its parts have one and
-// it is still in scope. A scope change cancels a build and removes what left scope.
+// VaultIndex (section-index design D8, D9, D11; index-store design D5 to D9; index-sync design D2,
+// D4, D11, D12): the one service that loads, builds, syncs, saves and deletes the index. Two kinds
+// of run share one pipeline, one run at a time: a reconcile over every note (`build` by hand,
+// `reconcile` on its own) and a `sync` of the notes that changed. A run asks the index scope about
+// each note immediately before reading it, skips a note whose file did not change, embeds only the
+// parts it has no vector for, in batches, and stores a note only when all its parts have one and it
+// is still in scope. Removals and moves (`applyChanges`) never wait for a run. A scope change cancels
+// a run and removes what left scope.
 //
 // Logging (source `vault-index`): counts and failure kinds at info and warn; a note's path only at
-// debug and only while the note is in scope; never note text or embedded text.
+// debug and only while the note is in scope; never note text or embedded text. Syncs log at debug.
 
 import type { Log } from '../diagnostics/logger';
 import type { ModelEntry } from '../embedding/catalog';
@@ -21,7 +24,7 @@ import { textHash } from './hash';
 import { CHUNKER_VERSION, composeText, splitParts } from './parts';
 import { sameBuiltWith, sortedNames, type IndexStore, type SaveResult } from './persistent-store';
 import { splitSections, StaleMetadata } from './sections';
-import type { BuildResult, IndexErrorCode, IndexStatus, RunSummary } from './status';
+import type { BuildResult, IndexErrorCode, IndexStatus, RunKind, RunReason, RunSummary } from './status';
 import { errorMessage } from './status-message';
 import type { StoredSection } from './store';
 
@@ -65,8 +68,62 @@ interface Waiter {
   wake: (() => void) | null;
 }
 
-/** The state of the one running build. */
+/** What a run is asked to do. */
+interface RunSpec {
+  readonly kind: RunKind;
+  readonly reason: RunReason;
+  /** A sync's notes. */
+  readonly paths: readonly string[];
+  /** What `applyChanges` did before this sync, for its log line. */
+  readonly applied: Applied;
+}
+
+/** Removals and moves made before a run. */
+export interface Applied {
+  readonly removed: number;
+  readonly moved: number;
+}
+
+/** The notes whose wait ended. */
+export interface Changes {
+  readonly paths: readonly string[];
+  /** The new path of each renamed note among them, with the path it had before. */
+  readonly renames: ReadonlyMap<string, string>;
+}
+
+export interface ChangesResult extends Applied {
+  /** The notes that have to be read. */
+  readonly reads: string[];
+}
+
+const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+
+interface Deferred {
+  readonly promise: Promise<BuildResult>;
+  resolve(result: BuildResult): void;
+}
+
+function deferred(): Deferred {
+  let resolve!: (result: BuildResult) => void;
+  const promise = new Promise<BuildResult>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const NOTHING_APPLIED: Applied = { removed: 0, moved: 0 };
+const CANCELLED: BuildResult = { outcome: 'cancelled' };
+
+/** The state of the one running run. */
 interface Run extends Waiter {
+  readonly kind: RunKind;
+  /** A build by hand that joins an automatic reconcile makes it `user`. */
+  reason: RunReason;
+  notice: boolean;
+  readonly paths: readonly string[];
+  readonly applied: Applied;
+  /** Notes read from the vault. */
+  read: number;
   cancelled: CancelledBy | null;
   /** The index is being deleted: no save at the end. */
   deleting: boolean;
@@ -89,6 +146,8 @@ interface Run extends Waiter {
   cut: number;
   outOfScope: number;
   failedInARow: number;
+  /** This run has loaded the model, before its first batch (index-sync design D11). */
+  modelLoaded: boolean;
 }
 
 /** A note whose parts are being embedded. */
@@ -125,6 +184,13 @@ export class VaultIndex {
   private current: IndexStatus;
   private run: Run | null = null;
   private running: Promise<BuildResult> | null = null;
+  /** Asked for while a run ran: a reconcile goes first and covers the paths queued before it. */
+  private nextReconcile: (Deferred & { reason: RunReason }) | null = null;
+  private nextSync: (Deferred & { readonly paths: Set<string>; applied: Applied }) | null = null;
+  /** Stored notes kept although the scope cannot decide them yet (design D12). */
+  private readonly kept = new Set<string>();
+  /** The one notice of a run on its own into an empty index was given (until Obsidian restarts). */
+  private emptyBuildNoticeShown = false;
   private disposed = false;
   private loadStarted = false;
   private loading: Promise<void> | null = null;
@@ -145,6 +211,8 @@ export class VaultIndex {
       bytes: deps.store.bytes(),
       modelMissing: false,
       unsaved: false,
+      paused: false,
+      deviceOff: false,
     };
     this.endScope = deps.scope.subscribe((change) => this.onScopeChange(change));
     this.endModel = deps.model.subscribe((ready) => this.setModelMissing(!ready));
@@ -163,6 +231,11 @@ export class VaultIndex {
     return this.running !== null;
   }
 
+  /** A build the user asked for is running. */
+  isHandBuild(): boolean {
+    return this.run?.reason === 'user';
+  }
+
   /** Loads the index saved on this device, once and before any build; reads no note. */
   load(): Promise<void> {
     if (this.disposed || this.loadStarted || this.running || this.deleting) return this.loading ?? Promise.resolve();
@@ -173,45 +246,140 @@ export class VaultIndex {
     return this.loading;
   }
 
-  /** Builds the index; while a build runs, the running one is joined. */
+  /** Builds the index by hand: a reconcile with its notice. */
   build(): Promise<BuildResult> {
-    if (this.disposed) return Promise.resolve({ outcome: 'cancelled' });
-    if (!this.running) {
-      const run: Run = {
-        cancelled: null,
-        wake: null,
-        deleting: false,
-        resplit: false,
-        lastSave: 0,
-        saves: new Set(),
-        unchanged: 0,
-        reused: 0,
-        started: this.deps.now(),
-        total: null,
-        done: 0,
-        notes: 0,
-        sections: 0,
-        removed: 0,
-        skipped: { pending: 0, noMetadata: 0, missing: 0 },
-        failed: 0,
-        cut: 0,
-        outOfScope: 0,
-        failedInARow: 0,
-      };
-      this.run = run;
-      // What was asked for before this build runs first.
-      const earlier = [this.loading, this.deleting].filter((promise) => promise !== null);
-      this.running = this.execute(run, earlier).finally(() => {
-        this.run = null;
-        this.running = null;
-      });
-    }
-    return this.running;
+    return this.reconcile('user');
   }
 
-  /** Stops the running build after the batch in flight. */
+  /**
+   * Walks every note. A running reconcile is joined (a build by hand turns it into one); behind a
+   * sync, or a run that is already stopping, it waits and runs next.
+   */
+  reconcile(reason: RunReason): Promise<BuildResult> {
+    if (this.disposed) return Promise.resolve(CANCELLED);
+    if (!this.running) return this.start({ kind: 'reconcile', reason, paths: [], applied: NOTHING_APPLIED });
+    const run = this.run;
+    if (run && run.kind === 'reconcile' && !run.cancelled) {
+      if (reason === 'user') this.makeHandBuild(run);
+      return this.running;
+    }
+    if (!this.nextReconcile) this.nextReconcile = { ...deferred(), reason };
+    else if (reason === 'user') this.nextReconcile.reason = reason;
+    return this.nextReconcile.promise;
+  }
+
+  /** Indexes the notes that changed; during a run they are queued and synced after it. */
+  sync(paths: readonly string[], applied: Applied = NOTHING_APPLIED): Promise<BuildResult> {
+    if (this.disposed) return Promise.resolve(CANCELLED);
+    if (paths.length === 0) return Promise.resolve({ outcome: 'finished' });
+    if (!this.running) return this.start({ kind: 'sync', reason: 'events', paths: [...new Set(paths)], applied });
+    const next = (this.nextSync ??= { ...deferred(), paths: new Set<string>(), applied: NOTHING_APPLIED });
+    for (const path of paths) next.paths.add(path);
+    next.applied = { removed: next.applied.removed + applied.removed, moved: next.applied.moved + applied.moved };
+    return next.promise;
+  }
+
+  /** Stops the running run after the batch in flight, whoever started it, and drops what is queued. */
   cancel(): void {
     this.stop('user');
+  }
+
+  /**
+   * `user` and `pause` stop any run and drop what is queued; `device-off` only what runs on its own;
+   * `scope-change` stops the running run and keeps what is queued.
+   */
+  stop(by: CancelledBy): void {
+    if (by === 'user' || by === 'pause') {
+      this.dropSync();
+      this.dropReconcile();
+    } else if (by === 'device-off') {
+      this.dropSync();
+      if (this.nextReconcile?.reason !== 'user') this.dropReconcile();
+    }
+    const run = this.run;
+    if (!run || run.cancelled || (by === 'device-off' && run.reason === 'user')) return;
+    run.cancelled = by;
+    run.wake?.();
+  }
+
+  private dropReconcile(): void {
+    this.nextReconcile?.resolve(CANCELLED);
+    this.nextReconcile = null;
+  }
+
+  private dropSync(): void {
+    this.nextSync?.resolve(CANCELLED);
+    this.nextSync = null;
+  }
+
+  private makeHandBuild(run: Run): void {
+    if (run.reason === 'user') return;
+    run.reason = 'user';
+    run.notice = true;
+    if (this.current.state === 'indexing') this.set({ running: this.runningOf(run) });
+  }
+
+  private runningOf(run: Run): NonNullable<IndexStatus['running']> {
+    return { kind: run.kind, reason: run.reason, notice: run.notice };
+  }
+
+  private start(spec: RunSpec): Promise<BuildResult> {
+    const run: Run = {
+      kind: spec.kind,
+      reason: spec.reason,
+      notice: spec.reason === 'user',
+      paths: spec.paths,
+      applied: spec.applied,
+      read: 0,
+      cancelled: null,
+      wake: null,
+      deleting: false,
+      resplit: false,
+      lastSave: 0,
+      saves: new Set(),
+      unchanged: 0,
+      reused: 0,
+      started: this.deps.now(),
+      total: null,
+      done: 0,
+      notes: 0,
+      sections: 0,
+      removed: 0,
+      skipped: { pending: 0, noMetadata: 0, missing: 0 },
+      failed: 0,
+      cut: 0,
+      outOfScope: 0,
+      failedInARow: 0,
+      modelLoaded: false,
+    };
+    this.run = run;
+    // What was asked for before this run goes first.
+    const earlier = [this.loading, this.deleting].filter((promise) => promise !== null);
+    const running = this.execute(run, earlier).finally(() => {
+      this.run = null;
+      this.running = null;
+      this.startNext();
+    });
+    this.running = running;
+    return running;
+  }
+
+  private startNext(): void {
+    if (this.disposed) return;
+    const reconcile = this.nextReconcile;
+    const sync = this.nextSync;
+    this.nextSync = null;
+    if (reconcile) {
+      this.nextReconcile = null;
+      void this.start({ kind: 'reconcile', reason: reconcile.reason, paths: [], applied: NOTHING_APPLIED }).then((result) => {
+        reconcile.resolve(result);
+        sync?.resolve(result);
+      });
+    } else if (sync) {
+      void this.start({ kind: 'sync', reason: 'events', paths: [...sync.paths], applied: sync.applied }).then((result) => {
+        sync.resolve(result);
+      });
+    }
   }
 
   /** Deletes the index on this device and in memory; a running build is cancelled first. */
@@ -226,6 +394,67 @@ export class VaultIndex {
       });
     }
     return this.deleting;
+  }
+
+  /**
+   * Decides every changed note at once, in every state: moves and removes what it can without the
+   * model and without reading a note, saves, and answers which notes have to be read (design D4).
+   */
+  async applyChanges(changes: Changes): Promise<ChangesResult> {
+    while (this.loading || this.deleting) await (this.loading ?? this.deleting);
+    const reads: string[] = [];
+    if (this.disposed) return { reads, removed: 0, moved: 0 };
+    const { scope, store, reader } = this.deps;
+    let removed = 0;
+    let moved = 0;
+    let undecided = 0;
+    const remove = (path: string): void => {
+      this.kept.delete(path);
+      if (store.removeNote(path)) removed++;
+    };
+    // Renames first, so a new note under an old path does not take the old one's place.
+    for (const [path, oldPath] of changes.renames) {
+      const decision = scope.decide(path);
+      if (!decision.inScope && decision.reason !== 'pending') remove(oldPath);
+      // The title is part of every embedded text: a new file name is read again.
+      else if (store.moveNote(oldPath, path, fileName(oldPath) === fileName(path))) {
+        this.kept.delete(oldPath);
+        moved++;
+      }
+    }
+    for (const path of changes.paths) {
+      const stamp = reader.stamp(path);
+      const decision = scope.decide(path);
+      if (!stamp) remove(path);
+      else if (decision.inScope) {
+        this.kept.delete(path);
+        const stored = store.stampOf(path);
+        if (!stored || stored.mtime !== stamp.mtime || stored.size !== stamp.size) reads.push(path);
+      } else if (decision.reason === 'pending') {
+        undecided++;
+        this.keep(path);
+      } else remove(path);
+    }
+    if (removed > 0 || moved > 0) {
+      this.deps.log.debug('Index changes applied', { removed, moved, undecided });
+      this.set({ notIndexed: this.countNotIndexed(), updatedAt: this.deps.date().toISOString() });
+      await this.save();
+    }
+    return { reads, removed, moved };
+  }
+
+  /** The stored notes that wait for Obsidian's metadata. */
+  undecided(): string[] {
+    return [...this.kept].filter((path) => this.deps.store.hasNote(path));
+  }
+
+  private keep(path: string): void {
+    if (this.deps.store.hasNote(path)) this.kept.add(path);
+  }
+
+  /** The pause and "Index on this device", for the status (`IndexSync` decides them). */
+  setAutomatic(flags: { readonly paused: boolean; readonly deviceOff: boolean }): void {
+    if (flags.paused !== this.current.paused || flags.deviceOff !== this.current.deviceOff) this.set(flags);
   }
 
   /** One pass over the notes: how many are in scope and not in the index. */
@@ -243,13 +472,6 @@ export class VaultIndex {
     this.endScope();
     this.endModel();
     this.deps.store.dispose();
-  }
-
-  private stop(by: CancelledBy): void {
-    const run = this.run;
-    if (!run || run.cancelled) return;
-    run.cancelled = by;
-    run.wake?.();
   }
 
   private stopped(run: Run): boolean {
@@ -329,23 +551,36 @@ export class VaultIndex {
 
   /** What was saved and is gone from the vault or not in scope now; counted, never named. */
   private removeNotInScope(): number {
-    const { scope, store, vault } = this.deps;
+    const { store, vault } = this.deps;
     const present = new Set(vault.markdownPaths());
     let removed = 0;
     for (const path of store.paths()) {
-      if ((!present.has(path) || !scope.decide(path).inScope) && store.removeNote(path)) removed++;
+      if (!present.has(path)) {
+        if (store.removeNote(path)) removed++;
+      } else if (this.leftScope(path) && store.removeNote(path)) removed++;
     }
     return removed;
+  }
+
+  /** Out of scope for certain; a note not decided yet is kept and remembered. */
+  private leftScope(path: string): boolean {
+    const decision = this.deps.scope.decide(path);
+    if (decision.inScope) return false;
+    if (decision.reason !== 'pending') return true;
+    this.keep(path);
+    return false;
   }
 
   private async runDelete(earlier: readonly Promise<unknown>[]): Promise<void> {
     this.loadStarted = true;
     await Promise.all(earlier);
     const result = await this.deps.store.destroy();
+    this.kept.clear();
     if (this.disposed) return;
     this.set({
       state: 'idle',
       progress: undefined,
+      running: undefined,
       lastRun: undefined,
       updatedAt: undefined,
       error: undefined,
@@ -379,15 +614,25 @@ export class VaultIndex {
       if (this.disposed) return { outcome: 'cancelled' };
       this.setModelMissing(!ready);
       if (!ready) {
-        deps.log.info('Index build refused', { reason: 'model-missing' });
+        if (run.reason === 'user') deps.log.info('Index build refused', { reason: 'model-missing' });
+        else deps.log.debug('Automatic index run refused', { reason: run.reason, refusal: 'model-missing' });
         return { outcome: 'refused', reason: 'model-missing' };
       }
-      this.set({ state: 'indexing', progress: undefined, error: undefined, lastRun: undefined });
-      deps.log.info('Index build started', {
-        inScope: deps.scope.count().inScope,
-        model: deps.entry.id,
-        dimensions: deps.entry.dimensions,
+      this.set({
+        state: 'indexing',
+        progress: undefined,
+        error: undefined,
+        running: this.runningOf(run),
+        ...(run.kind === 'reconcile' ? { lastRun: undefined } : {}),
       });
+      if (run.kind === 'reconcile') {
+        deps.log.info('Index build started', {
+          inScope: deps.scope.count().inScope,
+          model: deps.entry.id,
+          dimensions: deps.entry.dimensions,
+          reason: run.reason,
+        });
+      }
       await this.indexNotes(run);
       return await this.end(run);
     } catch (error) {
@@ -400,18 +645,13 @@ export class VaultIndex {
 
   private async indexNotes(run: Run): Promise<void> {
     const { deps } = this;
-    if (!this.stopped(run)) await this.waitForMetadata(run);
+    const reconcile = run.kind === 'reconcile';
+    // A sync takes each note as it is: one without metadata is read at its `changed` event.
+    if (reconcile && !this.stopped(run)) await this.waitForMetadata(run);
     if (this.stopped(run)) return;
-    run.total = deps.scope.count().inScope;
+    run.total = reconcile ? deps.scope.count().inScope : run.paths.length;
+    if (reconcile) this.noticeIfFirstBuild(run, run.total);
     this.progress(run);
-
-    const loading = deps.now();
-    try {
-      await deps.embedder.load(deps.entry);
-    } catch (error) {
-      throw new BuildFailure('model-load-failed', error);
-    }
-    deps.log.debug('Model loaded', { ms: Math.round(deps.now() - loading) });
 
     const builtNow = { chunker: CHUNKER_VERSION, properties: this.indexedProperties() };
     // An empty store has no older split: what this run stores is split with the current values.
@@ -419,8 +659,8 @@ export class VaultIndex {
     run.resplit = !sameBuiltWith(deps.store.builtWith, builtNow);
     run.lastSave = deps.now();
 
-    const paths = deps.vault.markdownPaths();
-    this.removeGone(run, paths);
+    const paths = reconcile ? deps.vault.markdownPaths() : run.paths;
+    if (reconcile) this.removeGone(run, paths);
     const queue: QueuedText[] = [];
     for (const path of paths) {
       if (this.stopped(run)) return;
@@ -429,7 +669,15 @@ export class VaultIndex {
     }
     while (queue.length > 0 && !this.stopped(run)) await this.embedBatch(run, queue);
     // Only a re-split that reached its end has split every note with the new values.
-    if (run.resplit && !this.stopped(run)) deps.store.markBuiltWith(builtNow.chunker, builtNow.properties);
+    if (reconcile && run.resplit && !this.stopped(run)) deps.store.markBuiltWith(builtNow.chunker, builtNow.properties);
+  }
+
+  /** A run on its own that fills an empty index shows its notice, once (design D10). */
+  private noticeIfFirstBuild(run: Run, inScope: number): void {
+    if (run.notice || this.emptyBuildNoticeShown || inScope === 0 || this.deps.store.counts().notes > 0) return;
+    this.emptyBuildNoticeShown = true;
+    run.notice = true;
+    this.set({ running: this.runningOf(run) });
   }
 
   private async waitForMetadata(waiter: Waiter): Promise<void> {
@@ -465,12 +713,19 @@ export class VaultIndex {
     const { deps } = this;
     const decision = deps.scope.decide(path);
     if (!decision.inScope) {
-      if (decision.reason === 'pending') run.skipped.pending++;
-      else run.outOfScope++;
-      // What is out of scope now is not kept from an earlier build.
-      if (deps.store.removeNote(path)) run.removed++;
+      if (decision.reason === 'pending') {
+        // Not read, and what an earlier build stored is kept until the metadata decides it.
+        run.skipped.pending++;
+        this.keep(path);
+      } else {
+        run.outOfScope++;
+        // What is out of scope now is not kept from an earlier build.
+        if (deps.store.removeNote(path)) run.removed++;
+      }
+      this.passed(run);
       return;
     }
+    this.kept.delete(path);
 
     const stored = run.resplit ? null : deps.store.stampOf(path);
     if (stored) {
@@ -484,6 +739,7 @@ export class VaultIndex {
     }
 
     let read: NoteRead;
+    run.read++;
     try {
       read = await deps.reader.read(path);
     } catch {
@@ -533,6 +789,13 @@ export class VaultIndex {
     else queue.push(...missing.map((index) => ({ note, index, text: parts[index].text })));
   }
 
+  /** A sync counts every one of its notes; a reconcile only those in scope. */
+  private passed(run: Run): void {
+    if (run.kind !== 'sync') return;
+    run.done++;
+    this.progress(run);
+  }
+
   /** The vectors this note has now, by the hash of the embedded text. */
   private storedVectors(path: string): Map<string, Float32Array> {
     const { store } = this.deps;
@@ -565,8 +828,24 @@ export class VaultIndex {
     });
   }
 
+  /** The model is loaded only once a run has a text to embed. */
+  private async ensureModel(run: Run): Promise<void> {
+    if (run.modelLoaded) return;
+    const { deps } = this;
+    const loading = deps.now();
+    try {
+      await deps.embedder.load(deps.entry);
+    } catch (error) {
+      throw new BuildFailure('model-load-failed', error);
+    }
+    run.modelLoaded = true;
+    deps.log.debug('Model loaded', { ms: Math.round(deps.now() - loading) });
+  }
+
   private async embedBatch(run: Run, queue: QueuedText[]): Promise<void> {
     const { deps } = this;
+    await this.ensureModel(run);
+    if (this.stopped(run)) return;
     const batch = queue.splice(0, BATCH_SIZE);
     let result;
     try {
@@ -621,9 +900,12 @@ export class VaultIndex {
     this.progress(run);
   }
 
-  /** Puts a whole note into the index, unless it left scope while it was embedded. */
+  /** Puts a whole note into the index, unless it left scope or the vault while it was embedded. */
   private storeNote(run: Run, note: QueuedNote): void {
-    if (!this.deps.scope.decide(note.path).inScope) {
+    // A file removed or renamed meanwhile is not put back under its old path (index-sync design D4).
+    if (this.deps.reader.stamp(note.path) === null) {
+      run.skipped.missing++;
+    } else if (!this.deps.scope.decide(note.path).inScope) {
       run.outOfScope++;
       this.readAgain(run, note.path);
     } else {
@@ -651,6 +933,7 @@ export class VaultIndex {
     const total = run.total ?? this.deps.scope.count().inScope;
     return {
       outcome,
+      reason: run.reason,
       ...(outcome === 'cancelled' && run.cancelled ? { by: run.cancelled } : {}),
       done: Math.min(run.done, total),
       total,
@@ -666,13 +949,14 @@ export class VaultIndex {
     };
   }
 
-  /** The new status after a run, whatever its outcome. */
+  /** The new status after a run, whatever its outcome; only a reconcile is the "last run". */
   private settle(run: Run, state: IndexStatus['state'], lastRun: RunSummary, error?: IndexStatus['error']): void {
     const changed = run.notes > 0 || run.removed > 0;
     this.set({
       state,
       progress: undefined,
-      lastRun,
+      running: undefined,
+      ...(run.kind === 'reconcile' ? { lastRun } : {}),
       error,
       notIndexed: this.countNotIndexed(),
       ...(changed ? { updatedAt: this.deps.date().toISOString() } : {}),
@@ -686,7 +970,8 @@ export class VaultIndex {
     const saved = results.flatMap((result) => (result.outcome === 'saved' ? [result] : []));
     if (saved.length === 0) return;
     const sum = (key: 'buckets' | 'bytes' | 'ms'): number => saved.reduce((total, result) => total + result[key], 0);
-    this.deps.log.info('Index saved', { saves: saved.length, buckets: sum('buckets'), bytes: sum('bytes'), ms: sum('ms') });
+    const line = { saves: saved.length, buckets: sum('buckets'), bytes: sum('bytes'), ms: sum('ms') };
+    this.deps.log[run.kind === 'sync' ? 'debug' : 'info']('Index saved', line);
   }
 
   /** A run that reached its end or was cancelled. */
@@ -696,16 +981,24 @@ export class VaultIndex {
     await this.finishSaves(run);
     if (this.disposed) return { outcome: 'cancelled' };
     const summary = this.summary(run, outcome);
-    if (outcome === 'cancelled') {
+    const stored = this.deps.store.counts().notes > 0 ? 'ready' : 'idle';
+    if (run.kind === 'sync') {
+      this.logSync(run, summary);
+      this.settle(run, stored, summary);
+    } else if (outcome === 'cancelled') {
       this.deps.log.info('Index build cancelled', { by: summary.by, done: summary.done, total: summary.total });
-      this.settle(run, this.deps.store.counts().notes > 0 ? 'ready' : 'idle', summary);
+      this.settle(run, stored, summary);
     } else {
       const { notes, sections, unchanged, reused, skipped, failed, cut, ms, sectionsPerSecond } = summary;
-      this.deps.log.info('Index build finished', {
+      // A run on its own that changed nothing is no news.
+      const news = run.reason === 'user' || notes > 0 || run.removed > 0;
+      this.deps.log[news ? 'info' : 'debug']('Index build finished', {
         notes,
         sections,
         unchanged,
         reused,
+        removed: run.removed,
+        moved: 0,
         bytes: this.deps.store.bytes(),
         skipped,
         failed,
@@ -713,15 +1006,29 @@ export class VaultIndex {
         outOfScope: run.outOfScope,
         ms,
         sectionsPerSecond,
+        reason: run.reason,
       });
       this.settle(run, 'ready', summary);
     }
     return { outcome };
   }
 
+  private logSync(run: Run, summary: RunSummary): void {
+    this.deps.log.debug('Index sync', {
+      notes: run.paths.length,
+      read: run.read,
+      sections: summary.sections - summary.reused,
+      reused: summary.reused,
+      removed: run.removed + run.applied.removed,
+      moved: run.applied.moved,
+      failed: summary.failed,
+      ms: summary.ms,
+    });
+  }
+
   private async fail(run: Run, failure: BuildFailure): Promise<BuildResult> {
     const { code } = failure;
-    this.deps.log.error('Index build failed', { code }, failure.reason);
+    this.deps.log.error('Index build failed', { code, reason: run.reason }, failure.reason);
     await this.finishSaves(run);
     this.settle(run, 'error', this.summary(run, 'failed'), { code, message: errorMessage(code) });
     return { outcome: 'failed' };
@@ -733,10 +1040,10 @@ export class VaultIndex {
     this.stop('scope-change');
     // The load asks the scope about every note itself; saving a half-loaded store would lose the rest.
     if (this.loadPass) return;
-    const { scope, store, log, date } = this.deps;
+    const { store, log, date } = this.deps;
     let removed = 0;
     for (const path of store.paths()) {
-      if (!scope.decide(path).inScope && store.removeNote(path)) removed++;
+      if (this.leftScope(path) && store.removeNote(path)) removed++;
     }
     if (removed > 0) log.info('Notes removed after a scope change', { removed, cause: change.cause });
     this.set({ notIndexed: this.countNotIndexed(), ...(removed > 0 ? { updatedAt: date().toISOString() } : {}) });

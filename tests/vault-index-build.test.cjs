@@ -236,7 +236,7 @@ test('three failed batches in a row end the build with embedding-failed', async 
   assert.equal(index.status().error.code, 'embedding-failed');
   assert.match(statusText(index.status()), /^Failed: The notes could not be embedded\./);
   const failed = line('Index build failed');
-  assert.deepEqual([failed.level, failed.details[0]], ['error', { code: 'embedding-failed' }]);
+  assert.deepEqual([failed.level, failed.details[0]], ['error', { code: 'embedding-failed', reason: 'user' }]);
 });
 
 test('a model that cannot be loaded and an unexpected error end the build', async () => {
@@ -244,7 +244,8 @@ test('a model that cannot be loaded and an unexpected error end the build', asyn
   load.embedder.loadError = new Error('no memory');
   await load.index.build();
   assert.equal(load.index.status().error.code, 'model-load-failed');
-  assert.deepEqual(load.reader.reads, []);
+  // The model is loaded at the first batch (index-sync design D11): the notes were read, nothing is stored.
+  assert.deepEqual([load.embedder.batches, load.store.paths()], [[], []]);
 
   const broken = setup({ files: notes(2) });
   broken.store.putNote = () => { throw new Error('boom'); };
@@ -361,7 +362,7 @@ test('the start and finish lines carry counts only', async () => {
   assert.deepEqual(line('Index build started'), {
     level: 'info',
     message: 'Index build started',
-    details: [{ inScope: 2, model: DEFAULT_MODEL.id, dimensions: 384 }],
+    details: [{ inScope: 2, model: DEFAULT_MODEL.id, dimensions: 384, reason: 'user' }],
   });
   const finished = line('Index build finished');
   assert.equal(finished.level, 'info');
@@ -377,6 +378,9 @@ test('the start and finish lines carry counts only', async () => {
     failed: 0,
     cut: 0,
     outOfScope: 1,
+    removed: 0,
+    moved: 0,
+    reason: 'user',
   });
   assert.deepEqual(line('Model loaded').level, 'debug');
 });
@@ -593,4 +597,52 @@ test('a build during the load waits for it and skips what the load brought back'
   assert.deepEqual(await build, { outcome: 'finished' });
   assert.deepEqual(restarted.reader.reads, []);
   assert.equal(restarted.index.status().lastRun.unchanged, 3);
+});
+
+// --- the model loads only when something must be embedded (index-sync design D11) ------------------
+
+test('an unchanged second build, a build where every part is reused and one with only removals never load the model', async () => {
+  const { index, embedder, reader, vault, store } = setup({ files: notes(3) });
+  await index.build();
+  assert.equal(embedder.loads, 1);
+  await index.build();
+  assert.equal(embedder.loads, 1, 'nothing changed');
+  reader.stamps.set('N/00.md', { mtime: 2000, size: 99 }); // read again, same text: every vector is reused
+  await index.build();
+  assert.equal(index.status().lastRun.reused, 1);
+  assert.equal(embedder.loads, 1, 'all parts reused');
+  vault.notes.splice(1, 1);
+  await index.build();
+  assert.deepEqual(store.paths(), ['N/00.md', 'N/02.md']);
+  assert.equal(embedder.loads, 1, 'removals only');
+});
+
+test('a build with one changed section loads the model once', async () => {
+  const { index, embedder, reader, files, entries } = setup({ files: notes(40) });
+  await index.build();
+  entries.length = 0;
+  files['N/07.md'] = 'Ein neuer Satz.';
+  await index.build();
+  assert.equal(embedder.loads, 2);
+  assert.equal(reader.reads.filter((path) => path === 'N/07.md').length, 2);
+  assert.equal(entries.filter((e) => e.message === 'Model loaded').length, 1);
+});
+
+test('a model that cannot load still ends the build with model-load-failed', async () => {
+  const { index, embedder } = setup({ files: notes(2) });
+  embedder.loadError = new Error('no wasm');
+  assert.deepEqual(await index.build(), { outcome: 'failed' });
+  assert.equal(index.status().error.code, 'model-load-failed');
+});
+
+test('a note whose file is deleted while its batch is embedded is not stored', async () => {
+  const { index, embedder, reader, store } = setup({ files: { 'a.md': 'a', 'b.md': 'b' } });
+  embedder.hold = true;
+  const build = index.build();
+  await settle();
+  reader.missing.add('a.md');
+  embedder.release();
+  await build;
+  assert.deepEqual(store.paths(), ['b.md']);
+  assert.equal(index.status().lastRun.skipped.missing, 1);
 });

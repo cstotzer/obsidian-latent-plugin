@@ -3,6 +3,11 @@
 export type IndexState = 'idle' | 'loading' | 'indexing' | 'ready' | 'error';
 export type IndexErrorCode = 'model-load-failed' | 'embedding-failed' | 'internal' | 'load-failed';
 
+/** Why a run started: `user` is "Build index"; `events` is a sync of changed notes. */
+export type RunReason = 'user' | 'load' | 'model-ready' | 'device-on' | 'resume' | 'scope-change' | 'interval' | 'events';
+/** `reconcile` walks every note; `sync` only the notes that changed (index-sync design D2). */
+export type RunKind = 'reconcile' | 'sync';
+
 export interface SkippedCounts {
   /** Scope not decided yet. */
   readonly pending: number;
@@ -12,8 +17,9 @@ export interface SkippedCounts {
 
 export interface RunSummary {
   readonly outcome: 'finished' | 'cancelled' | 'failed';
+  readonly reason: RunReason;
   /** Who cancelled it. */
-  readonly by?: 'user' | 'scope-change';
+  readonly by?: 'user' | 'scope-change' | 'pause' | 'device-off';
   /** Notes stored, skipped or failed, of the notes in scope when the run began. */
   readonly done: number;
   readonly total: number;
@@ -50,6 +56,12 @@ export interface IndexStatus {
   readonly modelMissing: boolean;
   /** Changes in memory that the last save could not write. */
   readonly unsaved: boolean;
+  /** Indexing is paused until Obsidian restarts. */
+  readonly paused: boolean;
+  /** "Index on this device" is off. */
+  readonly deviceOff: boolean;
+  /** The run in progress; only while `state` is `indexing`. `notice`: it shows the progress notice. */
+  readonly running?: { readonly kind: RunKind; readonly reason: RunReason; readonly notice: boolean };
 }
 
 export type BuildResult =

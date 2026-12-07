@@ -2,12 +2,14 @@
 // button it was given with its text, style and click handlers.
 function recordingSetting() {
   const buttons = [];
+  const toggles = [];
   const texts = [];
   const lines = [];
   const areas = [];
   const setting = {
     areas,
     buttons,
+    toggles,
     texts,
     lines,
     desc: '',
@@ -60,6 +62,22 @@ function recordingSetting() {
       return setting;
     },
     setDesc(text) { setting.desc = text; return setting; },
+    addToggle(configure) {
+      const toggle = {
+        value: false,
+        handlers: [],
+        setValue(value) { toggle.value = value; return toggle; },
+        onChange(handler) { toggle.handlers.push(handler); return toggle; },
+        /** Flips it like a user. */
+        flip() {
+          toggle.value = !toggle.value;
+          for (const handler of toggle.handlers) handler(toggle.value);
+        },
+      };
+      toggles.push(toggle);
+      configure(toggle);
+      return setting;
+    },
     addButton(configure) {
       const button = {
         text: '',

@@ -37,13 +37,17 @@ You decide which notes Latent may index, in the **Index scope** group of Latent'
 
 ## Building the index
 
-For now you build the index by hand, on desktop and on phone: **Build index** in the **Index** group of Latent's settings, or the command **Latent: Build the index**. The embedding model has to be on the device first (next section); a build never downloads anything. A notice shows the progress, and **Cancel** stops after the current batch and keeps the notes already indexed.
+The embedding model has to be on the device first (next section); indexing never downloads anything.
 
-A build splits each note in scope into sections at its headings and embeds them on your device. What is embedded with each section: the note's title, aliases, tags, the heading path and the section's text, without comments and embedded files. A property is embedded only when its name is listed in **Indexed properties**. Notes that are not in scope are never read. When you change the scope, notes that left it are removed from the index at once; notes that entered it wait for the next build.
+On a computer the index keeps itself up to date: Latent builds it, follows the notes you create, edit, rename and delete (a few seconds after the last change), and checks the whole vault again when Obsidian starts and every 30 minutes. The switch **Index on this device** in the **Index** group decides this per device; it is on by default on a computer and off by default on phones and tablets, and it is not synced. Switched off, the index stays as it is, except that deleted notes and notes that left the scope are still removed and renames are still applied.
+
+**Pause** (or the command **Latent: Pause indexing**) stops indexing until you select **Resume** or restart Obsidian. You can also build by hand, on desktop and on phone: **Build index** in the **Index** group, or the command **Latent: Build the index**. A notice shows the progress of a build by hand and of the first build into an empty index, and **Cancel** stops after the current batch and keeps the notes already indexed.
+
+A build splits each note in scope into sections at its headings and embeds them on your device. What is embedded with each section: the note's title, aliases, tags, the heading path and the section's text, without comments and embedded files. A property is embedded only when its name is listed in **Indexed properties**. Notes that are not in scope are never read. When you change the scope, notes that left it are removed from the index at once; notes that entered it are indexed shortly after, or at your next build where **Index on this device** is off.
 
 The index is kept on this device, in the app's own browser storage (IndexedDB), and loaded again when Obsidian starts. It is not synced and nothing of it is written to your vault or the plugin folder, so each device builds its own. Building again only does what is needed: a note whose file did not change is not read, and in a changed note only the changed sections are embedded. **Delete index on this device** (in the **Index** group, or the command **Latent: Delete the index on this device**) removes it; your notes and the embedding model are not touched. If you remove the embedding model, the index is kept, but semantic search is not available on that device until the model is back.
 
-In this version the index does not follow later edits until you build again, and nothing searches it yet.
+In this version nothing searches the index yet.
 
 ## Network use and the embedding model
 

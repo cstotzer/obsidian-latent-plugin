@@ -150,7 +150,7 @@ In the settings tab, at most one button per group SHALL use the call-to-action s
 
 #### Scenario: Index buttons
 - **WHEN** the user opens the "Index" group
-- **THEN** "Build index" uses the call-to-action style, "Cancel" the default style, and "Delete index on this device" the warning style with a confirmation dialog whose confirm button also uses the warning style
+- **THEN** "Build index" uses the call-to-action style, "Pause", "Resume" and "Cancel" the default style, and "Delete index on this device" the warning style with a confirmation dialog whose confirm button also uses the warning style
 
 ### Requirement: Settings problems are logged
 The plugin SHALL log, with the source `plugin-settings`: at warn, data from a newer version (both version numbers), data that cannot be read (the reason, never the file's content), and each setting that fell back to its default (its name, never its value); at info, a migration that ran (from and to version); at error, a save that failed (the reason).
@@ -159,3 +159,15 @@ The plugin SHALL log, with the source `plugin-settings`: at warn, data from a ne
 - **GIVEN** the saved data has `logLevel` set to `"verbose"`
 - **WHEN** the plugin loads
 - **THEN** the log has one warn line from `plugin-settings` that names `logLevel` and does not contain `verbose`
+
+### Requirement: Per-device settings stay on the device
+A setting that applies to one device SHALL be kept in Obsidian's vault-specific local storage on that device, never in the plugin's data file, so syncing the vault does not carry it. Its change SHALL be kept at once and SHALL still be set after a restart. It SHALL NOT raise the settings version and SHALL need no migration. Today the one such setting is "Index on this device" (vault-index).
+
+#### Scenario: A per-device setting is changed
+- **WHEN** the user switches "Index on this device" off and restarts Obsidian
+- **THEN** it is still off, and the plugin's data file was not written and holds no value for it
+
+#### Scenario: Two devices
+- **GIVEN** a vault synced between a laptop and a phone
+- **WHEN** "Index on this device" is on on the laptop and off on the phone
+- **THEN** each device keeps its own value after every sync

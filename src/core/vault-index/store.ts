@@ -30,6 +30,11 @@ export interface SectionStore {
   /** The stamp stored with a note; null without one. */
   stampOf(path: string): NoteStamp | null;
   removeNote(path: string): boolean;
+  /**
+   * Moves a note's sections to another path, vectors untouched; the stamp moves with them when
+   * `keepStamp`, else it is dropped. A note stored under `to` is replaced. False without `from`.
+   */
+  moveNote(from: string, to: string, keepStamp: boolean): boolean;
   hasNote(path: string): boolean;
   paths(): string[];
   sectionsOf(path: string): readonly StoredSection[];
@@ -85,6 +90,21 @@ export class MemorySectionStore implements SectionStore {
     this.stamps.delete(path);
     this.release(rows);
     this.compact();
+    return true;
+  }
+
+  moveNote(from: string, to: string, keepStamp: boolean): boolean {
+    if (from === to) return this.notes.has(from);
+    if (!this.notes.has(from)) return false;
+    this.removeNote(to);
+    // After the removal, which may have moved the rows down.
+    const rows = this.notes.get(from) as number[];
+    const stamp = this.stamps.get(from);
+    this.notes.delete(from);
+    this.stamps.delete(from);
+    this.notes.set(to, rows);
+    if (keepStamp && stamp) this.stamps.set(to, stamp);
+    for (const row of rows) this.rows[row] = { ...(this.rows[row] as StoredSection), path: to };
     return true;
   }
 

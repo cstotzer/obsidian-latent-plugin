@@ -1,6 +1,7 @@
-// The notice that follows an index build (section-index design D10): one notice per build, opened
-// on its first progress, updated at most every 250 ms, ended with the outcome and closed 8 seconds
-// later. It listens for the plugin's lifetime, so the settings button and the command both get it.
+// The notice that follows an index build (section-index design D10, index-sync design D10): one
+// notice per run that asks for one (a build by hand; the first run on its own into an empty index),
+// opened on its first progress, updated at most every 250 ms, ended with the outcome and closed
+// 8 seconds later. It listens for the plugin's lifetime, so the button and the command both get it.
 
 import type { Timers } from '../../core/embedding/model-files';
 import type { IndexStatus } from '../../core/vault-index/status';
@@ -48,7 +49,7 @@ export class BuildNotice {
 
   private onStatus(status: IndexStatus): void {
     if (status.state === 'indexing') {
-      if (status.progress) this.progress(progressNoticeText(status.progress.done, status.progress.total));
+      if (status.running?.notice && status.progress) this.progress(progressNoticeText(status.progress.done, status.progress.total));
       return;
     }
     this.end(outcomeNoticeText(status));
