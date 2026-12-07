@@ -1,28 +1,36 @@
-// IndexSync (index-sync design D3, D12; ADR 0007): keeps the index following the vault. Each note
-// waits 2 s after its last event (a map of deadlines and one timer, so a storm of 1,000 files is
-// one batch); a due batch is applied at once (removals and moves) and what has to be read is synced.
+// IndexSync (index-sync design D3, D6, D12; ADR 0007): keeps the index following the vault. Each
+// note waits 2 s after its last event (a map of deadlines and one timer, so a storm of 1,000 files
+// is one batch); a due batch is applied at once (removals and moves) and what has to be read is
+// synced. It also starts a reconcile on its own: after the load, when the model becomes ready, after
+// a scope change and every 30 minutes, whenever indexing is allowed. A failed run starts nothing.
 //
 // Logging (source `vault-index`): counts only; never a note path or note text.
 
 import type { Log } from '../diagnostics/logger';
 import type { Timers } from '../embedding/model-files';
+import type { IndexScope } from '../index-scope/scope';
 import type { NoteReader } from '../ports/note-reader';
 import type { VaultEvent, VaultEvents } from '../ports/vault-events';
+import type { IndexStatus, RunReason } from './status';
 import type { VaultIndex } from './vault-index';
 
 /** How long a note rests after its last event before it is synced. */
 export const SYNC_DELAY_MS = 2_000;
+/** How often a reconcile runs on its own. */
+export const RECONCILE_INTERVAL_MS = 30 * 60_000;
 
 export interface IndexSyncDeps {
-  readonly vaultIndex: Pick<VaultIndex, 'load' | 'status' | 'applyChanges' | 'sync' | 'undecided'>;
+  readonly vaultIndex: Pick<VaultIndex, 'load' | 'status' | 'subscribe' | 'applyChanges' | 'sync' | 'reconcile' | 'undecided'>;
   readonly events: VaultEvents;
   readonly reader: Pick<NoteReader, 'onMetadataResolved'>;
+  readonly scope: Pick<IndexScope, 'subscribe'>;
   readonly timers: Timers;
   /** A clock in milliseconds. */
   readonly now: () => number;
   readonly log: Log;
-  /** A shorter wait for tests. */
+  /** Shorter waits for tests. */
   readonly delayMs?: number;
+  readonly intervalMs?: number;
 }
 
 export class IndexSync {
@@ -31,6 +39,11 @@ export class IndexSync {
   /** The new path of a renamed note among them, with the path the index has it under. */
   private readonly renames = new Map<string, string>();
   private timer: unknown = null;
+  private scopeTimer: unknown = null;
+  private intervalTimer: unknown = null;
+  /** The saved index is loaded: only then does anything start on its own. */
+  private loaded = false;
+  private modelMissing = false;
   private readonly ends: (() => void)[] = [];
   private disposed = false;
 
@@ -39,11 +52,19 @@ export class IndexSync {
   /** Listens to the vault from now on and loads the saved index. Call once, when the layout is ready. */
   async start(): Promise<void> {
     if (this.disposed) return;
-    const { events, reader, vaultIndex } = this.deps;
+    const { events, reader, scope, vaultIndex } = this.deps;
+    this.modelMissing = vaultIndex.status().modelMissing;
+    this.ends.push(vaultIndex.subscribe((status) => this.onStatus(status)));
+    // The index has already removed what left scope; the reconcile brings in what entered it.
+    this.ends.push(scope.subscribe(() => this.onScopeChange()));
     this.ends.push(events.subscribe((event) => this.onEvent(event)));
     // Notes the load could not decide are decided once Obsidian has read them.
     this.ends.push(reader.onMetadataResolved(() => this.onMetadataResolved()));
     await vaultIndex.load();
+    if (this.disposed) return;
+    this.loaded = true;
+    this.updateInterval();
+    this.startOnItsOwn('load');
   }
 
   /** On unload: no listener and no timer remains. */
@@ -51,6 +72,8 @@ export class IndexSync {
     this.disposed = true;
     for (const end of this.ends.splice(0)) end();
     this.clearTimer();
+    this.clearScopeTimer();
+    this.clearInterval();
     this.due.clear();
     this.renames.clear();
   }
@@ -58,6 +81,57 @@ export class IndexSync {
   /** Whether a run may start on its own. */
   private allowed(): boolean {
     return !this.deps.vaultIndex.status().modelMissing;
+  }
+
+  private startOnItsOwn(reason: RunReason): void {
+    if (this.disposed || !this.loaded || !this.allowed()) return;
+    void this.deps.vaultIndex.reconcile(reason);
+  }
+
+  private onStatus(status: IndexStatus): void {
+    if (status.modelMissing === this.modelMissing) return;
+    this.modelMissing = status.modelMissing;
+    this.updateInterval();
+    if (!status.modelMissing) this.startOnItsOwn('model-ready');
+  }
+
+  private onScopeChange(): void {
+    this.clearScopeTimer();
+    this.scopeTimer = this.deps.timers.setTimeout(() => {
+      this.scopeTimer = null;
+      this.startOnItsOwn('scope-change');
+    }, this.deps.delayMs ?? SYNC_DELAY_MS);
+  }
+
+  private clearScopeTimer(): void {
+    if (this.scopeTimer !== null) this.deps.timers.clearTimeout(this.scopeTimer);
+    this.scopeTimer = null;
+  }
+
+  private minutes(): number {
+    return (this.deps.intervalMs ?? RECONCILE_INTERVAL_MS) / 60_000;
+  }
+
+  /** The reconcile timer runs only while a run may start on its own. */
+  private updateInterval(): void {
+    if (this.disposed || !this.loaded || !this.allowed()) this.clearInterval();
+    else if (this.intervalTimer === null) this.armInterval();
+  }
+
+  private armInterval(): void {
+    this.deps.log.debug('Index reconcile scheduled', { minutes: this.minutes() });
+    this.intervalTimer = this.deps.timers.setTimeout(() => {
+      this.intervalTimer = null;
+      this.startOnItsOwn('interval');
+      this.updateInterval();
+    }, this.deps.intervalMs ?? RECONCILE_INTERVAL_MS);
+  }
+
+  private clearInterval(): void {
+    if (this.intervalTimer === null) return;
+    this.deps.timers.clearTimeout(this.intervalTimer);
+    this.intervalTimer = null;
+    this.deps.log.debug('Index reconcile timer cleared', { minutes: this.minutes() });
   }
 
   private onEvent(event: VaultEvent): void {

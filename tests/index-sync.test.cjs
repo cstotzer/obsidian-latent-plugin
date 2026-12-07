@@ -228,3 +228,163 @@ test('dispose clears every timer and listener', async () => {
   assert.equal(run.events.listenerCount(), 0);
   assert.equal(run.reader.listenerCount(), 0);
 });
+
+// --- automatic starts (spec: "The index starts on its own when it can") ----------------------------
+
+const reasons = (run) => run.all('Index build started').map((entry) => entry.details[0].reason);
+
+test('a reconcile waits 30 minutes', () => {
+  assert.equal(RECONCILE_INTERVAL_MS, 1_800_000);
+});
+
+test('start with an unchanged index: one reconcile, no read, no model load', async () => {
+  const device = disk();
+  const files = notes(5);
+  const first = await started({ files: { ...files }, device });
+  first.index.dispose();
+  const run = syncSetup({ files, device });
+  await run.sync.start();
+  await settle();
+  assert.deepEqual(reasons(run), ['load']);
+  assert.deepEqual([run.reader.reads, run.embedder.loads, run.embedder.batches], [[], 0, []]);
+  assert.equal(run.line('Index build started').level, 'info');
+  assert.equal(run.line('Index build finished').level, 'debug');
+});
+
+test('model missing at start: the index is loaded, no run, no notice', async () => {
+  const device = disk();
+  const files = notes(3);
+  const first = await started({ files: { ...files }, device });
+  first.index.dispose();
+  const run = syncSetup({ files, device, ready: false });
+  await run.sync.start();
+  await settle();
+  assert.equal(run.store.counts().notes, 3);
+  assert.deepEqual(reasons(run), []);
+  assert.equal(run.statuses.some((status) => status.running?.notice), false);
+  assert.equal(run.timers.pendingCount, 0, 'no reconcile timer without the model');
+});
+
+test('the model downloaded later starts one reconcile', async () => {
+  const run = syncSetup({ files: notes(3), ready: false });
+  await run.sync.start();
+  await settle();
+  run.entries.length = 0;
+  run.model.change(true);
+  await settle();
+  assert.deepEqual(reasons(run), ['model-ready']);
+  assert.equal(run.store.counts().notes, 3);
+});
+
+test('a scope change starts one reconcile 2 s after the last change; the removed rule brings notes back', async () => {
+  const run = await started({ files: { 'Projekte/a.md': 'a', 'b.md': 'b' } });
+  await run.exclude('folder: Projekte');
+  assert.deepEqual(run.store.paths(), ['b.md']);
+  await run.advance(1000);
+  await run.exclude('');
+  await run.advance(1999);
+  assert.deepEqual(reasons(run), []);
+  await run.advance(1);
+  assert.deepEqual(reasons(run), ['scope-change']);
+  assert.deepEqual(run.store.paths().sort(), ['Projekte/a.md', 'b.md']);
+});
+
+test('a scope change during a build cancels it and starts a reconcile', async () => {
+  const run = await started({ files: { 'a.md': sectioned(20), 'P/b.md': 'b' } });
+  run.edit('a.md', sectioned(20).replaceAll('Text', 'Neuer Text'));
+  run.embedder.hold = true;
+  const build = run.index.build();
+  await settle();
+  await run.exclude('folder: P');
+  run.embedder.hold = false;
+  run.embedder.release();
+  assert.deepEqual(await build, { outcome: 'cancelled' });
+  await run.advance();
+  assert.deepEqual(reasons(run), ['user', 'scope-change']);
+  assert.deepEqual(run.store.paths(), ['a.md']);
+});
+
+// --- the reconcile (spec: "A reconcile catches what events missed") --------------------------------
+
+test('a change made while closed is read at start, and nothing else', async () => {
+  const device = disk();
+  const files = notes(3);
+  const first = await started({ files: { ...files }, device });
+  first.index.dispose();
+  files['N/01.md'] = 'Von der Synchronisierung geändert.';
+  const run = syncSetup({ files, device });
+  await run.sync.start();
+  await settle();
+  assert.deepEqual(run.reader.reads, ['N/01.md']);
+});
+
+test('a missed event is caught at the next tick, and ticks repeat', async () => {
+  const run = await started({ files: notes(2), intervalMs: 60_000 });
+  assert.equal(run.timers.pendingCount, 1);
+  run.put('N/00.md', 'Ohne Ereignis geändert.');
+  await run.advance(59_999);
+  assert.deepEqual(reasons(run), []);
+  await run.advance(1);
+  assert.deepEqual(reasons(run), ['interval']);
+  assert.deepEqual(run.reader.reads, ['N/00.md']);
+  await run.advance(60_000);
+  assert.deepEqual(reasons(run), ['interval', 'interval']);
+});
+
+test('the timer is logged when set and cleared, and cleared on dispose', async () => {
+  const run = syncSetup({ files: notes(1) });
+  await run.sync.start();
+  await settle();
+  assert.deepEqual(run.line('Index reconcile scheduled', 'debug').details, [{ minutes: 30 }]);
+  run.sync.dispose();
+  assert.deepEqual(run.line('Index reconcile timer cleared', 'debug').details, [{ minutes: 30 }]);
+  assert.equal(run.timers.pendingCount, 0);
+  assert.equal(run.events.listenerCount(), 0);
+});
+
+test('without the model the timer is cleared, and armed again when it is back', async () => {
+  const run = await started({ files: notes(1) });
+  run.model.change(false);
+  assert.equal(run.timers.pendingCount, 0);
+  run.model.change(true);
+  assert.equal(run.timers.pendingCount, 1);
+});
+
+// --- failed runs (spec: "A failed automatic run is not retried at once") ---------------------------
+
+test('a model that cannot load: the status fails, no notice, no new run until the next edit or tick', async () => {
+  const run = await started({ files: notes(2), intervalMs: 60_000 });
+  run.embedder.loadError = new Error('no memory');
+  run.edit('N/00.md', 'Ein anderer Satz.');
+  await run.advance();
+  assert.equal(run.index.status().state, 'error');
+  assert.equal(run.line('Index build failed', 'error').details[0].reason, 'events');
+  const loads = run.embedder.loads;
+  await run.advance(10_000);
+  assert.equal(run.embedder.loads, loads);
+  await run.advance(60_000);
+  assert.equal(run.embedder.loads, loads + 1);
+  assert.equal(run.statuses.some((status) => status.running?.notice), false);
+});
+
+test('a failing first build into an empty index: one notice flag, none later', async () => {
+  const run = syncSetup({ files: notes(2), intervalMs: 60_000 });
+  run.embedder.loadError = new Error('no memory');
+  await run.sync.start();
+  await settle();
+  assert.equal(run.statuses.some((status) => status.running?.notice), true);
+  run.statuses.length = 0;
+  run.edit('N/00.md', 'Ein anderer Satz.');
+  await run.advance();
+  await run.advance(60_000);
+  assert.ok(run.statuses.some((status) => status.state === 'indexing'));
+  assert.equal(run.statuses.some((status) => status.running?.notice), false);
+});
+
+test('a reconcile on its own logs its start with its reason at info and no note path', async () => {
+  const run = syncSetup({ files: notes(2) });
+  await run.sync.start();
+  await settle();
+  assert.deepEqual(reasons(run), ['load']);
+  assert.doesNotMatch(JSON.stringify(run.entries.filter((entry) => entry.level === 'info')), /N\/0/);
+});
