@@ -1,10 +1,17 @@
 // The "Index" group of the settings tab (section-index design D10): the status line, "Build index"
-// (the call-to-action, while no build runs) and "Cancel" (while one runs), the same on desktop and
-// mobile. No setting. The status line follows the index while the tab is shown.
+// (the call-to-action, while no build runs), "Cancel" (while one runs) and "Delete index on this
+// device" (warning style, with a dialog; index-store design D8), the same on desktop and mobile.
+// No setting. The status line follows the index while the tab is shown.
 
 import type { Setting, SettingGroupItem } from 'obsidian';
 import { vaultIndexTabGroup } from '../../core/vault-index/settings';
-import { MODEL_MISSING_MESSAGE, statusText } from '../../core/vault-index/status-message';
+import {
+  DELETE_INDEX_CONFIRMATION,
+  DELETE_INDEX_DESCRIPTION,
+  DELETE_INDEX_NAME,
+  MODEL_MISSING_MESSAGE,
+  statusText,
+} from '../../core/vault-index/status-message';
 import type { SettingsContext, SettingsGroup, TabView } from './context';
 
 /** The status row of the group instance that is rendered, so a status event can update its text. */
@@ -52,6 +59,20 @@ export const vaultIndexGroup: SettingsGroup = {
           });
         },
       },
+      {
+        name: DELETE_INDEX_NAME,
+        desc: DELETE_INDEX_DESCRIPTION,
+        render: (setting) => {
+          setting.addButton((button) => {
+            button
+              .setButtonText(DELETE_INDEX_NAME)
+              .setDestructive()
+              .onClick(() => {
+                void remove(context);
+              });
+          });
+        },
+      },
     ];
   },
 
@@ -68,4 +89,8 @@ export const vaultIndexGroup: SettingsGroup = {
 async function build(context: SettingsContext): Promise<void> {
   const result = await context.index.build();
   if (result.outcome === 'refused') context.notice(MODEL_MISSING_MESSAGE);
+}
+
+async function remove(context: SettingsContext): Promise<void> {
+  if (await context.confirm(DELETE_INDEX_CONFIRMATION)) await context.index.deleteIndex();
 }

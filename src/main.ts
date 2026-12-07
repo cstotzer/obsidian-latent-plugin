@@ -10,8 +10,10 @@ import { IdbModelStore } from './adapters/embedding/idb-model-store';
 import { NobleSha256Factory } from './adapters/embedding/sha256';
 import { WebDownloadLock } from './adapters/embedding/download-lock';
 import { WorkerEmbedder, type WorkerLike } from './adapters/embedding/worker-host';
+import { IdbIndexDatabases } from './adapters/index-db/idb-index-database';
 import { copyLog } from './adapters/obsidian/copy-log';
 import { ObsidianExcludedFiles } from './adapters/obsidian/excluded-files';
+import { ObsidianIndexId } from './adapters/obsidian/index-id';
 import { ObsidianNoteReader } from './adapters/obsidian/note-reader';
 import { ObsidianVaultNotes } from './adapters/obsidian/vault-notes';
 import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
@@ -34,7 +36,8 @@ import { ModelDownloads } from './core/embedding/downloads';
 import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
-import { ALREADY_BUILDING_MESSAGE, MODEL_MISSING_MESSAGE } from './core/vault-index/status-message';
+import { PersistentSectionStore, sortedNames } from './core/vault-index/persistent-store';
+import { ALREADY_BUILDING_MESSAGE, DELETE_INDEX_CONFIRMATION, MODEL_MISSING_MESSAGE } from './core/vault-index/status-message';
 import { MemorySectionStore } from './core/vault-index/store';
 import { VaultIndex } from './core/vault-index/vault-index';
 import type { DesktopLogging } from './adapters/desktop';
@@ -159,7 +162,7 @@ export default class LatentPlugin extends Plugin {
     // The one scope decision (index-scope); nothing is counted or read here beyond the settings.
     const vaultNotes = new ObsidianVaultNotes(this.app);
     const indexScope = this.createIndexScope(logger, store, vaultNotes);
-    // The vault index (section-index); nothing is read or embedded until the user starts a build.
+    // The vault index (section-index, index-store); no note is read or embedded until the user starts a build.
     const vaultIndex = this.createVaultIndex(logger, vaultNotes, indexScope, downloads);
     // One notice follows every build, whoever started it (the settings button or the command).
     this.buildNotice = new BuildNotice({ index: vaultIndex, open: (message) => new Notice(message, 0), timers });
@@ -210,6 +213,11 @@ export default class LatentPlugin extends Plugin {
     // 5. The command that tests the embedding model; the first download happens on the user's action only.
     this.registerEmbeddingTest(selfTest);
     this.registerBuildIndex(vaultIndex);
+    this.registerDeleteIndex(vaultIndex);
+    // The saved index is loaded in the background, once Obsidian's layout is ready.
+    this.app.workspace.onLayoutReady(() => {
+      void vaultIndex.load();
+    });
 
     // 6. Settings problems: one notice at load, and one for a problem found later.
     if (store.issue) new Notice(settingsIssueMessage(store.issue));
@@ -246,10 +254,25 @@ export default class LatentPlugin extends Plugin {
     return indexScope;
   }
 
-  /** The one vault index: in memory, over the note reader, the scope and the embedding worker (vault-index). */
+  /** The one vault index: kept on this device (ADR 0006), over the note reader, the scope and the embedding worker. */
   private createVaultIndex(logger: Logger, vault: ObsidianVaultNotes, scope: IndexScope, downloads: ModelDownloads): VaultIndex {
     const embedder = this.embedder;
     if (!embedder) throw new Error('The embedder is created first.');
+    const log = logger.forSource('vault-index');
+    const sha256 = new NobleSha256Factory();
+    const now = (): number => performance.now();
+    const date = (): Date => new Date();
+    const store = new PersistentSectionStore({
+      memory: new MemorySectionStore(DEFAULT_MODEL.id, DEFAULT_MODEL.dimensions),
+      databases: new IdbIndexDatabases({ log, storage: navigator.storage }),
+      ids: new ObsidianIndexId(this.app),
+      sha256,
+      entry: DEFAULT_MODEL,
+      properties: () => sortedNames(scope.properties().indexed),
+      now,
+      date,
+      log,
+    });
     const vaultIndex = new VaultIndex({
       reader: new ObsidianNoteReader({ app: this.app, register: (ref) => this.registerEvent(ref) }),
       vault,
@@ -259,15 +282,16 @@ export default class LatentPlugin extends Plugin {
           await downloads.refresh();
           return downloads.state().kind === 'ready';
         },
+        subscribe: (listener) => downloads.subscribe((state) => listener(state.kind === 'ready')),
       },
       entry: DEFAULT_MODEL,
       embedder,
-      store: new MemorySectionStore(DEFAULT_MODEL.id, DEFAULT_MODEL.dimensions),
-      sha256: new NobleSha256Factory(),
+      store,
+      sha256,
       timers,
-      now: () => performance.now(),
-      date: () => new Date(),
-      log: logger.forSource('vault-index'),
+      now,
+      date,
+      log,
     });
     this.vaultIndex = vaultIndex;
     return vaultIndex;
@@ -285,6 +309,19 @@ export default class LatentPlugin extends Plugin {
         }
         void vaultIndex.build().then((result) => {
           if (result.outcome === 'refused') new Notice(MODEL_MISSING_MESSAGE);
+        });
+      },
+    });
+  }
+
+  /** The command "Delete the index on this device" (vault-index), with the same dialog as the settings button. */
+  private registerDeleteIndex(vaultIndex: VaultIndex): void {
+    this.addCommand({
+      id: 'delete-index',
+      name: 'Delete the index on this device',
+      callback: () => {
+        void confirmInModal(this.app, DELETE_INDEX_CONFIRMATION).then((confirmed) => {
+          if (confirmed) void vaultIndex.deleteIndex();
         });
       },
     });

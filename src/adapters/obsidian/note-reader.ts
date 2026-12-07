@@ -3,13 +3,15 @@
 // a note. "Metadata ready" uses only documented names.
 
 import { TFile, getAllTags, parseFrontMatterAliases, type App, type EventRef } from 'obsidian';
-import type { NoteRead, NoteReader } from '../../core/ports/note-reader';
+import type { NoteRead, NoteReader, NoteStamp } from '../../core/ports/note-reader';
 
 export interface ObsidianNoteReaderDeps {
   readonly app: Pick<App, 'vault' | 'metadataCache' | 'workspace'>;
   /** Ties an event to the plugin's lifetime (`registerEvent`). */
   register(ref: EventRef): void;
 }
+
+const stampOf = (file: TFile): NoteStamp => ({ mtime: file.stat.mtime, size: file.stat.size });
 
 export class ObsidianNoteReader implements NoteReader {
   constructor(private readonly deps: ObsidianNoteReaderDeps) {}
@@ -38,18 +40,26 @@ export class ObsidianNoteReader implements NoteReader {
     };
   }
 
+  stamp(path: string): NoteStamp | null {
+    const file = this.deps.app.vault.getAbstractFileByPath(path);
+    return file instanceof TFile ? stampOf(file) : null;
+  }
+
   async read(path: string): Promise<NoteRead> {
     const { vault, metadataCache } = this.deps.app;
     const file = vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return { kind: 'missing' };
     const cache = metadataCache.getFileCache(file);
     if (!cache) return { kind: 'no-metadata' };
+    // Before the read: an edit during it gives a newer stamp and is read at the next build.
+    const stamp = stampOf(file);
     const text = await vault.cachedRead(file);
     const frontmatter = cache.frontmatter ?? null;
     return {
       kind: 'note',
       note: {
         path,
+        stamp,
         title: file.basename,
         aliases: parseFrontMatterAliases(frontmatter) ?? [],
         tags: getAllTags(cache) ?? [],

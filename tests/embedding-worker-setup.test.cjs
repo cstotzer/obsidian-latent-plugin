@@ -357,3 +357,38 @@ test('glueUrlMaker makes one URL, allows it through fetch once, and returns the 
   assert.deepEqual(allowed, ['blob:x/1']);
   assert.equal(made, 1);
 });
+
+test('the worker loads the pipeline with the dtype of the model entry (index-store D1)', async () => {
+  const calls = [];
+  const posted = [];
+  const scope = { postMessage: (message) => posted.push(message), onmessage: null };
+  globalThis.self = scope;
+  try {
+    loadSource('adapters/embedding/worker/index.ts', {
+      '@huggingface/transformers': {
+        env: {},
+        pipeline: async (task, id, options) => {
+          calls.push({ task, id, options });
+          return async () => ({ dims: [1, 384] });
+        },
+      },
+      '../idb-model-store': { IdbModelStore: class {} },
+      './setup': {
+        assertSimd: () => {},
+        configureRuntime: () => ({}),
+        decideThreads: () => ({ choice: { threads: 1, reason: 'one-core' }, info: {} }),
+        forwardConsole: () => {},
+        glueUrlMaker: () => () => '',
+        provideWasm: async () => {},
+        loadWithThreads: async (env, choice, post, run) => { await run(); return choice; },
+        failureMessage: (id, error) => ({ type: 'failed', id, error: String(error) }),
+      },
+    });
+    scope.onmessage({ data: { type: 'load', id: 1, model: { ...DEFAULT_MODEL, dtype: 'from-the-entry' }, wasm: {} } });
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls.map((call) => call.options), [{ dtype: 'from-the-entry', device: 'wasm' }]);
+    assert.equal(posted.at(-1).type, 'loaded');
+  } finally {
+    delete globalThis.self;
+  }
+});

@@ -41,7 +41,9 @@ For now you build the index by hand, on desktop and on phone: **Build index** in
 
 A build splits each note in scope into sections at its headings and embeds them on your device. What is embedded with each section: the note's title, aliases, tags, the heading path and the section's text, without comments and embedded files. A property is embedded only when its name is listed in **Indexed properties**. Notes that are not in scope are never read. When you change the scope, notes that left it are removed from the index at once; notes that entered it wait for the next build.
 
-In this version the index lives in memory: it is gone when Obsidian closes, it does not follow later edits until you build again, and nothing searches it yet.
+The index is kept on this device, in the app's own browser storage (IndexedDB), and loaded again when Obsidian starts. It is not synced and nothing of it is written to your vault or the plugin folder, so each device builds its own. Building again only does what is needed: a note whose file did not change is not read, and in a changed note only the changed sections are embedded. **Delete index on this device** (in the **Index** group, or the command **Latent: Delete the index on this device**) removes it; your notes and the embedding model are not touched. If you remove the embedding model, the index is kept, but semantic search is not available on that device until the model is back.
+
+In this version the index does not follow later edits until you build again, and nothing searches it yet.
 
 ## Network use and the embedding model
 

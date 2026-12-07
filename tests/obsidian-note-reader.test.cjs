@@ -9,7 +9,7 @@ const { ObsidianNoteReader } = loadSource('adapters/obsidian/note-reader.ts', { 
 const pos = (line, offset, endLine, endOffset) => ({ start: { line, col: 0, offset }, end: { line: endLine, col: 0, offset: endOffset } });
 
 function setup({ caches = {}, texts = {}, layoutReady = true } = {}) {
-  const files = Object.keys(texts).map((path) => Object.assign(new obsidianStub.TFile(path), { basename: path.replace(/^.*\//, '').replace(/\.md$/, '') }));
+  const files = Object.keys(texts).map((path) => Object.assign(new obsidianStub.TFile(path), { basename: path.replace(/^.*\//, '').replace(/\.md$/, ''), stat: { ctime: 1, mtime: 5000, size: texts[path].length } }));
   const listeners = [];
   const layout = [];
   const registered = [];
@@ -49,6 +49,7 @@ test('a note: title, aliases, tags, headings, blocks without yaml and heading, b
     kind: 'note',
     note: {
       path: 'F/n.md',
+      stamp: { mtime: 5000, size: 4 },
       title: 'n',
       aliases: ['A', 'B'],
       tags: ['#inline', '#fm'],
@@ -102,4 +103,21 @@ test('asked before the layout is ready, the listener also hears the layout', () 
   app.workspace.layoutReady = true;
   layout[0]();
   assert.equal(calls, 1);
+});
+
+test('the stamp comes from the file stat without a read; null for a missing file', () => {
+  const { reader, reads } = setup({ texts: { 'a.md': 'abc' } });
+  assert.deepEqual(reader.stamp('a.md'), { mtime: 5000, size: 3 });
+  assert.equal(reader.stamp('gone.md'), null);
+  assert.deepEqual(reads, []);
+});
+
+test('the content carries the stamp taken before the read', async () => {
+  const { reader, app } = setup({ caches: { 'a.md': {} }, texts: { 'a.md': 'abc' } });
+  const cachedRead = app.vault.cachedRead;
+  app.vault.cachedRead = async (file) => {
+    file.stat = { ctime: 1, mtime: 9999, size: 99 };
+    return cachedRead(file);
+  };
+  assert.deepEqual((await reader.read('a.md')).note.stamp, { mtime: 5000, size: 3 });
 });

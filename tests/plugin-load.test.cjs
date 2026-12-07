@@ -39,7 +39,7 @@ function fakeDesktopModule() {
 }
 
 /** Loads the plugin with a platform, vault files and an optional desktop module; returns it with the tab and notices. */
-async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirError = null, app: appOver = null } = {}) {
+async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirError = null, app: appOver = null, local = new Map() } = {}) {
   obsidianStub.Platform.isDesktopApp = Boolean(desktop) || desktopFails;
   obsidianStub.Notice.shown.length = 0;
   const fake = desktop ? fakeDesktopModule() : null;
@@ -56,7 +56,14 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
   const { default: LatentPlugin } = loadSource('main.ts', mocks);
   const adapter = memoryAdapter({ files });
-  const app = { vault: { adapter, getName: () => 'Notes', getMarkdownFiles: () => [], ...appOver?.vault }, metadataCache: appOver?.metadataCache };
+  const layoutReady = [];
+  const app = {
+    vault: { adapter, getName: () => 'Notes', getMarkdownFiles: () => [], ...appOver?.vault },
+    metadataCache: appOver?.metadataCache,
+    workspace: { onLayoutReady: (callback) => layoutReady.push(callback) },
+    loadLocalStorage: (key) => local.get(key) ?? null,
+    saveLocalStorage: (key, value) => (value === null ? local.delete(key) : local.set(key, value)),
+  };
   const plugin = new LatentPlugin(app, manifest);
   const saved = [];
   plugin.saveData = async (data) => { saved.push(structuredClone(data)); adapter.files[DATA] = JSON.stringify(data); };
@@ -66,7 +73,8 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   plugin.addCommand = (command) => commands.push(command);
   if (mkdirError) adapter.fail.mkdir = mkdirError;
   await plugin.onload();
-  return { plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
+  const ready = () => { for (const callback of layoutReady.splice(0)) callback(); };
+  return { app, ready, layoutReady, plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
 }
 
 test.afterEach(() => { delete globalThis.window; obsidianStub.Platform.isDesktopApp = true; });
@@ -227,6 +235,7 @@ for (const desktop of [true, false]) {
       assert.deepEqual(commands.map((c) => [c.id, c.name]), [
         ['test-embedding-model', 'Test the embedding model'],
         ['build-index', 'Build the index'],
+        ['delete-index', 'Delete the index on this device'],
       ]);
       assert.equal(typeof commands[0].callback, 'function');
       assert.deepEqual(created, [], 'no worker at load');
@@ -480,4 +489,53 @@ test('the command without the model says where to get it; during a build it says
   } finally {
     delete globalThis.indexedDB;
   }
+});
+
+// --- index-store ------------------------------------------------------------------------------------
+
+test('the saved index is loaded only after layout ready; nothing is read or embedded', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  const created = countWorkers();
+  const reads = [];
+  try {
+    const { plugin, ready, layoutReady, notices } = await loadPlugin({
+      local: new Map([['latent-index-id', 'abc']]),
+      app: { vault: { getMarkdownFiles: () => { reads.push('list'); return []; }, cachedRead: async () => { reads.push('read'); return ''; } } },
+    });
+    await settle();
+    assert.equal(layoutReady.length, 1);
+    assert.deepEqual(await indexedDB.databases(), [], 'nothing is opened before layout ready');
+    // Layout ready starts the load on its own; the plugin does not wait for it.
+    ready();
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual((await indexedDB.databases()).map((d) => d.name), ['latent-index-abc']);
+    assert.equal(plugin.vaultIndex.status().state, 'idle');
+    assert.deepEqual([reads, created, notices], [[], [], []]);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.Worker;
+    delete globalThis.indexedDB;
+  }
+});
+
+test('the command "Delete the index on this device" asks in the dialog and deletes only when confirmed', async () => {
+  const { plugin, commands } = await loadPlugin({});
+  let deleted = 0;
+  plugin.vaultIndex.deleteIndex = async () => { deleted++; };
+  const command = commands.find((c) => c.id === 'delete-index');
+  for (const [label, expected] of [['Cancel', 0], ['Delete', 1]]) {
+    obsidianStub.Modal.opened.length = 0;
+    command.callback();
+    const [modal] = obsidianStub.Modal.opened;
+    assert.equal(modal.title, 'Delete the index on this device?');
+    assert.deepEqual(modal.buttons.map((b) => [b.text, b.style]), [['Delete', 'destructive'], ['Cancel', 'default']]);
+    modal.buttons.find((b) => b.text === label).click();
+    await settle();
+    assert.equal(deleted, expected, label);
+  }
+  plugin.onunload();
+  await plugin.diagnostics.close();
 });

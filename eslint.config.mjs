@@ -30,6 +30,7 @@ const message = {
   transformers: '@huggingface/transformers is used only in src/adapters/embedding/worker/ (ADR 0001, ADR 0003).',
   onnxruntime: 'onnxruntime-web is used only in src/adapters/embedding/worker/ (ADR 0003).',
   obsidianEmbedding: 'src/adapters/embedding/ must not import obsidian (ADR 0003): the worker cannot, and the host gets what it needs through ports wired in main.ts.',
+  obsidianIndexDb: 'src/adapters/index-db/ must not import obsidian (ADR 0006): it only stores the index in IndexedDB; the vault id comes through a port wired in main.ts.',
   mcp: '@modelcontextprotocol/sdk is used only in src/adapters/desktop/ (ADR 0001).',
   codemirror: '@codemirror/* is not available in this layer (ADR 0001).',
 };
@@ -40,6 +41,7 @@ const ban = {
   node: nodeBuiltins.map((name) => ({ name, message: message.node })),
   electron: [{ name: 'electron', message: message.electron }],
   obsidianEmbedding: [{ name: 'obsidian', message: message.obsidianEmbedding }],
+  obsidianIndexDb: [{ name: 'obsidian', message: message.obsidianIndexDb }],
   transformers: [{ name: '@huggingface/transformers', message: message.transformers }],
   onnxruntime: ['onnxruntime-web', 'onnxruntime-common', 'onnxruntime-node'].map((name) => ({ name, message: message.onnxruntime })),
   mcp: [{ name: '@modelcontextprotocol/sdk', message: message.mcp }],
@@ -143,6 +145,11 @@ export default defineConfig([
     // The worker's code is the one place the runtime libraries are imported (ADR 0003).
     files: ['src/adapters/embedding/worker/**/*.ts'],
     rules: { '@typescript-eslint/no-restricted-imports': restrict('obsidianEmbedding', 'node', 'electron', 'mcp') },
+  },
+  {
+    // The saved index's database (ADR 0006): no obsidian, so it runs on fake-indexeddb alone.
+    files: ['src/adapters/index-db/**/*.ts'],
+    rules: { '@typescript-eslint/no-restricted-imports': restrict('obsidianIndexDb', 'node', 'electron', 'transformers', 'onnxruntime', 'mcp') },
   },
   {
     // The desktop adapter loads Node built-ins and electron, so the Node rule of the

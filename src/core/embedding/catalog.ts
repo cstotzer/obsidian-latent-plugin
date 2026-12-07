@@ -25,6 +25,10 @@ export interface ModelEntry {
   readonly id: string;
   /** The model's name as transformers.js knows it (also the cache path prefix). */
   readonly label: string;
+  /** The upstream commit the model files are pinned to. */
+  readonly revision: string;
+  /** The quantization the worker loads; with `revision` part of the saved index's model fingerprint. */
+  readonly dtype: 'q8';
   readonly dimensions: number;
   readonly maxTokens: number;
   readonly pooling: 'cls';
@@ -54,6 +58,8 @@ function modelFile(id: string, filePath: string, size: number, sha256: string): 
 export const DEFAULT_MODEL: ModelEntry = {
   id: MODEL_ID,
   label: 'granite-embedding-97m-multilingual-r2 (int8)',
+  revision: MODEL_COMMIT,
+  dtype: 'q8',
   dimensions: 384,
   maxTokens: 512,
   pooling: 'cls',

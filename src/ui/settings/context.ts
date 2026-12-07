@@ -77,6 +77,8 @@ export interface IndexActions {
   subscribe(listener: (status: IndexStatus) => void): () => void;
   build(): Promise<BuildResult>;
   cancel(): void;
+  /** Deletes the index on this device (index-store design D8). */
+  deleteIndex(): Promise<void>;
   /** Counts the notes in scope that are not indexed. */
   refreshNotIndexed(): void;
 }

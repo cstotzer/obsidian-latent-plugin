@@ -88,3 +88,36 @@ test('a note with no section is stored, counted as a note, and removable', () =>
   assert.equal(target.removeNote('empty.md'), true);
   assert.deepEqual(target.counts(), { notes: 0, sections: 0 });
 });
+
+test('the stamp is kept with the note, replaced, removed with it and cleared', () => {
+  const target = store();
+  const vectors = new Float32Array(DIM);
+  target.putNote('a.md', [section('a.md', 0)], vectors, { mtime: 1, size: 2 });
+  assert.deepEqual(target.stampOf('a.md'), { mtime: 1, size: 2 });
+  target.putNote('a.md', [section('a.md', 0)], vectors, { mtime: 3, size: 4 });
+  assert.deepEqual(target.stampOf('a.md'), { mtime: 3, size: 4 });
+  target.putNote('a.md', [section('a.md', 0)], vectors, null);
+  assert.equal(target.stampOf('a.md'), null);
+  target.putNote('a.md', [section('a.md', 0)], vectors, { mtime: 5, size: 6 });
+  target.removeNote('a.md');
+  assert.equal(target.stampOf('a.md'), null);
+  target.putNote('b.md', [], new Float32Array(0), { mtime: 7, size: 8 });
+  target.clear();
+  assert.equal(target.stampOf('b.md'), null);
+});
+
+test('after reserve, puts up to that size do not grow the array; the contents are equal', () => {
+  const target = store();
+  put(target, 'first.md', 2, 1);
+  target.reserve(3000);
+  const buffers = new Set();
+  const seen = () => target.forEach((_, vector) => buffers.add(vector.buffer));
+  seen();
+  for (let n = 0; n < 2998; n++) put(target, `${n}.md`, 1, n + 10);
+  seen();
+  assert.equal(buffers.size, 1);
+  assert.equal([...buffers][0].byteLength, 3000 * DIM * 4);
+  assert.deepEqual(target.counts(), { notes: 2999, sections: 3000 });
+  const all = rows(target);
+  assert.deepEqual([all['first.md-0'], all['first.md-1'], all['2997.md-0']], [1, 2, 3007]);
+});

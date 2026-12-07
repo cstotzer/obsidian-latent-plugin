@@ -1,7 +1,7 @@
 // Proves the layer rules of ADR 0001 in eslint.config.mjs fire (and only fire) where
 // docs/architecture.md says they must. ESLint runs through its Node API with the repo's config
 // on tests/fixtures/architecture/, which mirrors src/core, src/api, src/ui,
-// src/adapters/{obsidian,embedding,desktop}, src/main.ts, a stray src/*.ts and
+// src/adapters/{obsidian,embedding,index-db,desktop}, src/main.ts, a stray src/*.ts and
 // packages/obsidian-latent/src. Paths are built with node:path and compared as relative,
 // forward-slash paths, so the test runs the same on Windows, macOS and Linux.
 const { test, before } = require('node:test');
@@ -180,6 +180,30 @@ const FILES = {
     forbidden: [],
     allowed: [
       "export const sibling = 1;",
+    ],
+  },
+  'src/adapters/index-db/forbidden.ts': {
+    forbidden: [
+      "import { Plugin } from 'obsidian';",
+      "import { readFile } from 'node:fs';",
+      "import { createServer } from 'http';",
+      "import { BrowserWindow } from 'electron';",
+      "import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';",
+      "import { pipeline } from '@huggingface/transformers';",
+      "import * as ort from 'onnxruntime-web';",
+      "import { thing } from '../obsidian/allowed';",
+      "import { view } from '../../ui/allowed';",
+      "import { handle } from '../../api/allowed';",
+      "import { main } from '../../main';",
+    ],
+    allowed: [],
+  },
+  'src/adapters/index-db/allowed.ts': {
+    forbidden: [],
+    allowed: [
+      "import { openDB } from 'idb';",
+      "import { value } from '../../core/allowed';",
+      "export const database = [openDB, value];",
     ],
   },
   'src/adapters/embedding/forbidden.ts': {
