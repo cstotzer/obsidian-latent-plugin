@@ -2,109 +2,20 @@
 // design D8 to D11): a real IndexScope over fake ports, a fake reader and a fake embedder.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { IDBFactory } = require('fake-indexeddb');
 const { loadSource } = require('./helpers/load-source.cjs');
-const { storeWith } = require('./helpers/settings-store.cjs');
-const { recordingLog } = require('./helpers/recording-log.cjs');
-const { fakeVaultNotes } = require('./helpers/fake-vault-notes.cjs');
-const { fakeExcludedFiles } = require('./helpers/fake-excluded-files.cjs');
-const { fakeNoteReader } = require('./helpers/fake-note-reader.cjs');
-const { fakeTimers } = require('./helpers/fake-timers.cjs');
-const { noteContent, fixtureText } = require('./helpers/note-cache.cjs');
+const { fixtureText } = require('./helpers/note-cache.cjs');
+const { setup, disk, notes, sectioned, settle } = require('./helpers/index-setup.cjs');
 
-const { VaultIndex, METADATA_WAIT_MS, BATCH_SIZE } = loadSource('core/vault-index/vault-index.ts');
-const { MemorySectionStore } = loadSource('core/vault-index/store.ts');
+const { METADATA_WAIT_MS, BATCH_SIZE } = loadSource('core/vault-index/vault-index.ts');
+const { CHUNKER_VERSION } = loadSource('core/vault-index/parts.ts');
 const { statusText } = loadSource('core/vault-index/status-message.ts');
-const { IndexScope } = loadSource('core/index-scope/scope.ts');
-const { parseRuleLines } = loadSource('core/index-scope/rules.ts');
 const { DEFAULT_MODEL } = loadSource('core/embedding/catalog.ts');
 const { redactValue } = loadSource('core/diagnostics/redact.ts');
-const { NobleSha256Factory } = loadSource('adapters/embedding/sha256.ts');
 
-const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
-
-/** Unit vectors that depend on the text; `tokens(text)` is settable; `hold` stops batches until released. */
-function fakeEmbedder() {
-  const embedder = {
-    loads: 0,
-    batches: [],
-    failures: 0,
-    loadError: null,
-    hold: false,
-    held: [],
-    tokens: () => 100,
-    async load() {
-      embedder.loads++;
-      if (embedder.loadError) throw embedder.loadError;
-      return { ms: 1, dimensions: 384 };
-    },
-    async embed(texts) {
-      embedder.batches.push(texts);
-      if (embedder.hold) await new Promise((resolve) => embedder.held.push(resolve));
-      if (embedder.failures > 0) {
-        embedder.failures--;
-        throw Object.assign(new Error(`could not embed ${texts[0]}`), { name: 'EmbeddingCrashed' });
-      }
-      const vectors = texts.map((text) => {
-        const vector = new Float32Array(384);
-        vector[text.length % 384] = 1;
-        return vector;
-      });
-      return { vectors, tokens: texts.map(embedder.tokens), ms: 1 };
-    },
-    release() {
-      for (const resolve of embedder.held.splice(0)) resolve();
-    },
-  };
-  return embedder;
-}
-
-function setup({ files = {}, unread = [], excludeRules = '', ready = true } = {}) {
-  const settings = storeWith(excludeRules ? { excludeRules: parseRuleLines(excludeRules).lines } : null);
-  const vault = fakeVaultNotes(
-    Object.keys(files).map((path) => (unread.includes(path) ? { path, unread: true } : { path, ...noteContent(path, files[path]) })),
-  );
-  const scope = new IndexScope({
-    settings: { get: () => settings.get('indexScope'), subscribe: (listener) => settings.subscribe('indexScope', listener) },
-    vault,
-    excluded: fakeExcludedFiles(),
-    log: recordingLog().log,
-    now: () => 0,
-  });
-  const reader = fakeNoteReader(files);
-  const embedder = fakeEmbedder();
-  const store = new MemorySectionStore(DEFAULT_MODEL.id, DEFAULT_MODEL.dimensions);
-  const timers = fakeTimers();
-  const { log, entries } = recordingLog();
-  const model = { ready, checks: 0, isReady: async () => { model.checks++; return model.ready; } };
-  let clock = 0;
-  const index = new VaultIndex({
-    reader,
-    vault,
-    scope,
-    model,
-    entry: DEFAULT_MODEL,
-    embedder,
-    store,
-    sha256: new NobleSha256Factory(),
-    timers,
-    now: () => (clock += 100),
-    date: () => new Date('2026-12-07T11:42:00Z'),
-    log,
-  });
-  const statuses = [];
-  index.subscribe((status) => statuses.push(status));
-  const exclude = (text) => settings.update('indexScope', (value) => { value.excludeRules = parseRuleLines(text).lines; });
-  const indexProperties = (names) => settings.update('indexScope', (value) => { value.indexedProperties = names; });
-  const lines = (level) => entries.filter((entry) => entry.level === level).map((entry) => entry.message);
-  const line = (message) => entries.find((entry) => entry.message === message);
-  return { index, reader, vault, scope, embedder, store, timers, model, entries, statuses, exclude, indexProperties, lines, line };
-}
-
-/** `count` one-section notes under `folder`. */
-const notes = (count, folder = 'N') =>
-  Object.fromEntries(Array.from({ length: count }, (_, i) => [`${folder}/${String(i).padStart(2, '0')}.md`, `Satz ${folder} ${i}.`]));
-/** A note with `count` sections, so with `count` texts to embed. */
-const sectioned = (count) => Array.from({ length: count }, (_, i) => `# H${i}\n\nText ${i}.`).join('\n\n');
+test.beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+});
 
 // --- scope before read -------------------------------------------------------------------------
 
@@ -140,7 +51,8 @@ test('a second build joins the running one', async () => {
 test('without the model a build is refused: nothing read, nothing loaded, status unchanged', async () => {
   const { index, reader, embedder, statuses, line } = setup({ files: notes(3), ready: false });
   assert.deepEqual(await index.build(), { outcome: 'refused', reason: 'model-missing' });
-  assert.deepEqual([reader.reads, embedder.loads, statuses], [[], 0, []]);
+  assert.deepEqual([reader.reads, embedder.loads], [[], 0]);
+  assert.deepEqual(statuses.map((status) => [status.state, status.modelMissing]), [['idle', true]]);
   assert.deepEqual(line('Index build refused'), { level: 'info', message: 'Index build refused', details: [{ reason: 'model-missing' }] });
 });
 
@@ -187,7 +99,8 @@ test('the status goes from not built to ready, with progress from 0 of 40 to 40 
   assert.deepEqual(last.counts, { notes: 40, sections: 40 });
   assert.equal(last.notIndexed, 0);
   assert.equal(last.updatedAt, '2026-12-07T11:42:00.000Z');
-  assert.match(statusText(last), /^Ready: 40 notes, 40 sections\. Updated .+\.$/);
+  assert.equal(last.bytes, 40 * 1536);
+  assert.match(statusText(last), /^Ready: 40 notes, 40 sections, 61 KB in memory\. Updated .+\.$/);
 });
 
 test('batches hold 16 texts; a frontmatter-only note is stored with no sections', async () => {
@@ -249,7 +162,7 @@ test('cancel keeps completed notes, drops a note with parts in two batches, and 
   const status = index.status();
   assert.equal(status.state, 'ready');
   assert.deepEqual([status.lastRun.outcome, status.lastRun.by], ['cancelled', 'user']);
-  assert.match(statusText(status), /^Cancelled after 1 of 3 notes\. In the index: 1 note, 10 sections\./);
+  assert.match(statusText(status), /^Cancelled after 1 of 3 notes\. In the index: 1 note, 10 sections, 15 KB in memory\./);
   assert.deepEqual(line('Index build cancelled').details, [{ by: 'user', done: 1, total: 3 }]);
 });
 
@@ -405,8 +318,9 @@ test('a note that leaves scope without an event is dropped before it is stored a
 });
 
 test('a change of the indexed properties cancels a build and removes nothing', async () => {
-  const { index, embedder, store, indexProperties, lines } = setup({ files: notes(20) });
+  const { index, reader, embedder, store, indexProperties, lines } = setup({ files: notes(20) });
   await index.build();
+  for (const path of store.paths()) reader.files[path] += ' Neu.';
   embedder.hold = true;
   const build = index.build();
   await settle();
@@ -456,6 +370,9 @@ test('the start and finish lines carry counts only', async () => {
   assert.deepEqual(counts, {
     notes: 2,
     sections: 2,
+    unchanged: 0,
+    reused: 0,
+    bytes: 2 * 1536,
     skipped: { pending: 0, noMetadata: 0, missing: 0 },
     failed: 0,
     cut: 0,
@@ -466,18 +383,214 @@ test('the start and finish lines carry counts only', async () => {
 
 test('at debug no line holds an excluded or pending path or any note text; failed paths are debug only', async () => {
   const body = fixtureText('de-en.md');
-  const { index, reader, embedder, entries } = setup({
+  const options = {
     files: { 'a.md': body, 'kaputt.md': body, 'Privat/geheim.md': body, 'ungelesen.md': body },
     unread: ['ungelesen.md'],
     excludeRules: 'folder: Privat\ntag: #hr',
-  });
-  reader.reject.add('kaputt.md');
-  embedder.tokens = () => 512;
-  await index.build();
+    device: disk(),
+  };
+  const first = setup(options);
+  first.reader.reject.add('kaputt.md');
+  first.embedder.tokens = () => 512;
+  await first.index.build();
+  first.index.dispose();
+  const restarted = setup(options);
+  await restarted.index.load();
+  restarted.device.failWrite = 'quota';
+  await restarted.exclude('folder: Privat\nglob: a.md\ntag: #hr');
+  await settle();
+  restarted.device.failWrite = null;
+  await restarted.index.deleteIndex();
+  const entries = [...first.entries, ...restarted.entries, ...options.device.log.entries];
+  for (const message of ['Index saved', 'Index loaded', 'The index could not be saved', 'Index deleted on this device']) {
+    assert.ok(entries.some((e) => e.message === message), message);
+  }
+  // The scope's own line about a note that left scope names no note either.
+  for (const e of [...restarted.entries]) assert.doesNotMatch(JSON.stringify(e), /a\.md|kaputt/);
   const raw = JSON.stringify(entries);
   assert.doesNotMatch(raw, /Privat|geheim|ungelesen/);
   for (const sentence of ['Offene Formate', 'transaction log', 'Zweite Notiz', 'def transform_', 'Lakehouse-Muster']) {
     assert.equal(raw.includes(sentence), false, sentence);
   }
   assert.doesNotMatch(JSON.stringify(entries.filter((entry) => entry.level !== 'debug')), /a\.md|kaputt/);
+});
+
+// --- the incremental build ----------------------------------------------------------------------
+
+test('a second build reads and embeds nothing and counts every note as unchanged', async () => {
+  const { index, reader, embedder } = setup({ files: notes(5) });
+  await index.build();
+  const updatedAt = index.status().updatedAt;
+  reader.reads.length = 0;
+  embedder.batches.length = 0;
+  assert.deepEqual(await index.build(), { outcome: 'finished' });
+  assert.deepEqual([reader.reads, embedder.batches], [[], []]);
+  const run = index.status().lastRun;
+  assert.deepEqual([run.unchanged, run.notes, run.sections, run.reused, run.done, run.total], [5, 0, 0, 0, 5, 5]);
+  assert.equal(index.status().updatedAt, updatedAt);
+  assert.match(statusText(index.status()), /Last build: 5 unchanged\./);
+});
+
+test('unchanged but excluded: a stored note that left scope is removed and not read', async () => {
+  const device = disk();
+  const files = { 'Privat/a.md': 'geheim', 'b.md': 'b' };
+  await setup({ files, device }).index.build();
+  const restarted = setup({ files, device, excludeRules: 'folder: Privat' });
+  await restarted.index.build();
+  assert.deepEqual(restarted.store.paths(), ['b.md']);
+  assert.deepEqual(restarted.reader.reads, ['b.md']);
+});
+
+test('one edited section of five: one text embedded, four vectors reused', async () => {
+  const files = { 'a.md': sectioned(5) };
+  const { index, reader, embedder, store, line, entries } = setup({ files });
+  await index.build();
+  const before = Array.from(store.vectorsOf('a.md'));
+  embedder.batches.length = 0;
+  entries.length = 0;
+  reader.files['a.md'] = reader.files['a.md'].replace('Text 2.', 'Text 2, neu geschrieben.');
+  await index.build();
+  assert.equal(embedder.texts().length, 1);
+  assert.match(embedder.texts()[0], /neu geschrieben/);
+  const run = index.status().lastRun;
+  assert.deepEqual([run.notes, run.sections, run.reused], [1, 5, 4]);
+  const after = Array.from(store.vectorsOf('a.md'));
+  for (const row of [0, 1, 3, 4]) assert.deepEqual(after.slice(row * 384, (row + 1) * 384), before.slice(row * 384, (row + 1) * 384));
+  assert.notDeepEqual(after.slice(2 * 384, 3 * 384), before.slice(2 * 384, 3 * 384));
+  assert.deepEqual([line('Index build finished').details[0].reused, line('Index build finished').details[0].bytes], [4, 5 * 1536]);
+  assert.match(statusText(index.status()), /Last build: 4 sections reused\./);
+});
+
+test('another chunker version: every note is read and only new texts are embedded', async () => {
+  const device = disk();
+  const files = notes(4);
+  await setup({ files, device }).index.build();
+  await device.tamper((manifest, records) => ({ manifest: { ...manifest, chunker: CHUNKER_VERSION - 1 }, records }));
+  const restarted = setup({ files, device });
+  await restarted.index.load();
+  assert.deepEqual(restarted.line('The index will be re-split at the next build'), {
+    level: 'info', message: 'The index will be re-split at the next build', details: [{ reason: 'chunker' }],
+  });
+  await restarted.index.build();
+  assert.equal(restarted.reader.reads.length, 4);
+  assert.equal(restarted.embedder.batches.length, 0);
+  assert.equal(restarted.index.status().lastRun.reused, 4);
+  assert.equal((await device.saved()).manifest.chunker, CHUNKER_VERSION);
+});
+
+test('a change of the indexed properties in the session re-splits; only notes with the property are embedded', async () => {
+  const device = disk();
+  const files = { 'a.md': '---\nsummary: Kurz\n---\n\nText a.', 'b.md': 'Text b.' };
+  const { index, reader, embedder, indexProperties } = setup({ files, device });
+  await index.build();
+  await indexProperties(['Summary']);
+  reader.reads.length = 0;
+  embedder.batches.length = 0;
+  await index.build();
+  assert.deepEqual(reader.reads, ['a.md', 'b.md']);
+  assert.equal(embedder.texts().length, 1);
+  assert.match(embedder.texts()[0], /summary: Kurz/);
+  assert.deepEqual((await device.saved()).manifest.properties, ['summary']);
+});
+
+test('a cancelled re-split keeps the old values, and is still pending after a restart', async () => {
+  const device = disk();
+  const files = notes(20);
+  const { index, reader, store, indexProperties } = setup({ files, device });
+  await index.build();
+  await indexProperties(['status']);
+  reader.reads.length = 0;
+  const original = reader.read;
+  reader.read = async (path) => {
+    if (reader.reads.length === 4) index.cancel();
+    return original(path);
+  };
+  assert.deepEqual(await index.build(), { outcome: 'cancelled' });
+  assert.equal(reader.reads.length, 5);
+  assert.deepEqual(store.builtWith.properties, []);
+  index.dispose();
+  const restarted = setup({ files, device, indexedProperties: ['status'] });
+  await restarted.index.load();
+  assert.deepEqual(restarted.line('The index will be re-split at the next build').details, [{ reason: 'properties' }]);
+});
+
+test('a note a finished re-split could not split again is read at the next build', async () => {
+  const device = disk();
+  const files = notes(3);
+  const { index, reader, store, indexProperties } = setup({ files, device });
+  await index.build();
+  await indexProperties(['status']);
+  reader.reject.add('N/01.md');
+  await index.build();
+  assert.deepEqual(store.builtWith.properties, ['status']);
+  assert.equal(store.hasNote('N/01.md'), true);
+  reader.reject.clear();
+  reader.reads.length = 0;
+  await index.build();
+  assert.deepEqual(reader.reads, ['N/01.md']);
+});
+
+/** A first build into an empty store, cancelled after the first batch of 16 notes. */
+async function cancelledFirstBuild() {
+  const device = disk();
+  const files = notes(20);
+  const first = setup({ files, device });
+  const original = first.embedder.embed;
+  first.embedder.embed = async (texts) => {
+    const result = await original(texts);
+    first.index.cancel();
+    return result;
+  };
+  assert.deepEqual(await first.index.build(), { outcome: 'cancelled' });
+  first.embedder.embed = original;
+  assert.equal(first.store.counts().notes, 16);
+  return { device, files, first };
+}
+
+test('cancelled first build, then a restart: no re-split planned, stored notes are skipped', async () => {
+  const { device, files } = await cancelledFirstBuild();
+  const restarted = setup({ files, device });
+  await restarted.index.load();
+  assert.equal(restarted.line('The index will be re-split at the next build'), undefined);
+  await restarted.index.build();
+  assert.equal(restarted.reader.reads.length, 4);
+  assert.equal(restarted.index.status().lastRun.unchanged, 16);
+});
+
+test('cancelled first build, then a build in the same session: stored notes are skipped, no re-split', async () => {
+  const { first } = await cancelledFirstBuild();
+  first.reader.reads.length = 0;
+  await first.index.build();
+  assert.equal(first.reader.reads.length, 4);
+  assert.equal(first.index.status().lastRun.unchanged, 16);
+});
+
+test('cancelled first build, then another indexed property: the next build re-splits', async () => {
+  const { first } = await cancelledFirstBuild();
+  await first.indexProperties(['status']);
+  first.reader.reads.length = 0;
+  first.embedder.batches.length = 0;
+  await first.index.build();
+  assert.equal(first.reader.reads.length, 20);
+  assert.equal(first.embedder.texts().length, 4);
+  assert.equal(first.index.status().lastRun.unchanged, 0);
+});
+
+test('a build during the load waits for it and skips what the load brought back', async () => {
+  const device = disk();
+  const files = notes(3);
+  await setup({ files, device }).index.build();
+  const restarted = setup({ files, device });
+  restarted.reader.ready = false;
+  const load = restarted.index.load();
+  const build = restarted.index.build();
+  await settle();
+  assert.equal(restarted.index.status().state, 'loading');
+  assert.deepEqual([restarted.reader.reads, restarted.embedder.loads], [[], 0]);
+  restarted.reader.ready = true;
+  restarted.reader.resolve();
+  await load;
+  assert.deepEqual(await build, { outcome: 'finished' });
+  assert.deepEqual(restarted.reader.reads, []);
+  assert.equal(restarted.index.status().lastRun.unchanged, 3);
 });

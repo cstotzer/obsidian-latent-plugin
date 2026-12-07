@@ -9,7 +9,7 @@ const { vaultIndexGroup } = loadSource('ui/settings/vault-index-group.ts');
 const { statusText } = loadSource('core/vault-index/status-message.ts');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const IDLE = { state: 'idle', counts: { notes: 0, sections: 0 }, notIndexed: null };
+const IDLE = { state: 'idle', counts: { notes: 0, sections: 0 }, notIndexed: null, bytes: 0, modelMissing: false, unsaved: false };
 const run = (over) => ({
   outcome: 'cancelled',
   by: 'user',
@@ -17,6 +17,8 @@ const run = (over) => ({
   total: 214,
   notes: 42,
   sections: 80,
+  unchanged: 0,
+  reused: 0,
   skipped: { pending: 0, noMetadata: 0, missing: 0 },
   failed: 0,
   cut: 0,
@@ -25,7 +27,8 @@ const run = (over) => ({
   ...over,
 });
 
-function fakeContext({ isDesktop = true, outcome = 'finished' } = {}) {
+function fakeContext({ isDesktop = true, outcome = 'finished', confirmed = true } = {}) {
+  const asked = [];
   const listeners = new Set();
   const calls = [];
   const notices = [];
@@ -34,6 +37,8 @@ function fakeContext({ isDesktop = true, outcome = 'finished' } = {}) {
     isDesktop,
     calls,
     notices,
+    asked,
+    confirm: async (request) => { asked.push(request); return confirmed; },
     notice: (message) => notices.push(message),
     set(next) {
       status = { ...status, ...next };
@@ -45,6 +50,7 @@ function fakeContext({ isDesktop = true, outcome = 'finished' } = {}) {
       subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       build: async () => { calls.push('build'); return outcome === 'refused' ? { outcome, reason: 'model-missing' } : { outcome }; },
       cancel: () => calls.push('cancel'),
+      deleteIndex: async () => calls.push('delete'),
       refreshNotIndexed: () => {
         calls.push('refresh');
         status = { ...status, notIndexed: 214 };
@@ -62,14 +68,16 @@ const render = (items, name) => {
   return setting;
 };
 
-test('the rows are Status, Build index and Cancel, the same on mobile, with no setting', () => {
+test('the rows are Status, Build index, Cancel and Delete, the same on mobile, with no setting', () => {
   for (const isDesktop of [true, false]) {
     const context = fakeContext({ isDesktop });
     const items = vaultIndexGroup.definitions(context);
-    assert.deepEqual(items.map((item) => item.name), ['Status', 'Build index', 'Cancel']);
-    assert.deepEqual(visibleNames(items), ['Status', 'Build index']);
+    assert.deepEqual(items.map((item) => item.name), ['Status', 'Build index', 'Cancel', 'Delete index on this device']);
+    assert.deepEqual(visibleNames(items), ['Status', 'Build index', 'Delete index on this device']);
+    context.set({ state: 'loading' });
+    assert.deepEqual(visibleNames(items), ['Status', 'Build index', 'Delete index on this device']);
     context.set({ state: 'indexing' });
-    assert.deepEqual(visibleNames(items), ['Status', 'Cancel']);
+    assert.deepEqual(visibleNames(items), ['Status', 'Cancel', 'Delete index on this device']);
     assert.equal(items.some((item) => item.control), false);
   }
 });
@@ -111,9 +119,25 @@ test('the status line is counted on render, follows events while shown, and stop
 });
 
 test('status texts: a cancelled first build, with and without stored notes, and the metadata wait', () => {
-  const kept = { state: 'ready', counts: { notes: 42, sections: 80 }, notIndexed: 172, lastRun: run() };
-  assert.match(statusText(kept), /^Cancelled after 42 of 214 notes\. In the index: 42 notes, 80 sections\./);
+  const kept = { ...IDLE, state: 'ready', counts: { notes: 42, sections: 80 }, bytes: 80 * 1536, notIndexed: 172, lastRun: run() };
+  assert.match(statusText(kept), /^Cancelled after 42 of 214 notes\. In the index: 42 notes, 80 sections, 123 KB in memory\./);
   const nothing = { ...IDLE, notIndexed: 214, lastRun: run({ done: 0, notes: 0, sections: 0 }) };
   assert.equal(statusText(nothing), 'Cancelled after 0 of 214 notes. 214 notes in scope are not indexed.');
   assert.equal(statusText({ ...IDLE, state: 'indexing' }), "Waiting for Obsidian's metadata.");
 });
+
+for (const confirmed of [true, false]) {
+  test(`Delete has the warning style and asks first; ${confirmed ? 'confirmed it deletes' : 'not confirmed it changes nothing'}`, async () => {
+    const context = fakeContext({ confirmed });
+    const [button] = render(vaultIndexGroup.definitions(context), 'Delete index on this device').buttons;
+    assert.deepEqual([button.text, button.style], ['Delete index on this device', 'destructive']);
+    button.click();
+    await settle();
+    assert.deepEqual(context.asked, [{
+      title: 'Delete the index on this device?',
+      message: 'Removes the index from this device. Notes and the embedding model are not touched. Build again to make a new index.',
+      confirmText: 'Delete',
+    }]);
+    assert.deepEqual(context.calls, confirmed ? ['delete'] : []);
+  });
+}

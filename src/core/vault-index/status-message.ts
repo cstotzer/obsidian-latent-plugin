@@ -1,20 +1,39 @@
-// The texts of the "Index" status line and the progress notice (section-index design D10).
+// The texts of the "Index" status line and the progress notice (section-index design D10, index-store design D9),
+// and of the Delete dialog (D8).
 
 import type { IndexErrorCode, IndexStatus, RunSummary } from './status';
 
 export const MODEL_MISSING_MESSAGE = 'Download or import the embedding model in Latent\'s settings ("Embedding model") first.';
 export const ALREADY_BUILDING_MESSAGE = 'A build is running.';
+export const DELETE_INDEX_NAME = 'Delete index on this device';
+export const DELETE_INDEX_DESCRIPTION =
+  'Removes the index from this device. Notes and the embedding model are not touched. Build again to make a new index.';
+export const DELETE_INDEX_CONFIRMATION = {
+  title: 'Delete the index on this device?',
+  message: DELETE_INDEX_DESCRIPTION,
+  confirmText: 'Delete',
+} as const;
+
+const MODEL_MISSING_SENTENCE = 'Semantic search is not available on this device until the embedding model is downloaded or imported.';
+const UNSAVED_SENTENCE = 'The latest changes are not saved on this device yet.';
 
 const ERROR_MESSAGES: Record<IndexErrorCode, string> = {
   'model-load-failed': 'The embedding model could not be loaded. The log has the details.',
   'embedding-failed': 'The notes could not be embedded. The log has the details.',
   internal: 'The build stopped on an unexpected error. The log has the details.',
+  'load-failed': 'The index saved on this device could not be read. Build the index to make a new one.',
 };
 
 export const errorMessage = (code: IndexErrorCode): string => ERROR_MESSAGES[code];
 
 const numbers = new Intl.NumberFormat();
 const count = (n: number, noun: string): string => `${numbers.format(n)} ${noun}${n === 1 ? '' : 's'}`;
+
+const oneDecimal = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** Decimal units: whole KB below 1 MB, one decimal from 1 MB. */
+export const formatBytes = (bytes: number): string =>
+  bytes < 1_000_000 ? `${numbers.format(Math.round(bytes / 1000))} KB` : `${oneDecimal.format(bytes / 1_000_000)} MB`;
 
 const timeOf = (iso: string): string =>
   new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
@@ -27,20 +46,27 @@ function notIndexedText(notIndexed: number | null): string {
 function lastRunText(run: RunSummary | undefined): string {
   if (!run) return '';
   const skipped = run.skipped.pending + run.skipped.noMetadata + run.skipped.missing;
-  const parts = [skipped > 0 ? `${numbers.format(skipped)} skipped` : '', run.failed > 0 ? `${numbers.format(run.failed)} failed` : ''];
+  const parts = [
+    run.unchanged > 0 ? `${numbers.format(run.unchanged)} unchanged` : '',
+    run.reused > 0 ? `${count(run.reused, 'section')} reused` : '',
+    skipped > 0 ? `${numbers.format(skipped)} skipped` : '',
+    run.failed > 0 ? `${numbers.format(run.failed)} failed` : '',
+  ];
   const text = parts.filter(Boolean).join(', ');
   return text ? `Last build: ${text}.` : '';
 }
 
 const sentences = (...parts: string[]): string => parts.filter(Boolean).join(' ');
 
-export function statusText(status: IndexStatus): string {
+function stateText(status: IndexStatus): string {
   const { counts, lastRun, progress } = status;
-  const held = `${count(counts.notes, 'note')}, ${count(counts.sections, 'section')}`;
+  const held = `${count(counts.notes, 'note')}, ${count(counts.sections, 'section')}, ${formatBytes(status.bytes)} in memory`;
   const updated = status.updatedAt ? `Updated ${timeOf(status.updatedAt)}.` : '';
   const cancelled =
     lastRun?.outcome === 'cancelled' ? `Cancelled after ${numbers.format(lastRun.done)} of ${count(lastRun.total, 'note')}.` : '';
   switch (status.state) {
+    case 'loading':
+      return 'Loading the index saved on this device.';
     case 'indexing':
       return progress ? `Building: ${numbers.format(progress.done)} of ${count(progress.total, 'note')}.` : "Waiting for Obsidian's metadata.";
     case 'error':
@@ -58,6 +84,11 @@ export function statusText(status: IndexStatus): string {
   }
 }
 
+export function statusText(status: IndexStatus): string {
+  if (status.state === 'loading') return stateText(status);
+  return sentences(stateText(status), status.modelMissing ? MODEL_MISSING_SENTENCE : '', status.unsaved ? UNSAVED_SENTENCE : '');
+}
+
 export function progressNoticeText(done: number, total: number): string {
   return `Latent: building the index, ${numbers.format(done)} of ${count(total, 'note')}`;
 }
@@ -68,6 +99,10 @@ export function outcomeNoticeText(status: IndexStatus): string {
   if (run?.outcome === 'cancelled') {
     return `Latent: index build cancelled after ${numbers.format(run.done)} of ${count(run.total, 'note')}.`;
   }
-  if (run?.outcome === 'finished') return `Latent: index built, ${count(run.notes, 'note')}, ${count(run.sections, 'section')}.`;
+  if (run?.outcome === 'finished') {
+    // What the index holds, not what this run stored: after a build with nothing changed that is nothing.
+    const unchanged = run.unchanged > 0 ? ` (${numbers.format(run.unchanged)} unchanged)` : '';
+    return `Latent: index built, ${count(status.counts.notes, 'note')}, ${count(status.counts.sections, 'section')}${unchanged}.`;
+  }
   return `Latent: the index could not be built. ${status.error?.message ?? ''}`.trim();
 }

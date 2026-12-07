@@ -24,7 +24,7 @@ function setup() {
   return { presenter, notices, timers, send, progress, listening: () => listener !== null };
 }
 
-const finished = { state: 'ready', lastRun: { outcome: 'finished', notes: 10, sections: 25, done: 10, total: 10 } };
+const finished = { state: 'ready', counts: { notes: 10, sections: 25 }, lastRun: { outcome: 'finished', unchanged: 0, done: 10, total: 10 } };
 
 test('one notice per build, updated at most every 250 ms, ended with the outcome and hidden after 8 s', () => {
   const { notices, timers, send, progress } = setup();
