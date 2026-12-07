@@ -82,11 +82,11 @@ A line that is not a valid rule SHALL be shown under its text box with its line 
 - **AND** the box still shows all three lines after the settings tab is closed and opened again
 
 ### Requirement: Rule boxes are saved when they are left
-A rule box SHALL be saved, and its rules SHALL apply, when the user leaves the box, never while the user is typing. The stored rules SHALL be shown in the box again in the same order, one per line, in the form `kind: value`.
+A rule box SHALL be saved, and its rules SHALL apply, when the user leaves the box, never while the user is typing. Closing the Settings window or Obsidian while the cursor is in a box counts as leaving it, so what was typed is saved. The stored rules SHALL be shown in the box again in the same order, one per line, in the form `kind: value`.
 
 #### Scenario: Typing does not save
-- **WHEN** the user types `folder: Private` into "Exclude rules" and closes Obsidian without leaving the box
-- **THEN** after a restart "Exclude rules" is as before
+- **WHEN** the user types `folder: Private` into "Exclude rules" and has not left the box
+- **THEN** nothing is saved, no scope change is announced and the count is unchanged
 
 #### Scenario: Leaving the box saves
 - **WHEN** the user types `Folder:  Private/ ` into "Exclude rules" and leaves the box
