@@ -388,3 +388,182 @@ test('a reconcile on its own logs its start with its reason at info and no note 
   assert.deepEqual(reasons(run), ['load']);
   assert.doesNotMatch(JSON.stringify(run.entries.filter((entry) => entry.level === 'info')), /N\/0/);
 });
+
+// --- removals in every state ------------------------------------------------------------------------
+
+test('a note deleted while paused is removed, also after a restart', async () => {
+  const device = disk();
+  const run = await started({ files: notes(2), device });
+  run.sync.pause();
+  run.remove('N/00.md');
+  await run.advance();
+  assert.deepEqual(run.store.paths(), ['N/01.md']);
+  run.index.dispose();
+  const again = syncSetup({ files: run.files, device });
+  await again.index.load();
+  assert.deepEqual(again.store.paths(), ['N/01.md']);
+});
+
+test('a move into an excluded folder with indexing off removes it', async () => {
+  const run = await started({ files: { 'Notes/a.md': 'a' }, excludeRules: 'folder: Privat' });
+  run.sync.setDeviceIndexing(false);
+  run.rename('Notes/a.md', 'Privat/a.md');
+  await run.advance();
+  assert.deepEqual(run.store.paths(), []);
+  assert.deepEqual(run.reader.reads, []);
+});
+
+// --- "Index on this device" (spec: "Indexing on this device can be switched off") ------------------
+
+test('on a phone the default is off: nothing starts and an edit is not synced', async () => {
+  const run = syncSetup({ files: notes(2), mobileApp: true });
+  await run.sync.start();
+  await settle();
+  assert.equal(run.sync.deviceIndexing(), false);
+  assert.equal(run.index.status().deviceOff, true);
+  run.edit('N/00.md', 'Ein anderer Satz.');
+  await run.advance();
+  assert.deepEqual([reasons(run), run.reader.reads, run.timers.pendingCount], [[], [], 0]);
+});
+
+test('on the desktop the default is on, and a stored value wins over the default', async () => {
+  assert.equal(syncSetup().sync.deviceIndexing(), true);
+  assert.equal(syncSetup({ toggle: fakeDevice(false) }).sync.deviceIndexing(), false);
+  assert.equal(syncSetup({ toggle: fakeDevice(true), mobileApp: true }).sync.deviceIndexing(), true);
+  const untouched = await started({ files: notes(1) });
+  assert.equal(untouched.toggle.stored, null, 'only the user sets it');
+});
+
+test('off on the desktop: no sync, the index kept, a build by hand works, still off after a restart', async () => {
+  const run = await started({ files: notes(2) });
+  run.sync.setDeviceIndexing(false);
+  assert.equal(run.toggle.stored, false);
+  assert.equal(run.index.status().deviceOff, true);
+  assert.equal(run.timers.pendingCount, 0);
+  run.edit('N/00.md', 'Ein anderer Satz.');
+  await run.advance();
+  assert.deepEqual(run.reader.reads, []);
+  assert.equal(run.store.counts().notes, 2);
+  await run.index.build();
+  assert.deepEqual(run.reader.reads, ['N/00.md']);
+  const again = run.makeSync();
+  assert.equal(again.deviceIndexing(), false);
+});
+
+test('switched on a reconcile starts', async () => {
+  const run = syncSetup({ files: notes(2), mobileApp: true });
+  await run.sync.start();
+  await settle();
+  run.sync.setDeviceIndexing(true);
+  await settle();
+  assert.deepEqual(reasons(run), ['device-on']);
+  assert.equal(run.index.status().deviceOff, false);
+  assert.equal(run.store.counts().notes, 2);
+  assert.equal(run.timers.pendingCount, 1);
+});
+
+test('off stops a run on its own after its batch, not a build by hand', async () => {
+  const run = syncSetup({ files: { 'a.md': sectioned(20), 'b.md': sectioned(20) } });
+  run.embedder.hold = true;
+  await run.sync.start();
+  await settle();
+  run.sync.setDeviceIndexing(false);
+  run.embedder.hold = false;
+  run.embedder.release();
+  await settle();
+  assert.equal(run.index.status().lastRun.by, 'device-off');
+  assert.equal(run.embedder.batches.length, 1);
+
+  const hand = syncSetup({ files: notes(2), toggle: fakeDevice(false) });
+  await hand.sync.start();
+  hand.embedder.hold = true;
+  const build = hand.index.build();
+  await settle();
+  hand.sync.setDeviceIndexing(false);
+  hand.embedder.hold = false;
+  hand.embedder.release();
+  assert.deepEqual(await build, { outcome: 'finished' });
+});
+
+// --- pause (spec: "Indexing can be paused until restart") ------------------------------------------
+
+test('pause during a run stops it after the batch and keeps the completed notes', async () => {
+  const run = syncSetup({ files: { 'a.md': sectioned(10), 'b.md': sectioned(10) } });
+  run.embedder.hold = true;
+  await run.sync.start();
+  await settle();
+  run.sync.pause();
+  run.embedder.hold = false;
+  run.embedder.release();
+  await settle();
+  assert.deepEqual(run.store.paths(), ['a.md']);
+  assert.equal(run.index.status().lastRun.by, 'pause');
+  assert.equal(run.index.status().paused, true);
+  assert.equal(run.sync.isPaused(), true);
+});
+
+test('edits while paused are not read, and Resume reconciles them', async () => {
+  const run = await started({ files: notes(2) });
+  run.sync.pause();
+  assert.equal(run.timers.pendingCount, 0);
+  run.edit('N/00.md', 'Ein anderer Satz.');
+  await run.advance();
+  assert.deepEqual(run.reader.reads, []);
+  run.sync.resume();
+  await settle();
+  assert.deepEqual(reasons(run), ['resume']);
+  assert.deepEqual(run.reader.reads, ['N/00.md']);
+  assert.equal(run.index.status().paused, false);
+});
+
+test('a restart is not paused, and a build by hand leaves the pause on', async () => {
+  const run = await started({ files: notes(2) });
+  run.sync.pause();
+  await run.index.build();
+  assert.equal(run.sync.isPaused(), true);
+  assert.equal(run.index.status().paused, true);
+  assert.equal(run.makeSync().isPaused(), false);
+});
+
+test('switching the device off ends a pause; pause does nothing while the device is off', async () => {
+  const run = await started({ files: notes(1) });
+  run.sync.pause();
+  run.sync.setDeviceIndexing(false);
+  assert.deepEqual([run.sync.isPaused(), run.index.status().paused, run.index.status().deviceOff], [false, false, true]);
+  run.sync.pause();
+  assert.equal(run.sync.isPaused(), false);
+});
+
+// --- logging and privacy ---------------------------------------------------------------------------
+
+test('pause, resume and each switch are one info line each', async () => {
+  const run = await started({ files: notes(1) });
+  run.sync.pause();
+  run.sync.resume();
+  run.sync.setDeviceIndexing(false);
+  run.sync.setDeviceIndexing(true);
+  await settle();
+  assert.deepEqual(
+    run.entries.filter((e) => e.level === 'info' && /^Index(ing paused|ing resumed| on this device)$/.test(e.message)).map((e) => [e.message, ...e.details]),
+    [['Indexing paused'], ['Indexing resumed'], ['Index on this device', { on: false }], ['Index on this device', { on: true }]],
+  );
+});
+
+test('at debug no line holds an excluded path, note text or a property name', async () => {
+  const run = await started({ files: { 'Notes/a.md': 'Geheimtext eins', 'b.md': 'b' }, excludeRules: 'folder: Privat' });
+  run.entries.length = 0;
+  run.create('Privat/neu.md', '---\ngehalt: 5\n---\nGeheimtext zwei');
+  await run.advance();
+  run.edit('Privat/neu.md', 'Geheimtext drei und mehr');
+  await run.advance();
+  run.rename('Privat/neu.md', 'Privat/anders.md');
+  await run.advance();
+  run.remove('Privat/anders.md');
+  await run.advance();
+  run.rename('Notes/a.md', 'Privat/a.md');
+  await run.advance();
+  run.edit('b.md', 'Ein anderer Satz.');
+  await run.advance();
+  assert.ok(run.entries.some((e) => e.message === 'Index sync'));
+  assert.doesNotMatch(JSON.stringify(run.entries), /Privat|Geheimtext|gehalt|Notes\/a/);
+});

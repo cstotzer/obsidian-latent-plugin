@@ -452,6 +452,11 @@ export class VaultIndex {
     if (this.deps.store.hasNote(path)) this.kept.add(path);
   }
 
+  /** The pause and "Index on this device", for the status (`IndexSync` decides them). */
+  setAutomatic(flags: { readonly paused: boolean; readonly deviceOff: boolean }): void {
+    if (flags.paused !== this.current.paused || flags.deviceOff !== this.current.deviceOff) this.set(flags);
+  }
+
   /** One pass over the notes: how many are in scope and not in the index. */
   refreshNotIndexed(): void {
     if (this.disposed) return;

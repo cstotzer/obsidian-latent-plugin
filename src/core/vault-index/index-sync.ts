@@ -1,14 +1,16 @@
-// IndexSync (index-sync design D3, D6, D12; ADR 0007): keeps the index following the vault. Each
+// IndexSync (index-sync design D3, D6 to D8, D12; ADR 0007): keeps the index following the vault. Each
 // note waits 2 s after its last event (a map of deadlines and one timer, so a storm of 1,000 files
 // is one batch); a due batch is applied at once (removals and moves) and what has to be read is
 // synced. It also starts a reconcile on its own: after the load, when the model becomes ready, after
 // a scope change and every 30 minutes, whenever indexing is allowed. A failed run starts nothing.
+// "Allowed" means "Index on this device" is on, indexing is not paused and the model is there.
 //
 // Logging (source `vault-index`): counts only; never a note path or note text.
 
 import type { Log } from '../diagnostics/logger';
 import type { Timers } from '../embedding/model-files';
 import type { IndexScope } from '../index-scope/scope';
+import type { DeviceIndexing } from '../ports/device-indexing';
 import type { NoteReader } from '../ports/note-reader';
 import type { VaultEvent, VaultEvents } from '../ports/vault-events';
 import type { IndexStatus, RunReason } from './status';
@@ -20,10 +22,16 @@ export const SYNC_DELAY_MS = 2_000;
 export const RECONCILE_INTERVAL_MS = 30 * 60_000;
 
 export interface IndexSyncDeps {
-  readonly vaultIndex: Pick<VaultIndex, 'load' | 'status' | 'subscribe' | 'applyChanges' | 'sync' | 'reconcile' | 'undecided'>;
+  readonly vaultIndex: Pick<
+    VaultIndex,
+    'load' | 'status' | 'subscribe' | 'applyChanges' | 'sync' | 'reconcile' | 'undecided' | 'stop' | 'setAutomatic'
+  >;
   readonly events: VaultEvents;
   readonly reader: Pick<NoteReader, 'onMetadataResolved'>;
   readonly scope: Pick<IndexScope, 'subscribe'>;
+  readonly device: DeviceIndexing;
+  /** The mobile app (not the mobile layout): "Index on this device" is off there by default. */
+  readonly mobileApp: boolean;
   readonly timers: Timers;
   /** A clock in milliseconds. */
   readonly now: () => number;
@@ -44,15 +52,58 @@ export class IndexSync {
   /** The saved index is loaded: only then does anything start on its own. */
   private loaded = false;
   private modelMissing = false;
+  /** Until Resume or a restart; never stored. */
+  private paused = false;
   private readonly ends: (() => void)[] = [];
   private disposed = false;
 
   constructor(private readonly deps: IndexSyncDeps) {}
 
+  /** "Index on this device": the user's choice, else on in the desktop app and off in the mobile app. */
+  deviceIndexing(): boolean {
+    return this.deps.device.get() ?? !this.deps.mobileApp;
+  }
+
+  setDeviceIndexing(on: boolean): void {
+    this.deps.device.set(on);
+    this.deps.log.info('Index on this device', { on });
+    if (!on) {
+      this.paused = false;
+      this.deps.vaultIndex.stop('device-off');
+    }
+    this.publish();
+    this.updateInterval();
+    if (on) this.startOnItsOwn('device-on');
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  /** Stops any run, also a build by hand, until Resume or a restart. */
+  pause(): void {
+    if (this.paused || !this.deviceIndexing()) return;
+    this.paused = true;
+    this.deps.vaultIndex.stop('pause');
+    this.publish();
+    this.updateInterval();
+    this.deps.log.info('Indexing paused');
+  }
+
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.publish();
+    this.updateInterval();
+    this.deps.log.info('Indexing resumed');
+    this.startOnItsOwn('resume');
+  }
+
   /** Listens to the vault from now on and loads the saved index. Call once, when the layout is ready. */
   async start(): Promise<void> {
     if (this.disposed) return;
     const { events, reader, scope, vaultIndex } = this.deps;
+    this.publish();
     this.modelMissing = vaultIndex.status().modelMissing;
     this.ends.push(vaultIndex.subscribe((status) => this.onStatus(status)));
     // The index has already removed what left scope; the reconcile brings in what entered it.
@@ -80,7 +131,12 @@ export class IndexSync {
 
   /** Whether a run may start on its own. */
   private allowed(): boolean {
-    return !this.deps.vaultIndex.status().modelMissing;
+    return this.deviceIndexing() && !this.paused && !this.deps.vaultIndex.status().modelMissing;
+  }
+
+  /** Puts the toggle and the pause into the status. */
+  private publish(): void {
+    this.deps.vaultIndex.setAutomatic({ paused: this.paused, deviceOff: !this.deviceIndexing() });
   }
 
   private startOnItsOwn(reason: RunReason): void {
