@@ -113,7 +113,7 @@ A build SHALL ask the index scope for each note before reading it. A note that i
 - **THEN** the build is cancelled and `Projekte/a.md` is not in the index after the batch ends
 
 ### Requirement: The index is built on the user's action
-The index SHALL be built only when the user selects "Build index" in the "Index" settings group or runs the command "Build the index", on desktop and on mobile. Nothing SHALL start a build on its own in this version. A build SHALL wait until Obsidian has read the vault's metadata before it reads notes. While a build runs, starting another SHALL NOT start a second build.
+The index SHALL be built only when the user selects "Build index" in the "Index" settings group or runs the command "Build the index", on desktop and on mobile. Nothing SHALL start a build on its own in this version. A build SHALL wait for Obsidian to read the vault's metadata before it reads notes, for a bounded time; a note whose metadata is still not read after the wait SHALL NOT be read and SHALL be counted as skipped. While a build runs, starting another SHALL NOT start a second build.
 
 #### Scenario: Nothing at load
 - **WHEN** Latent loads
