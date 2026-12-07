@@ -10,6 +10,7 @@ import type { StoredRuleLine } from '../../core/index-scope/rules';
 import type { IndexScopeSettings } from '../../core/index-scope/settings';
 import type { ImportFile } from '../../core/ports/import-file';
 import type { TabGroupInfo } from '../../core/settings/tab-groups';
+import type { BuildResult, IndexStatus } from '../../core/vault-index/status';
 
 /** How "Open log folder" ended (the desktop adapter's result, by shape). */
 export type OpenFolderOutcome =
@@ -69,6 +70,17 @@ export interface IndexScopeActions {
   subscribe(listener: (change: ScopeChange) => void): () => void;
 }
 
+/** What the "Index" group uses of the vault index (section-index design D10). */
+export interface IndexActions {
+  status(): IndexStatus;
+  /** Calls `listener` on every new status; the result removes the listener. */
+  subscribe(listener: (status: IndexStatus) => void): () => void;
+  build(): Promise<BuildResult>;
+  cancel(): void;
+  /** Counts the notes in scope that are not indexed. */
+  refreshNotIndexed(): void;
+}
+
 /** A question the user answers in a dialog. */
 export interface ConfirmRequest {
   readonly title: string;
@@ -88,6 +100,7 @@ export interface SettingsContext {
   readonly embeddingModel: EmbeddingModelActions;
   readonly embeddingSettings: EmbeddingSettingsActions;
   readonly indexScope: IndexScopeActions;
+  readonly index: IndexActions;
   /** Opens the device's file picker in `doc` (the settings window's document); no files when it is closed without a choice. */
   pickFiles(doc: Document): Promise<ImportFile[]>;
 }

@@ -35,6 +35,14 @@ You decide which notes Latent may index, in the **Index scope** group of Latent'
 - **Indexed properties** and **Returnable properties** are two separate lists of property names (separated by commas, any case), empty by default: the first names the properties that are embedded with a note's sections, the second the properties that may be returned in results. They do not change which notes are in scope.
 - The log (source `index-scope`) records how many rules and notes there are and which lines are invalid; it names a rule's folder, glob, tag or property only at debug level, and never a note's path or content at info or warn.
 
+## Building the index
+
+For now you build the index by hand, on desktop and on phone: **Build index** in the **Index** group of Latent's settings, or the command **Latent: Build the index**. The embedding model has to be on the device first (next section); a build never downloads anything. A notice shows the progress, and **Cancel** stops after the current batch and keeps the notes already indexed.
+
+A build splits each note in scope into sections at its headings and embeds them on your device. What is embedded with each section: the note's title, aliases, tags, the heading path and the section's text, without comments and embedded files. A property is embedded only when its name is listed in **Indexed properties**. Notes that are not in scope are never read. When you change the scope, notes that left it are removed from the index at once; notes that entered it wait for the next build.
+
+In this version the index lives in memory: it is gone when Obsidian closes, it does not follow later edits until you build again, and nothing searches it yet.
+
 ## Network use and the embedding model
 
 Latent embeds your notes on your device. It needs a model and a runtime that are not part of the plugin, so you download them once per device, from the **Embedding model** group in Latent's settings (button **Download**, with **Import files…**, **Cancel** and **Remove**) or by running the command **Latent: Test the embedding model**, which downloads what is missing (about 137 MB) and keeps them in the app's own browser storage (IndexedDB), outside your vault and the plugin folder, so no sync service copies them. One copy serves every vault on the device. Nothing is downloaded until you press the button or run the command, and a cancelled or interrupted download continues where it stopped. An older plugin version cannot read the updated model cache. Nothing is ever sent to these hosts but the request for the file.

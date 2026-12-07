@@ -119,4 +119,13 @@ function getAllTags(cache) {
   return tags.length > 0 ? tags : null;
 }
 
-module.exports = { TFile, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+// The frontmatter aliases as Obsidian's parseFrontMatterAliases gives them: a list, or a
+// comma-separated string, under `aliases` or `alias`; null when none.
+function parseFrontMatterAliases(frontmatter) {
+  const value = frontmatter?.aliases ?? frontmatter?.alias;
+  const names = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  const aliases = names.map((name) => String(name).trim()).filter(Boolean);
+  return aliases.length > 0 ? aliases : null;
+}
+
+module.exports = { parseFrontMatterAliases, TFile, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };

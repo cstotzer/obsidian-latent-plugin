@@ -12,6 +12,7 @@ import { WebDownloadLock } from './adapters/embedding/download-lock';
 import { WorkerEmbedder, type WorkerLike } from './adapters/embedding/worker-host';
 import { copyLog } from './adapters/obsidian/copy-log';
 import { ObsidianExcludedFiles } from './adapters/obsidian/excluded-files';
+import { ObsidianNoteReader } from './adapters/obsidian/note-reader';
 import { ObsidianVaultNotes } from './adapters/obsidian/vault-notes';
 import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
@@ -33,6 +34,9 @@ import { ModelDownloads } from './core/embedding/downloads';
 import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
+import { ALREADY_BUILDING_MESSAGE, MODEL_MISSING_MESSAGE } from './core/vault-index/status-message';
+import { MemorySectionStore } from './core/vault-index/store';
+import { VaultIndex } from './core/vault-index/vault-index';
 import type { DesktopLogging } from './adapters/desktop';
 import { DownloadNotice } from './ui/embedding/download-notice';
 import { pickFiles } from './ui/embedding/file-picker';
@@ -42,6 +46,8 @@ import { diagnosticsGroup } from './ui/settings/diagnostics-group';
 import { embeddingGroup } from './ui/settings/embedding-group';
 import { indexScopeGroup } from './ui/settings/index-scope-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
+import { vaultIndexGroup } from './ui/settings/vault-index-group';
+import { BuildNotice } from './ui/vault-index/build-notice';
 
 /** The embedding worker's source, defined by the build (build.js; ADR 0003). Only read when the worker starts. */
 declare const __LATENT_EMBEDDING_WORKER__: string;
@@ -59,7 +65,7 @@ const sections: SectionList<Values> = {
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
-const groups = [embeddingGroup, indexScopeGroup, diagnosticsGroup];
+const groups = [embeddingGroup, indexScopeGroup, vaultIndexGroup, diagnosticsGroup];
 
 const LOG_FOLDER_NAME = 'logs';
 
@@ -94,6 +100,8 @@ export default class LatentPlugin extends Plugin {
   private downloads: ModelDownloads | null = null;
   private downloadNotice: DownloadNotice | null = null;
   private indexScope: IndexScope | null = null;
+  private vaultIndex: VaultIndex | null = null;
+  private buildNotice: BuildNotice | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -149,7 +157,12 @@ export default class LatentPlugin extends Plugin {
     // One notice follows every download, whoever started it (the settings button or the self-test).
     this.downloadNotice = new DownloadNotice({ downloads, open: (message) => new Notice(message, 0), timers });
     // The one scope decision (index-scope); nothing is counted or read here beyond the settings.
-    const indexScope = this.createIndexScope(logger, store);
+    const vaultNotes = new ObsidianVaultNotes(this.app);
+    const indexScope = this.createIndexScope(logger, store, vaultNotes);
+    // The vault index (section-index); nothing is read or embedded until the user starts a build.
+    const vaultIndex = this.createVaultIndex(logger, vaultNotes, indexScope, downloads);
+    // One notice follows every build, whoever started it (the settings button or the command).
+    this.buildNotice = new BuildNotice({ index: vaultIndex, open: (message) => new Notice(message, 0), timers });
     const context: SettingsContext = {
       isDesktop,
       notice: (message) => {
@@ -180,6 +193,7 @@ export default class LatentPlugin extends Plugin {
         obsidianExcludedFilesAvailable: () => indexScope.obsidianExcludedFilesAvailable(),
         subscribe: (listener) => indexScope.subscribe(listener),
       },
+      index: vaultIndex,
       pickFiles: (doc) => pickFiles(doc, timers),
       diagnostics: {
         defaultLogPath: desktop?.defaultLogPath ?? '',
@@ -195,6 +209,7 @@ export default class LatentPlugin extends Plugin {
 
     // 5. The command that tests the embedding model; the first download happens on the user's action only.
     this.registerEmbeddingTest(selfTest);
+    this.registerBuildIndex(vaultIndex);
 
     // 6. Settings problems: one notice at load, and one for a problem found later.
     if (store.issue) new Notice(settingsIssueMessage(store.issue));
@@ -205,6 +220,8 @@ export default class LatentPlugin extends Plugin {
 
   onunload(): void {
     this.downloadNotice?.dispose();
+    this.buildNotice?.dispose();
+    this.vaultIndex?.dispose();
     this.indexScope?.dispose();
     this.downloads?.dispose();
     this.embedder?.dispose();
@@ -213,20 +230,64 @@ export default class LatentPlugin extends Plugin {
   }
 
   /** The one index scope: the ports over Obsidian, the decision and the event; Obsidian's change event ends on unload. */
-  private createIndexScope(logger: Logger, store: SettingsStore<Values>): IndexScope {
+  private createIndexScope(logger: Logger, store: SettingsStore<Values>, vault: ObsidianVaultNotes): IndexScope {
     const log = logger.forSource('index-scope');
     const indexScope = new IndexScope({
       settings: {
         get: () => store.get('indexScope'),
         subscribe: (listener) => store.subscribe('indexScope', listener),
       },
-      vault: new ObsidianVaultNotes(this.app),
+      vault,
       excluded: new ObsidianExcludedFiles({ app: this.app, register: (ref) => this.registerEvent(ref), log }),
       log,
       now: () => performance.now(),
     });
     this.indexScope = indexScope;
     return indexScope;
+  }
+
+  /** The one vault index: in memory, over the note reader, the scope and the embedding worker (vault-index). */
+  private createVaultIndex(logger: Logger, vault: ObsidianVaultNotes, scope: IndexScope, downloads: ModelDownloads): VaultIndex {
+    const embedder = this.embedder;
+    if (!embedder) throw new Error('The embedder is created first.');
+    const vaultIndex = new VaultIndex({
+      reader: new ObsidianNoteReader({ app: this.app, register: (ref) => this.registerEvent(ref) }),
+      vault,
+      scope,
+      model: {
+        isReady: async () => {
+          await downloads.refresh();
+          return downloads.state().kind === 'ready';
+        },
+      },
+      entry: DEFAULT_MODEL,
+      embedder,
+      store: new MemorySectionStore(DEFAULT_MODEL.id, DEFAULT_MODEL.dimensions),
+      sha256: new NobleSha256Factory(),
+      timers,
+      now: () => performance.now(),
+      date: () => new Date(),
+      log: logger.forSource('vault-index'),
+    });
+    this.vaultIndex = vaultIndex;
+    return vaultIndex;
+  }
+
+  /** The command "Build the index" (vault-index), on desktop and on mobile. */
+  private registerBuildIndex(vaultIndex: VaultIndex): void {
+    this.addCommand({
+      id: 'build-index',
+      name: 'Build the index',
+      callback: () => {
+        if (vaultIndex.isBuilding()) {
+          new Notice(ALREADY_BUILDING_MESSAGE);
+          return;
+        }
+        void vaultIndex.build().then((result) => {
+          if (result.outcome === 'refused') new Notice(MODEL_MISSING_MESSAGE);
+        });
+      },
+    });
   }
 
   /** The embedding worker host, the one download service and the self-test (embedding-model); nothing runs until asked. */
