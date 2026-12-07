@@ -17,6 +17,7 @@ const { statusText } = loadSource('core/vault-index/status-message.ts');
 const { IndexScope } = loadSource('core/index-scope/scope.ts');
 const { parseRuleLines } = loadSource('core/index-scope/rules.ts');
 const { DEFAULT_MODEL } = loadSource('core/embedding/catalog.ts');
+const { redactValue } = loadSource('core/diagnostics/redact.ts');
 const { NobleSha256Factory } = loadSource('adapters/embedding/sha256.ts');
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
@@ -219,8 +220,10 @@ test('a text of 512 tokens counts as cut', async () => {
   assert.deepEqual(line('Text cut at the token limit'), {
     level: 'debug',
     message: 'Text cut at the token limit',
-    details: [{ path: 'a.md', part: null, tokens: 512 }],
+    details: [{ path: 'a.md', part: null, inputLength: 512 }],
   });
+  // What a sink writes: no detail name may look like a secret to the core redaction.
+  assert.deepEqual(redactValue(line('Text cut at the token limit').details[0]), { path: 'a.md', part: null, inputLength: 512 });
 });
 
 test('rebuilding drops notes that are gone or excluded without a scope event', async () => {

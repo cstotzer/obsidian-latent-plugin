@@ -364,7 +364,7 @@ export class VaultIndex {
       note.vectors.set(result.vectors[i], index * deps.store.dimensions);
       if (result.tokens[i] >= deps.entry.maxTokens) {
         run.cut++;
-        this.debugNote(note.path, 'Text cut at the token limit', { part: note.sections[index].part, tokens: result.tokens[i] });
+        this.debugNote(note.path, 'Text cut at the token limit', { part: note.sections[index].part, inputLength: result.tokens[i] });
       }
       if (--note.remaining === 0) this.storeNote(run, note);
     });
