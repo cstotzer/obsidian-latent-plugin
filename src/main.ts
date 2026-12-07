@@ -30,6 +30,7 @@ import {
 } from './core/diagnostics/service';
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
+import { KeywordIndex } from './core/retrieval/keyword-index';
 import { IndexScope } from './core/index-scope/scope';
 import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
 import type { LogSink } from './core/ports/log-sink';
@@ -169,7 +170,13 @@ export default class LatentPlugin extends Plugin {
     // The vault index (section-index, index-store) and its sync with the vault (index-sync); nothing
     // is read before the layout is ready.
     const noteReader = new ObsidianNoteReader({ app: this.app, register: (ref) => this.registerEvent(ref) });
-    const vaultIndex = this.createVaultIndex(logger, vaultNotes, noteReader, indexScope, downloads);
+    // The keyword index of search (retrieval), in memory only, fed by the vault index's runs (ADR 0008).
+    const keywords = new KeywordIndex({
+      log: logger.forSource('retrieval'),
+      now: () => performance.now(),
+      indexedProperties: () => indexScope.properties().indexed,
+    });
+    const vaultIndex = this.createVaultIndex(logger, vaultNotes, noteReader, indexScope, downloads, keywords);
     const indexSync = this.createIndexSync(logger, vaultIndex, noteReader, indexScope);
     // One notice follows every build by hand, and the first run on its own into an empty index.
     this.buildNotice = new BuildNotice({ index: vaultIndex, open: (message) => new Notice(message, 0), timers });
@@ -271,6 +278,7 @@ export default class LatentPlugin extends Plugin {
     reader: ObsidianNoteReader,
     scope: IndexScope,
     downloads: ModelDownloads,
+    keywords: KeywordIndex,
   ): VaultIndex {
     const embedder = this.embedder;
     if (!embedder) throw new Error('The embedder is created first.');
@@ -303,6 +311,7 @@ export default class LatentPlugin extends Plugin {
       entry: DEFAULT_MODEL,
       embedder,
       store,
+      keywords,
       sha256,
       timers,
       now,

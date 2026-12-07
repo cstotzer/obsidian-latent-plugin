@@ -221,7 +221,7 @@ test('model removed after a build: loaded, flagged; a downloads event clears and
   const restarted = setup({ files, device, ready: false });
   await restarted.index.load();
   assert.deepEqual([restarted.index.status().state, restarted.index.status().counts.notes, restarted.index.status().modelMissing], ['ready', 3, true]);
-  assert.match(statusText(restarted.index.status()), /Semantic search is not available on this device until the embedding model is downloaded or imported\./);
+  assert.match(statusText(restarted.index.status()), /Semantic search is not available on this device until the embedding model is downloaded or imported\. Keyword search works\./);
   device.writes.length = 0;
   restarted.model.change(true);
   assert.equal(restarted.index.status().modelMissing, false);
@@ -273,13 +273,14 @@ const decided = (run, path, tags = []) => {
   note.tags = tags;
 };
 
-test('metadata late at load: the note is kept and never read, then stays when in scope', async () => {
+test('metadata late at load: the note is kept and not read by the changes, then stays when in scope', async () => {
   const run = await loadedUndecided();
   assert.deepEqual(run.store.paths().sort(), ['a.md', 'b.md']);
   assert.deepEqual(run.index.undecided().sort(), ['a.md', 'b.md']);
   decided(run, 'a.md');
   const applied = await run.index.applyChanges({ paths: ['a.md'], renames: new Map() });
-  assert.deepEqual(applied, { reads: [], removed: 0, moved: 0 });
+  // The keyword index lacks it: it has to be read.
+  assert.deepEqual(applied, { reads: ['a.md'], removed: 0, moved: 0 });
   assert.equal(run.store.hasNote('a.md'), true);
   assert.deepEqual([run.reader.reads, run.embedder.loads], [[], 0]);
   assert.deepEqual(run.index.undecided(), ['b.md']);

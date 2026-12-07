@@ -135,7 +135,7 @@ test('the toggle switches indexing on this device, with its description; off hid
   const context = fakeContext();
   const items = vaultIndexGroup.definitions(context);
   const item = items.find((candidate) => candidate.name === 'Index on this device');
-  assert.equal(item.desc, 'Keeps the index up to date on its own on this device. Off on phones by default. Build index works either way.');
+  assert.equal(item.desc, 'Embeds new and changed notes on its own on this device. Off on phones by default. Keyword search follows the vault either way, and Build index works either way.');
   const [toggle] = render(items, 'Index on this device').toggles;
   assert.equal(toggle.value, true);
   toggle.flip();

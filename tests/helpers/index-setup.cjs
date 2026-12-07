@@ -11,6 +11,7 @@ const { fakeExcludedFiles } = require('./fake-excluded-files.cjs');
 const { fakeNoteReader } = require('./fake-note-reader.cjs');
 const { fakeTimers } = require('./fake-timers.cjs');
 const { noteContent } = require('./note-cache.cjs');
+const { recordingSink } = require('./recording-sink.cjs');
 
 const { VaultIndex } = loadSource('core/vault-index/vault-index.ts');
 const { MemorySectionStore } = loadSource('core/vault-index/store.ts');
@@ -152,6 +153,7 @@ function setup({
   device = disk(),
   entry = DEFAULT_MODEL,
   storeOptions = {},
+  keywords = recordingSink(),
 } = {}) {
   const data = {};
   if (excludeRules) data.excludeRules = parseRuleLines(excludeRules).lines;
@@ -197,7 +199,7 @@ function setup({
     log,
     ...storeOptions,
   });
-  const index = new VaultIndex({ reader, vault, scope, model, entry, embedder, store, sha256, timers, now, date, log });
+  const index = new VaultIndex({ reader, vault, scope, model, entry, embedder, store, sha256, timers, now, date, log, keywords });
   const statuses = [];
   index.subscribe((status) => statuses.push(status));
   const exclude = (text) => settings.update('indexScope', (value) => { value.excludeRules = parseRuleLines(text).lines; });
@@ -215,7 +217,7 @@ function setup({
   };
   return {
     index, reader, vault, scope, embedder, store, memory, timers, model, entries, statuses, device, clock,
-    exclude, indexProperties, lines, line, all, contents, files,
+    exclude, indexProperties, lines, line, all, contents, files, keywords,
   };
 }
 

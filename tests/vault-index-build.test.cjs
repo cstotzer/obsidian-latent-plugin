@@ -362,7 +362,7 @@ test('the start and finish lines carry counts only', async () => {
   assert.deepEqual(line('Index build started'), {
     level: 'info',
     message: 'Index build started',
-    details: [{ inScope: 2, model: DEFAULT_MODEL.id, dimensions: 384, reason: 'user' }],
+    details: [{ inScope: 2, model: DEFAULT_MODEL.id, dimensions: 384, reason: 'user', embed: true }],
   });
   const finished = line('Index build finished');
   assert.equal(finished.level, 'info');
@@ -381,6 +381,7 @@ test('the start and finish lines carry counts only', async () => {
     removed: 0,
     moved: 0,
     reason: 'user',
+    embed: true,
   });
   assert.deepEqual(line('Model loaded').level, 'debug');
 });
@@ -557,7 +558,9 @@ test('cancelled first build, then a restart: no re-split planned, stored notes a
   await restarted.index.load();
   assert.equal(restarted.line('The index will be re-split at the next build'), undefined);
   await restarted.index.build();
-  assert.equal(restarted.reader.reads.length, 4);
+  // Every note is read once for the keyword index; only the four missing ones are embedded.
+  assert.equal(new Set(restarted.reader.reads).size, 20);
+  assert.equal(restarted.embedder.texts().length, 4);
   assert.equal(restarted.index.status().lastRun.unchanged, 16);
 });
 
@@ -595,7 +598,7 @@ test('a build during the load waits for it and skips what the load brought back'
   restarted.reader.resolve();
   await load;
   assert.deepEqual(await build, { outcome: 'finished' });
-  assert.deepEqual(restarted.reader.reads, []);
+  assert.deepEqual([[...restarted.reader.reads].sort(), restarted.embedder.loads], [Object.keys(files), 0]);
   assert.equal(restarted.index.status().lastRun.unchanged, 3);
 });
 

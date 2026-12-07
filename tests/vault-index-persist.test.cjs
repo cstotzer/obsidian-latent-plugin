@@ -456,3 +456,31 @@ test('a build keeps a note not decided yet', async () => {
   assert.deepEqual(run.index.undecided(), ['c.md']);
   assert.equal(run.index.status().lastRun.skipped.pending, 1);
 });
+
+// --- the keyword index is never stored (vault-index: "The keyword index is never stored on the device") ---
+
+const { loadSource: loadRetrieval } = require('./helpers/load-source.cjs');
+const { recordingLog: keywordLog } = require('./helpers/recording-log.cjs');
+const { KeywordIndex } = loadRetrieval('core/retrieval/keyword-index.ts');
+
+const realKeywords = () => new KeywordIndex({ log: keywordLog().log, now: () => 0, indexedProperties: () => new Set() });
+const found = (keywords, word) => keywords.search([word], { allow: () => true, candidates: 10 }).map((hit) => hit.path);
+
+test('nothing of the keyword index and no note text is saved', async () => {
+  const { index, keywords, device } = setup({ files: { 'a.md': 'Zebrastreifen' }, keywords: realKeywords() });
+  await index.build();
+  assert.deepEqual(found(keywords, 'zebrastreifen'), ['a.md']);
+  const saved = await device.saved();
+  assert.doesNotMatch(JSON.stringify(saved), /zebrastreifen/i);
+  assert.deepEqual(Object.keys(saved), ['manifest', 'buckets']);
+});
+
+test('Delete leaves the keyword index: the note is still found by keyword', async () => {
+  const { index, keywords, store } = setup({ files: { 'a.md': 'Zebrastreifen' }, keywords: realKeywords() });
+  await index.build();
+  await index.deleteIndex();
+  assert.deepEqual(store.paths(), []);
+  assert.deepEqual(found(keywords, 'zebrastreifen'), ['a.md']);
+  assert.equal(index.status().keywordNotIndexed, 0);
+  assert.equal(index.status().notIndexed, 1);
+});

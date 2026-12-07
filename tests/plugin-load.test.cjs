@@ -520,9 +520,11 @@ test('the saved index is loaded only after layout ready; nothing is read or embe
     // Layout ready starts the load on its own; the plugin does not wait for it.
     ready();
     for (let i = 0; i < 20; i++) await settle();
-    assert.deepEqual((await indexedDB.databases()).map((d) => d.name), ['latent-index-abc']);
+    // The keyword reconcile also asks whether the model is stored, which opens the model cache.
+    assert.deepEqual((await indexedDB.databases()).map((d) => d.name).sort(), ['latent-index-abc', 'latent-model-cache']);
     assert.equal(plugin.vaultIndex.status().state, 'idle');
-    assert.deepEqual([reads, created, notices], [[], [], []]);
+    // The keyword reconcile lists the notes (there are none): nothing is read, no worker starts.
+    assert.deepEqual([[...new Set(reads)], created, notices], [['list'], [], []]);
     plugin.onunload();
     await plugin.diagnostics.close();
   } finally {
