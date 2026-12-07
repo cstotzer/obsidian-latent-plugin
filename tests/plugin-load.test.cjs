@@ -507,8 +507,8 @@ test('the saved index is loaded only after layout ready; nothing is read or embe
     await settle();
     assert.equal(layoutReady.length, 1);
     assert.deepEqual(await indexedDB.databases(), [], 'nothing is opened before layout ready');
+    // Layout ready starts the load on its own; the plugin does not wait for it.
     ready();
-    await plugin.vaultIndex.load();
     for (let i = 0; i < 20; i++) await settle();
     assert.deepEqual((await indexedDB.databases()).map((d) => d.name), ['latent-index-abc']);
     assert.equal(plugin.vaultIndex.status().state, 'idle');

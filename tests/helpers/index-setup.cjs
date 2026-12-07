@@ -79,6 +79,8 @@ function disk(name = 'index') {
     failOpen: null,
     failRead: null,
     failDelete: null,
+    /** Called before each bucket read is answered, to act in the middle of a load. */
+    onBucketRead: null,
     holdWrite: false,
     held: [],
     release() { for (const resolve of state.held.splice(0)) resolve(); },
@@ -102,6 +104,7 @@ function disk(name = 'index') {
             readManifest: async () => (state.failRead === 'manifest' ? { ok: false, failure: 'other' } : database.readManifest()),
             readBucket: async (bucket) => {
               state.reads.push(bucket);
+              if (state.onBucketRead) await state.onBucketRead(bucket);
               return state.failRead === 'bucket' ? { ok: false, failure: 'other' } : database.readBucket(bucket);
             },
             async write(change) {

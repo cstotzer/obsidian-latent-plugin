@@ -194,9 +194,18 @@ test('a scope change during the load saves nothing before every note is loaded',
   device.writes.length = 0;
   const restarted = setup({ files, device });
   restarted.reader.ready = false;
+  // The rule changes after some buckets are in memory and before the others: a save then would
+  // write the half-loaded store as the whole index.
+  device.onBucketRead = async () => {
+    if (device.reads.length !== 3) return;
+    await restarted.exclude('folder: Projekte');
+    await settle();
+  };
   const load = restarted.index.load();
-  await restarted.exclude('folder: Projekte');
   await settle();
+  await settle();
+  assert.ok(device.reads.length > 3, 'the load went on after the rule changed');
+  assert.ok(restarted.store.counts().notes > 0);
   assert.equal(device.writes.length, 0);
   restarted.reader.ready = true;
   restarted.reader.resolve();
