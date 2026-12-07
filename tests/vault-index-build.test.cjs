@@ -236,7 +236,7 @@ test('three failed batches in a row end the build with embedding-failed', async 
   assert.equal(index.status().error.code, 'embedding-failed');
   assert.match(statusText(index.status()), /^Failed: The notes could not be embedded\./);
   const failed = line('Index build failed');
-  assert.deepEqual([failed.level, failed.details[0]], ['error', { code: 'embedding-failed' }]);
+  assert.deepEqual([failed.level, failed.details[0]], ['error', { code: 'embedding-failed', reason: 'user' }]);
 });
 
 test('a model that cannot be loaded and an unexpected error end the build', async () => {
@@ -362,7 +362,7 @@ test('the start and finish lines carry counts only', async () => {
   assert.deepEqual(line('Index build started'), {
     level: 'info',
     message: 'Index build started',
-    details: [{ inScope: 2, model: DEFAULT_MODEL.id, dimensions: 384 }],
+    details: [{ inScope: 2, model: DEFAULT_MODEL.id, dimensions: 384, reason: 'user' }],
   });
   const finished = line('Index build finished');
   assert.equal(finished.level, 'info');
@@ -378,6 +378,9 @@ test('the start and finish lines carry counts only', async () => {
     failed: 0,
     cut: 0,
     outOfScope: 1,
+    removed: 0,
+    moved: 0,
+    reason: 'user',
   });
   assert.deepEqual(line('Model loaded').level, 'debug');
 });
