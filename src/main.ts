@@ -171,7 +171,7 @@ export default class LatentPlugin extends Plugin {
       notice: (message) => {
         new Notice(message);
       },
-      confirm: (request) => confirmInModal(this.app, request),
+      confirm: (request, doc) => confirmInModal(this.app, request, doc),
       embeddingModel: downloads,
       embeddingSettings: {
         get: () => store.get('embedding'),

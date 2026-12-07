@@ -96,8 +96,11 @@ export interface SettingsContext {
   readonly isDesktop: boolean;
   /** Shows a notice. */
   notice(message: string): void;
-  /** Asks in a dialog; true when the user confirmed. */
-  confirm(request: ConfirmRequest): Promise<boolean>;
+  /**
+   * Asks in a dialog; true when the user confirmed. The dialog opens in the window of `doc` (the
+   * document of the button's row: Settings has its own window on desktop).
+   */
+  confirm(request: ConfirmRequest, doc: Document): Promise<boolean>;
   readonly diagnostics: DiagnosticsActions;
   readonly embeddingModel: EmbeddingModelActions;
   readonly embeddingSettings: EmbeddingSettingsActions;

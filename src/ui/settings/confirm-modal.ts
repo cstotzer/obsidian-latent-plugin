@@ -38,9 +38,26 @@ class ConfirmModal extends Modal {
   }
 }
 
-/** Opens the dialog and resolves with the user's answer. */
-export function confirmInModal(app: App, request: ConfirmRequest): Promise<boolean> {
+/**
+ * Opens the dialog and resolves with the user's answer. `doc` is the document it is asked from;
+ * without one (a command) the dialog opens in Obsidian's active window.
+ */
+export function confirmInModal(app: App, request: ConfirmRequest, doc?: Document): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    new ConfirmModal(app, request, resolve).open();
+    openIn(doc, new ConfirmModal(app, request, resolve));
   });
+}
+
+// `Modal.open()` always uses `activeWindow`, which follows window focus and so is not always the
+// window of the clicked button. There is no API to name the window, so point Obsidian at it, as
+// its own focus handler does. It is not put back: while the dialog is open, keys such as Escape
+// reach it only if its window is the active one. The next window focus sets it again.
+function openIn(doc: Document | undefined, modal: Modal): void {
+  const win = doc?.defaultView;
+  if (doc && win) {
+    // The globals live on the main window, where plugin code runs.
+    window.activeWindow = win;
+    window.activeDocument = doc;
+  }
+  modal.open();
 }

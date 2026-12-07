@@ -202,7 +202,7 @@ export const embeddingGroup: SettingsGroup = {
               .setButtonText('Remove')
               .setDestructive()
               .onClick(() => {
-                void removeModel(context);
+                void removeModel(context, setting.settingEl.ownerDocument);
               });
           });
         },
@@ -230,12 +230,15 @@ async function importFiles(context: SettingsContext, doc: Document): Promise<voi
   if (result.outcome === 'refused') context.notice('A download is running.');
 }
 
-async function removeModel(context: SettingsContext): Promise<void> {
-  const confirmed = await context.confirm({
-    title: 'Remove the embedding model?',
-    message: 'This deletes the downloaded model from this device. The next download fetches it again.',
-    confirmText: 'Remove',
-  });
+async function removeModel(context: SettingsContext, doc: Document): Promise<void> {
+  const confirmed = await context.confirm(
+    {
+      title: 'Remove the embedding model?',
+      message: 'This deletes the downloaded model from this device. The next download fetches it again.',
+      confirmText: 'Remove',
+    },
+    doc,
+  );
   if (!confirmed) return;
   if (!(await context.embeddingModel.remove())) context.notice('A download is running.');
 }

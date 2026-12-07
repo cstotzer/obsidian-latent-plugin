@@ -52,6 +52,7 @@ function fakeModel(initial) {
 function context(model, over = {}) {
   const notices = [];
   const confirms = [];
+  const confirmDocs = [];
   const stored = { huggingFaceEndpoint: '', runtimeEndpoint: '' };
   const picks = [];
   return {
@@ -65,10 +66,11 @@ function context(model, over = {}) {
     },
     notices,
     confirms,
+    confirmDocs,
     answer: true,
     isDesktop: true,
     notice: (message) => notices.push(message),
-    confirm: async (request) => { confirms.push(request); return ctxAnswer(over); },
+    confirm: async (request, doc) => { confirms.push(request); confirmDocs.push(doc); return ctxAnswer(over); },
     diagnostics: {},
     embeddingModel: model,
     ...over,
@@ -197,6 +199,7 @@ test('Remove asks first: confirmed removes, cancelled deletes nothing; the dialo
   await settle();
   assert.deepEqual(model.calls, ['remove']);
   assert.equal(ctx.confirms.length, 1);
+  assert.deepEqual(ctx.confirmDocs, [{ name: 'settings window document' }], 'asked in the window of the button');
   assert.equal(ctx.confirms[0].confirmText, 'Remove');
   assert.match(ctx.confirms[0].title, /Remove the embedding model/);
 
