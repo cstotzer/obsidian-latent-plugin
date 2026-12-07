@@ -53,7 +53,7 @@ async function load(message: Extract<HostMessage, { type: 'load' }>): Promise<vo
   await provideWasm(env as unknown as RuntimeEnv, message.wasm, source, choice, makeGlueUrl);
   let dimensions = 0;
   const finalChoice = await loadWithThreads(env as unknown as RuntimeEnv, choice, post, async () => {
-    extractor = await pipeline('feature-extraction', message.model.id, { dtype: 'q8', device: 'wasm' });
+    extractor = await pipeline('feature-extraction', message.model.id, { dtype: message.model.dtype, device: 'wasm' });
     // The first run compiles the model: part of the load, and it proves the vector size.
     const probe = await extractor('a', { pooling: message.model.pooling, normalize: message.model.normalize });
     dimensions = probe.dims[probe.dims.length - 1] ?? 0;

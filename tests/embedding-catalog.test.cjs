@@ -62,3 +62,11 @@ test('file ids are unique and the chunk size is 8 MiB', () => {
   assert.equal(new Set(ids).size, ids.length);
   assert.equal(CHUNK_SIZE, 8 * 1024 * 1024);
 });
+
+test('the revision is the commit in every model address, and the dtype is q8 (index-store D1)', () => {
+  assert.match(DEFAULT_MODEL.revision, /^[0-9a-f]{40}$/);
+  for (const file of DEFAULT_MODEL.files) {
+    for (const url of file.urls) assert.ok(url.includes(`/resolve/${DEFAULT_MODEL.revision}/`), url);
+  }
+  assert.equal(DEFAULT_MODEL.dtype, 'q8');
+});

@@ -20,8 +20,16 @@ export interface NoteBlock {
   readonly endOffset: number;
 }
 
+/** What tells whether a note changed, without reading it (index-store design D7). */
+export interface NoteStamp {
+  readonly mtime: number;
+  readonly size: number;
+}
+
 export interface NoteContent {
   readonly path: string;
+  /** The stamp of the file, taken immediately before its text was read. */
+  readonly stamp: NoteStamp;
   /** The file name without extension. */
   readonly title: string;
   readonly aliases: readonly string[];
@@ -49,6 +57,8 @@ export interface NoteReader {
   metadataReady(): boolean;
   /** Calls `listener` on Obsidian's next `resolved`; the result stops listening. */
   onMetadataResolved(listener: () => void): () => void;
+  /** The note's modification time and size, without a read; null when there is no such file. */
+  stamp(path: string): NoteStamp | null;
   /** Reads one note; rejects only on a read error. */
   read(path: string): Promise<NoteRead>;
 }

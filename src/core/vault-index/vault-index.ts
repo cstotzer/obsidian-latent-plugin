@@ -12,7 +12,7 @@ import type { Timers } from '../embedding/model-files';
 import { Emitter } from '../events/emitter';
 import type { IndexScope, ScopeChange } from '../index-scope/scope';
 import type { Embedder } from '../ports/embedder';
-import type { NoteContent, NoteRead, NoteReader } from '../ports/note-reader';
+import type { NoteContent, NoteRead, NoteReader, NoteStamp } from '../ports/note-reader';
 import type { Sha256Factory } from '../ports/sha256';
 import type { VaultNotes } from '../ports/vault-notes';
 import { composeHeader } from './embedded-text';
@@ -76,6 +76,7 @@ interface Run {
 /** A note whose parts are being embedded. */
 interface QueuedNote {
   readonly path: string;
+  readonly stamp: NoteStamp;
   readonly sections: StoredSection[];
   readonly vectors: Float32Array;
   remaining: number;
@@ -323,6 +324,7 @@ export class VaultIndex {
     }
     const note: QueuedNote = {
       path,
+      stamp: read.note.stamp,
       sections: parts.map((part) => part.section),
       vectors: new Float32Array(parts.length * deps.store.dimensions),
       remaining: parts.length,
@@ -404,7 +406,7 @@ export class VaultIndex {
     if (!this.deps.scope.decide(note.path).inScope) {
       run.outOfScope++;
     } else {
-      this.deps.store.putNote(note.path, note.sections, note.vectors);
+      this.deps.store.putNote(note.path, note.sections, note.vectors, note.stamp);
       run.notes++;
       run.sections += note.sections.length;
     }

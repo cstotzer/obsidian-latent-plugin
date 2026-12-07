@@ -2,6 +2,7 @@
 // implementation. Vectors live in one flat Float32Array, one row per section or part; the rows of
 // a note are found by its path. A note with no section is stored too, with no rows.
 
+import type { NoteStamp } from '../ports/note-reader';
 import type { HeadingStep } from './sections';
 
 export type { HeadingStep };
@@ -21,8 +22,13 @@ export interface StoredSection {
 export interface SectionStore {
   readonly modelId: string;
   readonly dimensions: number;
-  /** Replaces all sections of one note; `vectors` holds sections.length × dimensions floats, row-major. */
-  putNote(path: string, sections: readonly StoredSection[], vectors: Float32Array): void;
+  /**
+   * Replaces all sections of one note; `vectors` holds sections.length × dimensions floats, row-major.
+   * `stamp` is the file's state the sections were made from.
+   */
+  putNote(path: string, sections: readonly StoredSection[], vectors: Float32Array, stamp: NoteStamp | null): void;
+  /** The stamp stored with a note; null without one. */
+  stampOf(path: string): NoteStamp | null;
   removeNote(path: string): boolean;
   hasNote(path: string): boolean;
   paths(): string[];
@@ -41,6 +47,7 @@ export class MemorySectionStore implements SectionStore {
   private rows: (StoredSection | null)[] = [];
   private free: number[] = [];
   private readonly notes = new Map<string, number[]>();
+  private readonly stamps = new Map<string, NoteStamp>();
 
   constructor(
     readonly modelId: string,
@@ -49,7 +56,7 @@ export class MemorySectionStore implements SectionStore {
     this.vectors = new Float32Array(FIRST_CAPACITY * dimensions);
   }
 
-  putNote(path: string, sections: readonly StoredSection[], vectors: Float32Array): void {
+  putNote(path: string, sections: readonly StoredSection[], vectors: Float32Array, stamp: NoteStamp | null): void {
     if (vectors.length !== sections.length * this.dimensions) {
       throw new Error(`Expected ${sections.length * this.dimensions} floats, got ${vectors.length}.`);
     }
@@ -60,6 +67,8 @@ export class MemorySectionStore implements SectionStore {
       rows = sections.map(() => this.free.pop() ?? this.append());
       this.notes.set(path, rows);
     }
+    if (stamp) this.stamps.set(path, stamp);
+    else this.stamps.delete(path);
     rows.forEach((row, index) => {
       this.rows[row] = sections[index];
       this.vectors.set(vectors.subarray(index * this.dimensions, (index + 1) * this.dimensions), row * this.dimensions);
@@ -71,6 +80,7 @@ export class MemorySectionStore implements SectionStore {
     const rows = this.notes.get(path);
     if (!rows) return false;
     this.notes.delete(path);
+    this.stamps.delete(path);
     this.release(rows);
     this.compact();
     return true;
@@ -78,6 +88,18 @@ export class MemorySectionStore implements SectionStore {
 
   hasNote(path: string): boolean {
     return this.notes.has(path);
+  }
+
+  stampOf(path: string): NoteStamp | null {
+    return this.stamps.get(path) ?? null;
+  }
+
+  /** Sizes the array for `sections` rows at once, before a load fills it. */
+  reserve(sections: number): void {
+    if (sections * this.dimensions <= this.vectors.length) return;
+    const sized = new Float32Array(sections * this.dimensions);
+    sized.set(this.vectors);
+    this.vectors = sized;
   }
 
   paths(): string[] {
@@ -102,6 +124,7 @@ export class MemorySectionStore implements SectionStore {
 
   clear(): void {
     this.notes.clear();
+    this.stamps.clear();
     this.rows = [];
     this.free = [];
     this.vectors = new Float32Array(FIRST_CAPACITY * this.dimensions);

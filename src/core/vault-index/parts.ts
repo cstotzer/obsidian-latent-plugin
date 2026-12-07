@@ -8,6 +8,12 @@ import type { Section } from './sections';
 export const CHAR_BUDGET = 1500;
 /** Characters of the header at most. */
 export const HEADER_CAP = 400;
+/**
+ * The version of how a note becomes embedded texts, stored with the saved index (index-store D3,
+ * D6). Raise it when the split into sections or parts, the budget, the header layout or the
+ * cleanup changes: the next build then reads and splits every note again.
+ */
+export const CHUNKER_VERSION = 1;
 
 export interface Part {
   /** Numbered from 1; null when the section is one part. */
