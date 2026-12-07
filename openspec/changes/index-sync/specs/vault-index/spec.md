@@ -140,7 +140,7 @@ After loading the saved index, and after Obsidian has read the vault's metadata 
 - **THEN** `b.md` is removed from the index and from the device
 
 ### Requirement: The index logs counts and failures
-Latent SHALL log with the source `vault-index`: at info, the start of a build by hand or a reconcile on its own (with reason), its end when by hand or when it changed something (notes, sections, skipped notes by reason, cut texts, duration, sections per second), a cancel, each removal after a scope change; at warn, a failing note or batch (counts, kind); at error, a failed build. A reconcile on its own that changed nothing SHALL end at debug. A failed note's path SHALL be logged at debug only.
+Latent SHALL log as `vault-index`: at info, the start of a build by hand or a reconcile on its own (notes in scope, model, reason), its end when by hand or when it changed something (notes, sections, skipped notes by reason, cut texts, duration, sections per second), a cancel, each removal after a scope change; at warn, a failing note or batch (counts, kind); at error, a failed build. A reconcile on its own that changed nothing SHALL end at debug. A failed note's path SHALL go to debug only.
 
 #### Scenario: A finished build at level info
 - **GIVEN** the log level is info
