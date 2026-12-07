@@ -1,9 +1,9 @@
 // The embedded text (section-index design D4): a short header with the note's metadata, and the
 // light cleanup of the body. The cleanup only ever deletes ranges: comments and embeds whole,
-// the brackets and targets around a link's display text. Code is kept as written. Nothing here
-// is logged.
+// the brackets and targets around a link's display text. Code and math blocks are kept as written.
+// Comments follow the blocks of Obsidian's metadata cache. Nothing here is logged.
 
-import type { NoteContent } from '../ports/note-reader';
+import type { NoteBlock, NoteContent } from '../ports/note-reader';
 import { HEADER_CAP } from './parts';
 
 export interface Range {
@@ -11,11 +11,15 @@ export interface Range {
   readonly end: number;
 }
 
-/** The ranges of one cleanup pass over a text: what to delete, and where code is. */
+/** The ranges of one cleanup pass over a text: what to delete, and what is kept as written. */
 export interface Cleanup {
   readonly removed: readonly Range[];
+  /** Code, and math blocks. */
   readonly code: readonly Range[];
 }
+
+/** What the cleanup needs of one of the note's blocks. */
+export type CleanupBlock = Pick<NoteBlock, 'type' | 'startOffset' | 'endOffset'>;
 
 const FENCE_OPEN = /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})/;
 const FENCE_CLOSE = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})[ \t]*$/;
@@ -78,13 +82,20 @@ function wikiLinkEnd(text: string, from: number): number | null {
 }
 
 /**
- * Finds what the cleanup deletes between `from` and the end of `text`. `codeBlocks` are the code
- * blocks Obsidian found (indented ones have no fence), sorted by start; they are kept untouched.
+ * Finds what the cleanup deletes between `from` and the end of `text`. `noteBlocks` are the blocks
+ * Obsidian found, sorted by start: a `comment` block is deleted whole, `code` (indented ones have no
+ * fence) and `math` blocks are kept untouched, and an inline `%%` pairs only within its block.
  */
-export function findCleanup(text: string, from = 0, codeBlocks: readonly Range[] = []): Cleanup {
+export function findCleanup(text: string, from: number, noteBlocks: readonly CleanupBlock[]): Cleanup {
   const removed: Range[] = [];
   const code: Range[] = [];
-  const blocks = new Map(codeBlocks.map((block) => [block.start, block.end]));
+  const blocks = noteBlocks.map((block) => ({ type: block.type, start: block.startOffset, end: block.endOffset }));
+  const starting = new Map(blocks.map((block) => [block.start, block]));
+  /** The end of the block that holds `at`; `at` itself outside every block (a heading line). */
+  const blockEndAt = (at: number): number => {
+    const block = blocks[firstAfter(blocks, at)];
+    return block && block.start <= at ? block.end : at;
+  };
   // The closing brackets of links already seen: deleted when the scan reaches them.
   const later = new Map<number, number>();
   const remove = (start: number, end: number): void => {
@@ -98,10 +109,21 @@ export function findCleanup(text: string, from = 0, codeBlocks: readonly Range[]
       at = skipTo;
       continue;
     }
-    const blockEnd = blocks.get(at) ?? (at === from || text[at - 1] === '\n' ? fenceEnd(text, at) : null);
-    if (blockEnd !== null && blockEnd > at) {
-      code.push({ start: at, end: blockEnd });
-      at = blockEnd;
+    const block = starting.get(at);
+    if (block?.type === 'comment' && block.end > at) {
+      remove(at, block.end);
+      at = block.end;
+      continue;
+    }
+    const keptEnd =
+      block?.type === 'code' || block?.type === 'math'
+        ? block.end
+        : at === from || text[at - 1] === '\n'
+          ? fenceEnd(text, at)
+          : null;
+    if (keptEnd !== null && keptEnd > at) {
+      code.push({ start: at, end: keptEnd });
+      at = keptEnd;
       continue;
     }
     const char = text[at];
@@ -113,14 +135,17 @@ export function findCleanup(text: string, from = 0, codeBlocks: readonly Range[]
       const end = inlineCodeEnd(text, at, ticks);
       if (end !== null) code.push({ start: at, end });
       at = end ?? at + ticks;
-    } else if (text.startsWith('%%', at) || text.startsWith('<!--', at)) {
-      const [open, close] = char === '%' ? ['%%', '%%'] : ['<!--', '-->'];
-      const found = text.indexOf(close, at + open.length);
-      // An `%%` that is never closed hides the rest of the note in Obsidian; an unclosed
-      // `<!--` is kept as written.
-      const end = found >= 0 ? found + close.length : open === '%%' ? text.length : null;
-      if (end !== null) remove(at, end);
-      at = end ?? at + open.length;
+    } else if (text.startsWith('%%', at)) {
+      // Obsidian shows an `%%` that is not closed in its block as written.
+      const found = text.indexOf('%%', at + 2);
+      const closed = found >= 0 && found + 2 <= blockEndAt(at);
+      if (closed) remove(at, found + 2);
+      at = closed ? found + 2 : at + 2;
+    } else if (text.startsWith('<!--', at)) {
+      // An unclosed `<!--` is kept as written.
+      const found = text.indexOf('-->', at + 4);
+      if (found >= 0) remove(at, found + 3);
+      at = found >= 0 ? found + 3 : at + 4;
     } else if (text.startsWith('![[', at)) {
       const end = wikiLinkEnd(text, at + 1);
       if (end !== null) remove(at, end + 2);
@@ -163,7 +188,7 @@ export function findCleanup(text: string, from = 0, codeBlocks: readonly Range[]
 }
 
 /** The first index whose range ends after `from` (the ranges are sorted and do not overlap). */
-function firstAfter(ranges: readonly Range[], from: number): number {
+function firstAfter(ranges: readonly Pick<Range, 'end'>[], from: number): number {
   let low = 0;
   let high = ranges.length;
   while (low < high) {
@@ -210,9 +235,9 @@ export function renderCleaned(text: string, cleanup: Cleanup, from = 0, to = tex
   return out.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
 }
 
-/** The cleaned body of one text. */
-export function cleanBody(text: string): string {
-  return renderCleaned(text, findCleanup(text));
+/** The cleaned body of one text, with the blocks Obsidian found in it. */
+export function cleanBody(text: string, blocks: readonly CleanupBlock[]): string {
+  return renderCleaned(text, findCleanup(text, 0, blocks));
 }
 
 const isScalar = (value: unknown): value is string | number | boolean =>

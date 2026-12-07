@@ -107,7 +107,7 @@ The **tab** (`src/ui/settings/settings-tab.ts`) uses Obsidian's declarative API 
 | Where | What |
 |---|---|
 | `src/core/vault-index/sections.ts` | `splitSections(note)`: a section per heading (H1 to H6) and one for the preamble, heading paths with ordinals, 0-based line ranges, cleaned blocks; a section empty after the cleanup is left out; a cache that does not match the text throws `StaleMetadata` |
-| `src/core/vault-index/embedded-text.ts` | the cleanup (comments and embeds removed, an unclosed `%%` to the end of the note, links as their display text, code untouched) and `composeHeader` (`Title`, `Aliases`, `Tags`, `Section`, the indexed properties; capped at `HEADER_CAP`) |
+| `src/core/vault-index/embedded-text.ts` | the cleanup (the cache's `comment` blocks, inline `%%…%%` closed in the same block, HTML comments and embeds removed, links as their display text, code and `math` blocks untouched) and `composeHeader` (`Title`, `Aliases`, `Tags`, `Section`, the indexed properties; capped at `HEADER_CAP`) |
 | `src/core/vault-index/parts.ts` | `CHAR_BUDGET` (1,500 characters, header included): a longer section is split at block boundaries; one block over the budget stays whole |
 | `src/core/vault-index/hash.ts` | SHA-256 of the embedded text through the `Sha256Factory` port |
 | `src/core/vault-index/store.ts` | `SectionStore` and `MemorySectionStore`: one flat `Float32Array` (384 floats a row, from 1,024 rows, doubling), rows per note path, freed rows reused and compacted above a quarter free; a note is stored whole or not at all, also with no section |

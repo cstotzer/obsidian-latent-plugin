@@ -1,7 +1,10 @@
 // Derives a `NoteContent` (src/core/ports/note-reader.ts) from Markdown, the way Obsidian's metadata
 // cache would, for tests only: ATX headings (indented by up to 3 spaces too), setext headings, fenced
 // code, thematic breaks, blank-line blocks and lists, with 0-based lines and offsets (a heading's
-// offset is at its line start, a setext heading's end covers its underline). Frontmatter: `key: value`, `[a, b]` lists and `- item` lists.
+// offset is at its line start, a setext heading's end covers its underline), `$$` math blocks, and
+// `%%` comment blocks: a line that opens with `%%` starts one, to the line of its closing `%%`, or to
+// the end of the note, with no headings inside. (A line where text follows the closing `%%` is read as
+// a paragraph; that shape is not checked against Obsidian.) Frontmatter: `key: value`, `[a, b]` lists and `- item` lists.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -38,6 +41,18 @@ const LIST = /^\s*([-*+]|\d+[.)])\s/;
 const ATX = /^ {0,3}(#{1,6})\s+(.*?)\s*$/;
 const UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
 const BREAK = /^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$/;
+const COMMENT = /^ {0,3}%%/;
+const MATH = /^ {0,3}\$\$/;
+
+/** The last line of the block that opens with `mark` on line `first`, or null when it is not closed. */
+function closingLine(lines, first, mark) {
+  let from = lines[first].indexOf(mark) + mark.length;
+  for (let i = first; i < lines.length; i++, from = 0) {
+    const found = lines[i].indexOf(mark, from);
+    if (found >= 0) return { line: i, rest: lines[i].slice(found + mark.length).trim() };
+  }
+  return null;
+}
 
 function noteContent(filePath, text) {
   const lines = text.split('\n');
@@ -63,11 +78,20 @@ function noteContent(filePath, text) {
   while (at < lines.length) {
     const line = lines[at];
     const heading = ATX.exec(line);
+    const comment = COMMENT.test(line) ? closingLine(lines, at, '%%') : null;
     if (line.trim() === '') {
       at++;
     } else if (heading) {
       headings.push({ text: heading[2], level: heading[1].length, line: at, offset: offsets[at], endOffset: end(at) });
       at++;
+    } else if (COMMENT.test(line) && !comment?.rest) {
+      const last = comment ? comment.line : lines.length - 1;
+      block('comment', at, last);
+      at = last + 1;
+    } else if (MATH.test(line)) {
+      const last = closingLine(lines, at, '$$')?.line ?? lines.length - 1;
+      block('math', at, last);
+      at = last + 1;
     } else if (line.startsWith('```')) {
       let last = at + 1;
       while (last < lines.length - 1 && !lines[last].startsWith('```')) last++;

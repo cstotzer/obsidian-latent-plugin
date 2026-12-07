@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
+const { noteContent } = require('./helpers/note-cache.cjs');
 
 const { cleanBody, composeHeader, formatPropertyValue } = loadSource('core/vault-index/embedded-text.ts');
 const { composeText, HEADER_CAP } = loadSource('core/vault-index/parts.ts');
@@ -10,6 +11,8 @@ const { composeText, HEADER_CAP } = loadSource('core/vault-index/parts.ts');
 const note = (over = {}) => ({ title: 'Lakehouse', aliases: [], tags: [], frontmatter: null, ...over });
 const steps = (...texts) => texts.map((text) => ({ text, ordinal: 2 }));
 const none = new Set();
+/** The cleanup of a text with the blocks Obsidian's cache would give for it. */
+const clean = (text) => cleanBody(text, noteContent('n.md', text).blocks);
 
 test('the header holds title, aliases, tags, heading path and properties, in that order', () => {
   const header = composeHeader(
@@ -49,7 +52,7 @@ test('property values: text, number, boolean, list and date text; empty and obje
 
 test('comments, links and embeds', () => {
   assert.equal(
-    cleanBody('Siehe [[Data Mesh|das Mesh]] und [[Lakehouse]]. %%intern%% ![[diagram.png]]\n\n```\ncode\n```'),
+    clean('Siehe [[Data Mesh|das Mesh]] und [[Lakehouse]]. %%intern%% ![[diagram.png]]\n\n```\ncode\n```'),
     'Siehe das Mesh und Lakehouse.\n\n```\ncode\n```',
   );
 });
@@ -64,23 +67,45 @@ test('each kind of link, comment and embed', () => {
     ['[![badge](https://img)](https://example.com) x', ' x'],
     ['a ![alt](pic.png) b', 'a  b'],
     ['a <!-- one\ntwo --> b', 'a  b'],
-    ['a %%one\n\ntwo%% b', 'a  b'],
+    ['a %%one\ntwo%% b', 'a  b'],
+    ['%%one\n\ntwo%%\n\nstays', 'stays'],
     ['- [ ] task (open)', '- [ ] task (open)'],
     ['a <!-- never closed', 'a <!-- never closed'],
     ['100\\%% sure', '100\\%% sure'],
     ['one\n\n\n\n\ntwo', 'one\n\ntwo'],
   ];
-  for (const [input, expected] of cases) assert.equal(cleanBody(input), expected, input);
+  for (const [input, expected] of cases) assert.equal(clean(input), expected, input);
 });
 
-test('a comment with no closing `%%` removes the rest of the text', () => {
-  assert.equal(cleanBody('Sichtbar. %%intern\n\nmehr [[Link]]\n\n```\ncode\n```'), 'Sichtbar.');
-  assert.equal(cleanBody('100%% sure'), '100');
-  assert.equal(cleanBody('[text %% x](url) y'), 'text');
+test('an inline `%%` that is not closed in its block stays as written', () => {
+  for (const text of ['Sichtbar. %%intern', 'Es sind 100%% sicher.', 'Sichtbar. %%intern\n\nmehr']) {
+    assert.equal(clean(text), text);
+  }
+  assert.equal(clean('[text %% x](url) y'), 'text %% x y');
+});
+
+test('an inline `%%…%%` that closes in its paragraph is removed', () => {
+  assert.equal(clean('Vorher %%intern%% nachher.\n\n100%% sicher.'), 'Vorher  nachher.\n\n100%% sicher.');
+});
+
+test('an `%%` pair across two paragraphs is not removed', () => {
+  const text = 'Sichtbar. %%intern\n\nintern%% Wieder da.';
+  assert.equal(clean(text), text);
+});
+
+test('a comment block is dropped whole, closed or not', () => {
+  assert.equal(clean('Sichtbar.\n\n%%intern\n\nmehr'), 'Sichtbar.');
+  assert.equal(clean('Sichtbar.\n\n%%\nintern `x`\n```\n%%\n\nWieder da.'), 'Sichtbar.\n\nWieder da.');
+});
+
+test('a math block is kept as written, and its `%%` pairs with nothing', () => {
+  const math = '$$\na %% b [[x]]\n\n\n\n<!-- c --> %%\n$$';
+  assert.equal(clean(math), math);
+  assert.equal(clean('$$\na %% b\n$$\n\nText %%intern%% da.'), '$$\na %% b\n$$\n\nText  da.');
 });
 
 test('`%%` inside code opens no comment', () => {
-  for (const text of ['```\n%%\n```\n\nstays', 'a `%%` b', '~~~\nx %% y\n~~~\nstays']) assert.equal(cleanBody(text), text);
+  for (const text of ['```\n%%\n```\n\nstays', 'a `%%` b', '~~~\nx %% y\n~~~\nstays']) assert.equal(clean(text), text);
 });
 
 test('code is kept as written, inline and fenced', () => {
@@ -91,7 +116,7 @@ test('code is kept as written, inline and fenced', () => {
     '~~~\n![[x]]\n~~~',
     '> ```\n> [[quoted]]\n> ```',
   ]) {
-    assert.equal(cleanBody(code), code);
+    assert.equal(clean(code), code);
   }
 });
 

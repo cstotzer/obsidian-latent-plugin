@@ -101,11 +101,8 @@ function ranges(note: NoteContent): { headings: HeadingStep[]; start: number; en
 
 export function splitSections(note: NoteContent): Section[] {
   checkConsistency(note);
-  const codeBlocks = note.blocks
-    .filter((block) => block.type === 'code')
-    .map((block) => ({ start: block.startOffset, end: block.endOffset }));
-  // One pass over the whole body, so a comment that spans blocks or headings is removed whole.
-  const cleanup = findCleanup(note.text, note.bodyStart, codeBlocks);
+  // One pass over the whole body; the blocks say where a comment ends and what stays as written.
+  const cleanup = findCleanup(note.text, note.bodyStart, note.blocks);
   const sections: Section[] = [];
   let next = 0;
   for (const range of ranges(note)) {

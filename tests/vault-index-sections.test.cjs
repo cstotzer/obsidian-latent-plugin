@@ -131,15 +131,30 @@ test('setext and indented headings with CRLF line endings are not stale', () => 
   assert.deepEqual(sections.map(pathOf), ['Titel', 'Zwei']);
 });
 
-test('an unclosed comment hides the rest of the note, across headings', () => {
+test('an unclosed comment inside a paragraph stays, and the later sections too', () => {
   const sections = split('## Eins\n\nSichtbar. %%intern\n\n## Zwei\n\nAuch intern.');
+  assert.deepEqual(sections.map(pathOf), ['Eins', 'Zwei']);
+  assert.deepEqual(sections.map(bodyOf), ['Sichtbar. %%intern', 'Auch intern.']);
+});
+
+test('a comment block to the end of the note is dropped, with no later section', () => {
+  const note = noteContent('n.md', '## Eins\n\nSichtbar.\n\n%%intern\n\n## Zwei\n\nAuch intern.');
+  assert.deepEqual(note.blocks.map((block) => block.type), ['paragraph', 'comment']);
+  assert.deepEqual(note.headings.map((heading) => heading.text), ['Eins']);
+  const sections = splitSections(note);
   assert.deepEqual(sections.map(pathOf), ['Eins']);
   assert.deepEqual(sections.map(bodyOf), ['Sichtbar.']);
 });
 
-test('a comment closed in a later section pairs with it', () => {
+test('percent signs in a math block are kept, and the later section too', () => {
+  const note = noteContent('n.md', '$$\na %% b\n$$\n\n## Danach\n\nText.');
+  assert.equal(note.blocks[0].type, 'math');
+  assert.deepEqual(splitSections(note).map(bodyOf), ['$$\na %% b\n$$', 'Text.']);
+});
+
+test('an inline `%%` never pairs with one in a later section', () => {
   const sections = split('## Eins\n\nSichtbar. %%intern\n\n## Zwei\n\nintern%% Wieder da.');
-  assert.deepEqual(sections.map(bodyOf), ['Sichtbar.', ' Wieder da.']);
+  assert.deepEqual(sections.map(bodyOf), ['Sichtbar. %%intern', 'intern%% Wieder da.']);
 });
 
 test('a cache that does not match the text is stale', () => {
