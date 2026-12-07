@@ -1,6 +1,6 @@
 {
   "name": "latent-plugin",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Latent: a semantic index of the vault with a stable API for other plugins",
   "main": "main.js",
