@@ -92,7 +92,7 @@ A property of a note SHALL be part of the embedded text only when its name is li
 - **THEN** no embedded text holds a property name or value
 
 ### Requirement: Hidden content and embeds are left out of the embedded text
-Before embedding, Latent SHALL remove Obsidian comments (`%%…%%`; one with no closing `%%` runs to the end of the note) and HTML comments from a section's body, SHALL replace each wiki link with its display text (the alias after `|`, else the link target), and SHALL remove image and file embeds. Code SHALL be kept.
+Before embedding, Latent SHALL remove Obsidian comments (a comment block as Obsidian's metadata gives it, and an inline `%%…%%` that closes in the same block; an `%%` not closed in its block stays) and HTML comments from a section's body, SHALL leave code and math blocks as written, SHALL replace each wiki link with its display text (the alias after `|`, else the link target), and SHALL remove image and file embeds. Code SHALL be kept.
 
 #### Scenario: Comments, links and embeds
 - **GIVEN** a section body `Siehe [[Data Mesh|das Mesh]] und [[Lakehouse]]. %%intern%% ![[diagram.png]]` followed by a code block
@@ -102,7 +102,17 @@ Before embedding, Latent SHALL remove Obsidian comments (`%%…%%`; one with no 
 #### Scenario: An unclosed comment
 - **GIVEN** a note with `## Eins` whose body is `Sichtbar. %%intern`, followed by `## Zwei` whose body is `Auch intern.`
 - **WHEN** the note is indexed
-- **THEN** the embedded body of `Eins` reads `Sichtbar.`, and `Zwei` has no section of its own
+- **THEN** the embedded body of `Eins` reads `Sichtbar. %%intern`, and the embedded body of `Zwei` reads `Auch intern.`
+
+#### Scenario: A comment block
+- **GIVEN** a note with `## Eins` whose body is `Sichtbar.`, then a blank line and `%%intern`, then `## Zwei` with the body `Auch intern.`, and no closing `%%`, so Obsidian's metadata gives one comment block to the end of the note and no heading `Zwei`
+- **WHEN** the note is indexed
+- **THEN** the embedded body of `Eins` reads `Sichtbar.`, and there is no section for `Zwei`
+
+#### Scenario: Percent signs in math
+- **GIVEN** a note with a math block `$$` / `a %% b` / `$$`, followed by `## Danach` whose body is `Text.`
+- **WHEN** the note is indexed
+- **THEN** the math block is embedded as written, and the embedded body of `Danach` reads `Text.`
 
 ### Requirement: Excluded notes are never read
 A build SHALL ask the index scope for each note before reading it. A note that is out of scope SHALL NOT be read, embedded or stored. A note whose scope cannot be decided yet (its metadata not read by Obsidian) SHALL NOT be read and SHALL be counted as skipped. A note SHALL be stored only when it is still in scope at the moment its sections are stored.
