@@ -116,12 +116,11 @@ export function findCleanup(text: string, from = 0, codeBlocks: readonly Range[]
     } else if (text.startsWith('%%', at) || text.startsWith('<!--', at)) {
       const [open, close] = char === '%' ? ['%%', '%%'] : ['<!--', '-->'];
       const found = text.indexOf(close, at + open.length);
-      if (found < 0) {
-        at += open.length;
-      } else {
-        remove(at, found + close.length);
-        at = found + close.length;
-      }
+      // An `%%` that is never closed hides the rest of the note in Obsidian; an unclosed
+      // `<!--` is kept as written.
+      const end = found >= 0 ? found + close.length : open === '%%' ? text.length : null;
+      if (end !== null) remove(at, end);
+      at = end ?? at + open.length;
     } else if (text.startsWith('![[', at)) {
       const end = wikiLinkEnd(text, at + 1);
       if (end !== null) remove(at, end + 2);

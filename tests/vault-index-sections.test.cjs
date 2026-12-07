@@ -86,11 +86,73 @@ test('a comment that spans blocks and a heading is removed whole', () => {
   assert.match(sections.map(bodyOf).join('\n'), /Visible[\s\S]*also visible/);
 });
 
+test('setext and indented headings start sections; the underline is in no body', () => {
+  const sections = split('Titel\n===\n\nEin Absatz.\n\n  ## Details\n\nNoch einer.');
+  assert.deepEqual(sections.map(pathOf), ['Titel', 'Titel > Details']);
+  assert.deepEqual(sections.map(bodyOf), ['Ein Absatz.', 'Noch einer.']);
+  assert.deepEqual(sections.map((section) => section.lines), [[3, 3], [7, 7]]);
+});
+
+test('the setext fixture: both underlines, and a `---` after a blank line stays in the body', () => {
+  const sections = split(fixtureText('setext.md'));
+  assert.deepEqual(sections.map(pathOf), ['Titel', 'Titel > Details', 'Titel > Unterthema']);
+  assert.deepEqual(sections.map(bodyOf), [
+    'Ein Absatz unter dem Titel.',
+    'Noch ein Absatz.',
+    'Text darunter.\n\n---\n\nNach der Trennlinie.',
+  ]);
+});
+
+test('a setext body starts after the underline also when the heading ends before it', () => {
+  // The cache's end of a setext heading may stop at the text line; a block there must not be read.
+  const note = noteContent('n.md', 'Titel\n===\nEin Absatz.');
+  const offset = note.text.indexOf('===');
+  const underline = { type: 'paragraph', startLine: 1, endLine: 1, startOffset: offset, endOffset: offset + 3 };
+  const sections = splitSections({
+    ...note,
+    headings: [{ ...note.headings[0], endOffset: 'Titel'.length }],
+    blocks: [underline, ...note.blocks],
+  });
+  assert.deepEqual(sections.map(bodyOf), ['Ein Absatz.']);
+  assert.deepEqual(sections[0].lines, [2, 2]);
+});
+
+test('setext and indented headings with CRLF line endings are not stale', () => {
+  const text = 'Titel\r\n---\r\n\r\nText.\r\n\r\n ## Zwei\r\n\r\nMehr.';
+  const at = (part) => text.indexOf(part);
+  const heading = (name, level, offset, endOffset) => ({ text: name, level, line: 0, offset, endOffset });
+  const block = (part) => ({ type: 'paragraph', startLine: 0, endLine: 0, startOffset: at(part), endOffset: at(part) + part.length });
+  const sections = splitSections({
+    ...noteContent('n.md', ''),
+    text,
+    headings: [heading('Titel', 2, 0, at('---') + 3), heading('Zwei', 2, at(' ## Zwei'), at(' ## Zwei') + 8)],
+    blocks: [block('Text.'), block('Mehr.')],
+  });
+  assert.deepEqual(sections.map(pathOf), ['Titel', 'Zwei']);
+});
+
+test('an unclosed comment hides the rest of the note, across headings', () => {
+  const sections = split('## Eins\n\nSichtbar. %%intern\n\n## Zwei\n\nAuch intern.');
+  assert.deepEqual(sections.map(pathOf), ['Eins']);
+  assert.deepEqual(sections.map(bodyOf), ['Sichtbar.']);
+});
+
+test('a comment closed in a later section pairs with it', () => {
+  const sections = split('## Eins\n\nSichtbar. %%intern\n\n## Zwei\n\nintern%% Wieder da.');
+  assert.deepEqual(sections.map(bodyOf), ['Sichtbar.', ' Wieder da.']);
+});
+
 test('a cache that does not match the text is stale', () => {
   const note = noteContent('n.md', '# Title\n\nText.');
   const stale = (change) => assert.throws(() => splitSections({ ...note, ...change }), { name: 'StaleMetadata' });
+  const heading = (offset, endOffset) => ({ headings: [{ ...note.headings[0], offset, endOffset }] });
   stale({ text: 'short' });
+  // The line at the heading's offset is no heading: no `#`, no underline after it.
   stale({ text: 'x Title\n\nText.' });
-  stale({ headings: [{ ...note.headings[0], offset: 999, endOffset: 1005 }] });
+  stale({ text: '#Title.\n\nText.' });
+  stale({ text: '    # x\n\nText.' });
+  // An offset inside a line.
+  stale({ text: 'a # Titl\n\nText.', ...heading(2, 8) });
+  stale(heading(999, 1005));
   stale({ bodyStart: 999 });
 });

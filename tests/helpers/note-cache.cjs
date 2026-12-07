@@ -1,6 +1,7 @@
 // Derives a `NoteContent` (src/core/ports/note-reader.ts) from Markdown, the way Obsidian's metadata
-// cache would, for tests only: ATX headings, fenced code, blank-line blocks and lists, with 0-based
-// lines and offsets. Frontmatter: `key: value`, `[a, b]` lists and `- item` lists.
+// cache would, for tests only: ATX headings (indented by up to 3 spaces too), setext headings, fenced
+// code, thematic breaks, blank-line blocks and lists, with 0-based lines and offsets (a heading's
+// offset is at its line start, a setext heading's end covers its underline). Frontmatter: `key: value`, `[a, b]` lists and `- item` lists.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -34,6 +35,9 @@ function parseFrontmatter(lines) {
 }
 
 const LIST = /^\s*([-*+]|\d+[.)])\s/;
+const ATX = /^ {0,3}(#{1,6})\s+(.*?)\s*$/;
+const UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
+const BREAK = /^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$/;
 
 function noteContent(filePath, text) {
   const lines = text.split('\n');
@@ -58,7 +62,7 @@ function noteContent(filePath, text) {
   const block = (type, first, last) => blocks.push({ type, startLine: first, endLine: last, startOffset: offsets[first], endOffset: end(last) });
   while (at < lines.length) {
     const line = lines[at];
-    const heading = /^(#{1,6})\s+(.*?)\s*$/.exec(line);
+    const heading = ATX.exec(line);
     if (line.trim() === '') {
       at++;
     } else if (heading) {
@@ -69,11 +73,23 @@ function noteContent(filePath, text) {
       while (last < lines.length - 1 && !lines[last].startsWith('```')) last++;
       block('code', at, last);
       at = last + 1;
+    } else if (BREAK.test(line)) {
+      // After a blank line (or another block) `---` is a thematic break, not a setext underline.
+      block('thematicBreak', at, at);
+      at++;
     } else {
       const type = LIST.test(line) ? 'list' : 'paragraph';
       let last = at;
-      while (last + 1 < lines.length && lines[last + 1].trim() !== '' && !/^(#{1,6}\s|```)/.test(lines[last + 1])) last++;
-      block(type, at, last);
+      const underlines = (i) => type === 'paragraph' && UNDERLINE.test(lines[i]);
+      while (last + 1 < lines.length && lines[last + 1].trim() !== '' && !/^( {0,3}#{1,6}\s|```)/.test(lines[last + 1]) && !underlines(last + 1)) last++;
+      if (last + 1 < lines.length && underlines(last + 1)) {
+        const title = lines.slice(at, last + 1).map((l) => l.trim()).join('\n');
+        last++;
+        const level = lines[last].trim().startsWith('=') ? 1 : 2;
+        headings.push({ text: title, level, line: at, offset: offsets[at], endOffset: end(last) });
+      } else {
+        block(type, at, last);
+      }
       at = last + 1;
     }
   }

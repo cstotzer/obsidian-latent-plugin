@@ -66,10 +66,21 @@ test('each kind of link, comment and embed', () => {
     ['a <!-- one\ntwo --> b', 'a  b'],
     ['a %%one\n\ntwo%% b', 'a  b'],
     ['- [ ] task (open)', '- [ ] task (open)'],
-    ['100%% sure', '100%% sure'],
+    ['a <!-- never closed', 'a <!-- never closed'],
+    ['100\\%% sure', '100\\%% sure'],
     ['one\n\n\n\n\ntwo', 'one\n\ntwo'],
   ];
   for (const [input, expected] of cases) assert.equal(cleanBody(input), expected, input);
+});
+
+test('a comment with no closing `%%` removes the rest of the text', () => {
+  assert.equal(cleanBody('Sichtbar. %%intern\n\nmehr [[Link]]\n\n```\ncode\n```'), 'Sichtbar.');
+  assert.equal(cleanBody('100%% sure'), '100');
+  assert.equal(cleanBody('[text %% x](url) y'), 'text');
+});
+
+test('`%%` inside code opens no comment', () => {
+  for (const text of ['```\n%%\n```\n\nstays', 'a `%%` b', '~~~\nx %% y\n~~~\nstays']) assert.equal(cleanBody(text), text);
 });
 
 test('code is kept as written, inline and fenced', () => {

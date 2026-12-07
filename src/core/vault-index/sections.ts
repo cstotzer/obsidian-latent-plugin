@@ -35,12 +35,35 @@ export class StaleMetadata extends Error {
   }
 }
 
+const ATX_LINE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+
+/**
+ * Where the body under a heading starts, or null when no heading as Markdown writes it is there:
+ * an ATX line, or a setext heading whose underline is the last of its lines or the line after them.
+ */
+function headingBodyStart(text: string, offset: number, endOffset: number): number | null {
+  if (offset > 0 && text[offset - 1] !== '\n') return null;
+  const lines = text.slice(offset, endOffset).split(/\r?\n/);
+  if (ATX_LINE.test(lines[0])) return endOffset;
+  if (lines[0].trim() === '') return null;
+  if (lines.length > 1 && SETEXT_UNDERLINE.test(lines[lines.length - 1])) return endOffset;
+  // The heading's position stops before the underline: the body starts after the next line.
+  const lineBreak = text.indexOf('\n', endOffset);
+  if (lineBreak < 0) return null;
+  const nextBreak = text.indexOf('\n', lineBreak + 1);
+  const next = nextBreak < 0 ? text.length : nextBreak;
+  return SETEXT_UNDERLINE.test(text.slice(lineBreak + 1, next).replace(/\r$/, '')) ? next : null;
+}
+
 function checkConsistency(note: NoteContent): void {
   const length = note.text.length;
   const outside = (start: number, end: number): boolean => start < 0 || end < start || end > length;
   if (note.bodyStart > length) throw new StaleMetadata();
   for (const heading of note.headings) {
-    if (outside(heading.offset, heading.endOffset) || note.text[heading.offset] !== '#') throw new StaleMetadata();
+    if (outside(heading.offset, heading.endOffset) || headingBodyStart(note.text, heading.offset, heading.endOffset) === null) {
+      throw new StaleMetadata();
+    }
   }
   for (const block of note.blocks) {
     if (outside(block.startOffset, block.endOffset)) throw new StaleMetadata();
@@ -68,7 +91,8 @@ function ranges(note: NoteContent): { headings: HeadingStep[]; start: number; en
     stack.push({ level: heading.level, step: { text: heading.text, ordinal }, children: new Map() });
     out.push({
       headings: stack.flatMap((ancestor) => (ancestor.step ? [ancestor.step] : [])),
-      start: heading.endOffset,
+      // Never null here: checkConsistency has seen every heading.
+      start: headingBodyStart(note.text, heading.offset, heading.endOffset) ?? heading.endOffset,
       end: note.text.length,
     });
   }
