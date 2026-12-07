@@ -19,15 +19,18 @@ test('groups that do not apply are left out, and the input is not changed', () =
   assert.deepEqual(groups.map((g) => g.info.id), ['x', 'y']);
 });
 
-test('the real groups are ordered Embedding model (100), Index scope (200), Diagnostics (900)', () => {
+test('the real groups are ordered Embedding model (100), Index scope (200), Index (300), Diagnostics (900)', () => {
   const { embeddingTabGroup } = loadSource('core/embedding/settings.ts');
   const { indexScopeTabGroup } = loadSource('core/index-scope/settings.ts');
   const { diagnosticsTabGroup } = loadSource('core/diagnostics/settings.ts');
-  const groups = [diagnosticsTabGroup, indexScopeTabGroup, embeddingTabGroup].map((info) => ({ info }));
+  const { vaultIndexTabGroup } = loadSource('core/vault-index/settings.ts');
+  const groups = [diagnosticsTabGroup, vaultIndexTabGroup, indexScopeTabGroup, embeddingTabGroup].map((info) => ({ info }));
   assert.deepEqual(orderTabGroups(groups).map((g) => [g.info.id, g.info.order]), [
     ['embedding-model', 100],
     ['index-scope', 200],
+    ['vault-index', 300],
     ['diagnostics-logging', 900],
   ]);
+  assert.deepEqual(vaultIndexTabGroup, { id: 'vault-index', heading: 'Index', order: 300 });
   assert.deepEqual(indexScopeTabGroup, { id: 'index-scope', heading: 'Index scope', order: 200 });
 });

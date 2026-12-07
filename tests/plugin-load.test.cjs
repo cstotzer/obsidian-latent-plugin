@@ -224,7 +224,10 @@ for (const desktop of [true, false]) {
     const created = countWorkers();
     try {
       const { commands, plugin } = await loadPlugin(desktop ? { desktop: true } : {});
-      assert.deepEqual(commands.map((c) => [c.id, c.name]), [['test-embedding-model', 'Test the embedding model']]);
+      assert.deepEqual(commands.map((c) => [c.id, c.name]), [
+        ['test-embedding-model', 'Test the embedding model'],
+        ['build-index', 'Build the index'],
+      ]);
       assert.equal(typeof commands[0].callback, 'function');
       assert.deepEqual(created, [], 'no worker at load');
       await plugin.diagnostics.close();
@@ -257,7 +260,7 @@ test('loading the plugin requests no file and opens no IndexedDB; the tab has "E
       assert.deepEqual(obsidianStub.requestUrl.calls, [], `no request at load (desktop: ${desktop})`);
       assert.equal(indexedDbReads, 0, `no IndexedDB access at load (desktop: ${desktop})`);
       const groups = tabs[0].getSettingDefinitions().filter((d) => d.type === 'group');
-      assert.deepEqual(groups.map((g) => g.heading), ['Embedding model', 'Index scope', 'Diagnostics']);
+      assert.deepEqual(groups.map((g) => g.heading), ['Embedding model', 'Index scope', 'Index', 'Diagnostics']);
       assert.equal(plugin.downloads.state().kind, 'checking', 'the cache is not even read');
       plugin.onunload();
       await plugin.diagnostics.close();
@@ -404,7 +407,7 @@ test('index scope: the group sits between Embedding model and Diagnostics; Obsid
   const handlers = [];
   const { plugin, tabs } = await loadPlugin({ app: { vault: { getConfig: () => ['Archive'], on: (name, handler) => { handlers.push({ name, handler }); return { name }; } } } });
   const ids = tabs[0].getSettingDefinitions().filter((d) => d.type === 'group').map((d) => d.id);
-  assert.deepEqual(ids, ['embedding-model', 'index-scope', 'diagnostics-logging']);
+  assert.deepEqual(ids, ['embedding-model', 'index-scope', 'vault-index', 'diagnostics-logging']);
   assert.deepEqual(handlers.map((h) => h.name), ['config-changed']);
   assert.equal(plugin.events?.length, 1, 'registered through the plugin, so Obsidian ends it');
   const causes = [];
@@ -426,4 +429,55 @@ test('index scope: the context\'s actions save through the store and count throu
   plugin.onunload();
   await plugin.diagnostics.close();
   void saved;
+});
+
+// --- section-index ----------------------------------------------------------------------------------
+
+test('vault index: nothing is read or embedded at load; the command is there; unload disposes it', async () => {
+  const created = countWorkers();
+  const reads = [];
+  try {
+    const { plugin, commands, notices } = await loadPlugin({
+      app: { vault: { getMarkdownFiles: () => { reads.push('list'); return []; }, cachedRead: async () => { reads.push('read'); return ''; } } },
+    });
+    await settle();
+    assert.deepEqual(reads, []);
+    assert.deepEqual(created, []);
+    assert.equal(plugin.vaultIndex.status().state, 'idle');
+    assert.ok(commands.some((command) => command.id === 'build-index'));
+    let disposed = 0;
+    const dispose = plugin.vaultIndex.dispose.bind(plugin.vaultIndex);
+    plugin.vaultIndex.dispose = () => { disposed++; dispose(); };
+    plugin.onunload();
+    assert.equal(disposed, 1);
+    assert.deepEqual(await plugin.vaultIndex.build(), { outcome: 'cancelled' });
+    assert.deepEqual(notices, []);
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.Worker;
+  }
+});
+
+test('the command without the model says where to get it; during a build it says one is running', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  try {
+    const { plugin, commands, notices } = await loadPlugin({});
+    const build = commands.find((command) => command.id === 'build-index');
+    obsidianStub.requestUrl.calls.length = 0;
+    build.callback();
+    build.callback();
+    await plugin.vaultIndex.build();
+    for (let i = 0; i < 5; i++) await settle();
+    assert.deepEqual(notices, [
+      'A build is running.',
+      'Download or import the embedding model in Latent\'s settings ("Embedding model") first.',
+    ]);
+    assert.deepEqual(obsidianStub.requestUrl.calls, [], 'nothing is downloaded');
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.indexedDB;
+  }
 });
