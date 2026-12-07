@@ -150,7 +150,7 @@ In the settings tab, at most one button per group SHALL use the call-to-action s
 
 #### Scenario: Index buttons
 - **WHEN** the user opens the "Index" group
-- **THEN** "Build index" uses the call-to-action style and "Cancel" the default style, and no button in the group uses the warning style
+- **THEN** "Build index" uses the call-to-action style, "Cancel" the default style, and "Delete index on this device" the warning style with a confirmation dialog whose confirm button also uses the warning style
 
 ### Requirement: Settings problems are logged
 The plugin SHALL log, with the source `plugin-settings`: at warn, data from a newer version (both version numbers), data that cannot be read (the reason, never the file's content), and each setting that fell back to its default (its name, never its value); at info, a migration that ran (from and to version); at error, a save that failed (the reason).
