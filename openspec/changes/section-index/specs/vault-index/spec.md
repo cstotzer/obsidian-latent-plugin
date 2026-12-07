@@ -17,6 +17,11 @@ Latent SHALL split each indexed note into sections at its headings: every headin
 - **WHEN** the note is indexed
 - **THEN** it has one section with no heading path
 
+#### Scenario: Setext and indented headings
+- **GIVEN** a note with `Titel` underlined with `===`, a paragraph, then `  ## Details` indented by two spaces and a paragraph
+- **WHEN** the note is indexed
+- **THEN** it has two sections with the heading paths `Titel` and `Titel > Details`, and the underline is in no section's body
+
 ### Requirement: Frontmatter and empty headings make no section
 The note's frontmatter SHALL NOT be part of any section. A heading whose body is empty after the cleanup of hidden content and embeds SHALL have no section of its own, but SHALL stay in the heading path of the sections under it. A note that has no section at all SHALL still be indexed, with no sections.
 
@@ -87,12 +92,17 @@ A property of a note SHALL be part of the embedded text only when its name is li
 - **THEN** no embedded text holds a property name or value
 
 ### Requirement: Hidden content and embeds are left out of the embedded text
-Before embedding, Latent SHALL remove Obsidian comments (`%%…%%`) and HTML comments from a section's body, SHALL replace each wiki link with its display text (the alias after `|`, else the link target), and SHALL remove image and file embeds. Code SHALL be kept.
+Before embedding, Latent SHALL remove Obsidian comments (`%%…%%`; one with no closing `%%` runs to the end of the note) and HTML comments from a section's body, SHALL replace each wiki link with its display text (the alias after `|`, else the link target), and SHALL remove image and file embeds. Code SHALL be kept.
 
 #### Scenario: Comments, links and embeds
 - **GIVEN** a section body `Siehe [[Data Mesh|das Mesh]] und [[Lakehouse]]. %%intern%% ![[diagram.png]]` followed by a code block
 - **WHEN** the note is indexed
 - **THEN** the embedded body reads `Siehe das Mesh und Lakehouse.` followed by the code block, without `intern` or `diagram.png`
+
+#### Scenario: An unclosed comment
+- **GIVEN** a note with `## Eins` whose body is `Sichtbar. %%intern`, followed by `## Zwei` whose body is `Auch intern.`
+- **WHEN** the note is indexed
+- **THEN** the embedded body of `Eins` reads `Sichtbar.`, and `Zwei` has no section of its own
 
 ### Requirement: Excluded notes are never read
 A build SHALL ask the index scope for each note before reading it. A note that is out of scope SHALL NOT be read, embedded or stored. A note whose scope cannot be decided yet (its metadata not read by Obsidian) SHALL NOT be read and SHALL be counted as skipped. A note SHALL be stored only when it is still in scope at the moment its sections are stored.

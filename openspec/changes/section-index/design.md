@@ -38,7 +38,7 @@ Christoph accepted these twelve picks on 2026-12-07 ("Christoph, 2026-12-07, sec
 
 ## Decisions
 
-Status: D1 to D12 carry out the accepted picks. Where a decision settles one of the brief's open questions (Q1 to Q7), it gives the pick and its reasons; Christoph accepted Q1 to Q7 as proposed and ADR 0005 on 2026-12-07 at section-index gate P ("Accept all incl. ADR 0005", 13:53:29Z), together with the gate P findings applied in UPDATE-1. Those decisions are marked "accepted by Christoph on 2026-12-07". ADR 0005 is **Accepted**.
+Status: D1 to D12 carry out the accepted picks. Where a decision settles one of the brief's open questions (Q1 to Q7), it gives the pick and its reasons; Christoph accepted Q1 to Q7 as proposed and ADR 0005 on 2026-12-07 at section-index gate P ("Accept all incl. ADR 0005", 13:53:29Z), together with the gate P findings applied in UPDATE-1. Those decisions are marked "accepted by Christoph on 2026-12-07". ADR 0005 is **Accepted**. UPDATE-3 applied the gate V findings of VERIFY-1 (D2 steps 2, 5 and 7: setext and indented headings; D4: an unclosed `%%`; D11: the detail `inputLength`; D8: one sentence on what a build removes); Christoph gave the go for them on 2026-12-07 at section-index gate V ("Go UPDATE-3", 15:14:48Z). ADR 0005 is unchanged by them (it does not say how a heading is written).
 
 ### D1. Folders, ports and files (Q3 for the port) — accepted by Christoph on 2026-12-07
 
@@ -97,12 +97,12 @@ export interface NoteReader {
 `splitSections(note)` works on offsets, not lines:
 
 1. The body is `text[bodyStart..]`; frontmatter is never in a section.
-2. Each heading starts a section that runs from the end of the heading line (`endOffset` of the heading's position) to the start of the next heading, of any level, or the end of the text. The preamble runs from `bodyStart` to the first heading.
+2. Each heading starts a section that runs from the end of the heading's own line(s) to the start of the next heading, of any level, or the end of the text. The preamble runs from `bodyStart` to the first heading. An ATX heading's own line is the line at its offset (`endOffset` of the heading's position). A setext heading (a text line underlined with `===` or `---`) covers its underline line too, so the section's body starts after the underline. **Rule chosen for `endOffset`** (the cache's end for a setext heading is not yet observed): the body starts at the end of the heading's position, and when the heading is not an ATX line (step 7), the line that follows is a setext underline (only `=` or only `-`, up to 3 spaces in front, trailing spaces allowed) and the heading's own lines hold no underline yet, the body starts after that underline line. So the rule holds whether Obsidian's `endOffset` includes the underline or stops before it; APPLY-2 writes it so, and VERIFY-2 confirms which of the two the cache gives (task 6.1 b).
 3. A section whose body is only whitespace after cleanup (D4) has no section of its own (a body of only `![[diagram.png]]` or `%%note%%` included); its heading stays in the heading path of the headings under it, and a heading with no body and no children appears nowhere. The same holds for the preamble. A note left with no section at all (empty, only frontmatter, or a body that is only whitespace, comments or embeds after the cleanup) is still indexed: it is stored with no sections (D7, ADR 0005 point 2).
 4. Heading path: the stack of the nearest enclosing headings of a lower level (a skipped level does not create a parent, ADR 0005 point 3). Each element is `{ text, ordinal }`; `ordinal` counts siblings with the same `text` under the same parent, from 1, in document order.
-5. Line range: `[first line of the section's first block, last line of its last block]`, 0-based, inclusive (the API sketch's `lines`). The preamble's and a section's range exclude the heading line.
+5. Line range: `[first line of the section's first block, last line of its last block]`, 0-based, inclusive (the API sketch's `lines`). The preamble's and a section's range exclude the heading line (for a setext heading, its text line and its underline).
 6. The blocks of a section are the cache's `sections` entries whose start offset lies in it (types other than `heading` and `yaml`).
-7. **Consistency check.** If a heading's or block's offset lies beyond the text, or the text at a heading's offset does not start with `#`, the cache and the text disagree (the note changed between Obsidian's parse and the read): the note fails with the kind `stale-metadata` (D8), and the next build reads it again.
+7. **Consistency check.** The cache and the text disagree (the note changed between Obsidian's parse and the read) when a heading's or block's offset lies beyond the text, or when a heading is not where the cache says. A heading is where the cache says when its offset is at a line start (offset 0, or the character before it is `\n`) and its own line(s) `text[offset..endOffset]` are a heading as Markdown writes it: an **ATX line** (up to 3 spaces, 1 to 6 `#`, then a space, a tab or the line end), or a **setext heading** (a text line followed by a line of only `=` or only `-`, up to 3 spaces in front, trailing spaces allowed; the underline may lie inside `endOffset` or be the next line, step 2). Anything else fails the note with the kind `stale-metadata` (D8), and the next build reads it again. The check is structural: it does not compare `heading.heading` with the line's text (inline formatting and closing `#`s make that fragile). (VERIFY-1 saw that Obsidian lists setext headings and ATX headings indented by 1 to 3 spaces with the offset at the line start; the earlier check "the text at a heading's offset starts with `#`" failed every such note.)
 
 ### D3. Long sections and the character budget (pick 4, Q1) — accepted by Christoph on 2026-12-07: 1,500 characters, header counted, greedy by blocks
 
@@ -132,7 +132,7 @@ summary: Ein Überblick über das Lakehouse-Muster
 - Properties: only names in `IndexScope.properties().indexed` (case-insensitive), in the order the frontmatter holds them, under the name as written in the frontmatter (`name: value`). Values: text as is (trimmed); number as `String(n)`; boolean `true`/`false`; a list of scalars joined with `, ` (nested lists and objects inside it left out); a date or datetime is text in the frontmatter and is written as stored; `null`, empty text, an empty list and an object are left out.
 - One blank line, then the body.
 - The header is capped at `HEADER_CAP` (400 characters): property lines are dropped from the end first, then aliases and tags are shortened to whole items; the title and the heading path are kept (cut at 200 characters each).
-- **Cleanup of the body** (pick 5): `%%…%%` (multi-line too) and `<!-- … -->` removed; `![[…]]` and `![…](…)` removed; `[[target|alias]]` → `alias`, `[[target#heading]]` → `target#heading`, `[[target]]` → `target`; Markdown links `[text](url)` → `text`; code (fenced and inline) kept as written, and the cleanup does not touch text inside fenced code; runs of more than two newlines collapsed. Nothing else is removed. The part split (D3) measures the cleaned text.
+- **Cleanup of the body** (pick 5): `%%…%%` (multi-line too) and `<!-- … -->` removed; an `%%` with no closing `%%` hides the rest of the note in Obsidian, so the cleanup removes the text from that `%%` to the end of the note's body, not only of the section: every later section of the same note then has an empty body after cleanup and follows D2 step 3 (no section of its own; its heading stays only in its children's paths, and they are empty too). Inside fenced or inline code `%%` is untouched, as before. An unclosed `<!--` is left as written (it is kept in the text; not reported by VERIFY-1, and Obsidian's handling of it was not checked); `![[…]]` and `![…](…)` removed; `[[target|alias]]` → `alias`, `[[target#heading]]` → `target#heading`, `[[target]]` → `target`; Markdown links `[text](url)` → `text`; code (fenced and inline) kept as written, and the cleanup does not touch text inside fenced code; runs of more than two newlines collapsed. Nothing else is removed. The part split (D3) measures the cleaned text.
 - The embedded text is never logged (D11); the protocol already carries texts under the redacted key `text`.
 
 ### D5. Content hash (pick 6) — accepted pick
@@ -195,6 +195,8 @@ export interface SectionStore {
 11. **End:** `ready`, `updatedAt` set, `lastRun` with the counts; info line "Index build finished". A thrown error outside the cases above ends the build with `internal` (error line).
 
 **Error codes (Q5 pick)** in `status.error.code`: `model-load-failed`, `embedding-failed`, `internal`. `model-missing` is a refusal, not a status error, so a ready index does not turn into an error because the model was removed.
+
+A build also removes stored notes that are gone from the vault (deleted or renamed since an earlier build, `removeGone` before step 6) or that step 6 decides are no longer in scope, without waiting for a scope event; such removals are counted, never named (consistent with "Excluded notes are never read" and F1).
 
 **On unload** `dispose()` cancels a running build, ends the scope subscription and drops the listeners; nothing is written after that.
 
@@ -261,8 +263,10 @@ Source `vault-index` (`logger.forSource('vault-index')` in `main.ts`), all in co
 | warn | `An embedding batch failed` | `texts`, `notes`, `kind` (error name), `inARow` | texts, paths |
 | error | `Index build failed` | `code`, the error | texts |
 | debug | `Note not indexed` | `path`, `kind` — **in-scope notes only** | text |
-| debug | `Text cut at the token limit` | `path`, `part`, `tokens` — in-scope notes only | text |
+| debug | `Text cut at the token limit` | `path`, `part`, `inputLength` (the model input length in tokens, as the embedder returns it) — in-scope notes only | text |
 | debug | `Waiting for Obsidian's metadata` / `Model loaded` | `ms` | — |
+
+Detail keys must not match the core redaction's secret-key pattern (`SECRET_KEY` in `src/core/diagnostics/redact.ts`: `token`, `secret`, `password`, the `key` forms such as `api_key`, `credential`, `cookie`, `authorization`), or the written line shows `[REDACTED]` in place of the value; every D11 key was checked against it (UPDATE-3: the cut line's detail was `tokens`, now `inputLength`).
 
 No path of a note that is out of scope or `pending`, at any level (they are only counted, `outOfScope` and `skipped.pending`). No note text, section body or embedded text at any level, in messages or details. Each line gets a test with the recording log (source, level, text, details, and that no detail or text holds a path of an out-of-scope note or a fixture sentence).
 
@@ -319,6 +323,7 @@ None: no settings, no stored data. Rollback is removing the plugin version; noth
 | `DEFAULT_MODEL`: 384, 512, empty passage prefix | `src/core/embedding/catalog.ts` | yes |
 | `Embedder.embed` returns `tokens` per text | `src/core/ports/embedder.ts` | yes |
 | Chunking library versions | from the brief (2026-12-07); not re-fetched, none is chosen | — |
+| Setext and indented headings in `headings`, offset at line start | seen VERIFY-1, Obsidian 1.15.1 desktop (`Latent Setext Check.md`, a temporary note) | yes; whether a setext heading's `endOffset` covers its underline is confirmed at APPLY-2/VERIFY-2 (D2 step 2) |
 
 **Metadata cache shapes as read** (`node_modules/obsidian/obsidian.d.ts`, 1.16.0): `CachedMetadata { links?, embeds?, tags?, headings?, sections?, listItems?, frontmatter?, frontmatterPosition?, frontmatterLinks?, blocks?, footnotes? }`; `HeadingCache extends CacheItem { heading: string; level: number }`; `SectionCache extends CacheItem { id?: string; type: 'blockquote' | 'callout' | 'code' | 'element' | 'footnoteDefinition' | 'heading' | 'html' | 'list' | 'paragraph' | 'table' | 'text' | 'thematicBreak' | 'yaml' | string }` ("Typing is non-exhaustive"); `CacheItem { position: Pos }`; `Pos { start: Loc; end: Loc }`; `Loc { line; col; offset }`; `getAllTags(cache): string[] | null`; `parseFrontMatterAliases(frontmatter): string[] | null`; `Vault.cachedRead(file): Promise<string>`; `MetadataCache.on('resolved', cb)` "Called when all files have been resolved. This will be fired each time files get modified after the initial load." The live shapes on the dev vault are compared with the test fixture's at VERIFY (task 6.1 b): the dev instance was not running at PROPOSE, and starting it was not needed for the plan.
 
@@ -346,13 +351,13 @@ Raw (uncleaned) slices of 1,500 characters reached 1,004 tokens, driven by long 
 
 | Requirement (vault-index) | Test (`tests/`) |
 |---|---|
-| Notes are split into sections at headings | `vault-index-sections.test.cjs`: fixture preamble, H1–H6, no headings, skipped level |
+| Notes are split into sections at headings | `vault-index-sections.test.cjs`: fixture preamble, H1–H6, no headings, skipped level, setext (`===` and `---`) and 1–3-space-indented ATX headings (scenario "Setext and indented headings", underline in no body), a heading offset at a line that is no heading → `stale-metadata` |
 | Frontmatter and empty headings make no section | `vault-index-sections.test.cjs`: no frontmatter text in any section, empty heading only in its children's paths, a heading whose body is only an embed and a comment (no section; in its children's path, nowhere without children); `vault-index-build.test.cjs`: a frontmatter-only note is stored with no sections, `notIndexed` 0 after the build |
 | Each section has one identity | `vault-index-sections.test.cjs`: duplicate siblings ordinals, line ranges 0-based, a line inserted above |
 | Long sections are split into parts | `vault-index-parts.test.cjs`: greedy by blocks, header counted, consecutive ranges, one over-budget code block whole; `vault-index-build.test.cjs`: cut count from `tokens >= 512` |
 | Each section's embedded text carries the note's metadata | `vault-index-embedded-text.test.cjs`: header order, empty fields left out, tags without `#`, no ordinals, header cap |
 | Only allowed properties are embedded | `vault-index-embedded-text.test.cjs`: allowlist case-insensitive, value types, empty and object values left out |
-| Hidden content and embeds are left out | `vault-index-embedded-text.test.cjs`: comments, links, embeds, code untouched |
+| Hidden content and embeds are left out | `vault-index-embedded-text.test.cjs`: comments, links, embeds, code untouched, an unclosed `%%` removes the rest, `%%` inside fenced code untouched; `vault-index-sections.test.cjs`: an unclosed `%%` across a heading (scenario "An unclosed comment") |
 | Excluded notes are never read | `vault-index-build.test.cjs`: the fake reader records reads; excluded and `pending` paths never read; a scope change while the batch holding a note's last part is embedded (the fake `Embedder` holds the batch until the scope event fired) → the note is not in the index after the batch, counted under `outOfScope` |
 | The index is built on the user's action | `plugin-load.test.cjs` (nothing read at load); `vault-index-build.test.cjs` (second build joins, metadata wait until `resolved`, and after 30 s without `resolved` with fake timers, the uncached note skipped as `noMetadata`) |
 | A build needs the downloaded model | `vault-index-build.test.cjs`: refusal, no read, no download call |
@@ -362,7 +367,7 @@ Raw (uncleaned) slices of 1,500 characters reached 1,004 tokens, driven by long 
 | The status shows the state, progress and counts | `vault-index-build.test.cjs`: status sequence (no progress during the metadata wait, then 0 of 40 to 40 of 40; with one unreadable note among 40 it still ends at 40 of 40) |
 | The Index group holds the status and the build buttons | `vault-index-group.test.cjs` (fake context, setting stub); `settings-tab-groups.test.cjs` (100, 200, 300, 900) |
 | A build shows its progress in a notice | `vault-index-notice.test.cjs` (fake timers) |
-| The index logs counts and failures | `vault-index-build.test.cjs` with the recording log |
+| The index logs counts and failures | `vault-index-build.test.cjs` with the recording log; the cut line also through the core redaction (`path`, `part`, `inputLength` keep their values) |
 | Index logs never carry note content or out-of-scope paths | `vault-index-build.test.cjs` at debug: no excluded or pending path, no fixture sentence, in any text or detail |
 | (store, D7) | `vault-index-store.test.cjs`: put, replace in place, append, remove, compaction keeps vectors, `forEach` views, length refusal, a note with no sections (`hasNote`, `counts`, remove) |
 | (hash, D5) | `vault-index-hash.test.cjs`: stable, changes with title/tag/property/heading path |
