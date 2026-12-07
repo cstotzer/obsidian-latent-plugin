@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Builds Latent's semantic index of the vault: the in-scope Markdown notes split into sections at headings, each section's text composed with the note's metadata and embedded on the device, held in memory with its identity and a status. Built on the user's action; persistence, sync and search come in later changes.
+Keeps Latent's semantic index of the vault: the in-scope Markdown notes split into sections at headings, each section's text composed with the note's metadata, embedded on the device, saved there and held in memory with its identity and a status. It follows the vault on its own, per device, and the user can build, pause or delete it. Search comes in later changes.
 
 ## Requirements
 
