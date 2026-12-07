@@ -6,8 +6,8 @@ Known gaps: none fixed or partly fixed. L-6, L-7 (UI checks use Copilot Agents' 
 
 ## 1. Library and text handling
 
-- [ ] 1.1 Dependency (D1, Libraries): add `minisearch` `7.2.0` (exact) to `dependencies` and `package-lock.json`; add its MIT notice to `build.js`'s banner without a link (`/*! minisearch — MIT License — Copyright 2022 Luca Ongaro */`), so bundle check 6 stays as it is. `tests/bundle.test.cjs` passes unchanged: the release bundle still loads where only `obsidian` can be required, and no new address appears in `main.js`. Done when `npm test` is green and `npm ls minisearch` shows `7.2.0`.
-- [ ] 1.2 `src/core/retrieval/text.ts` (D2): `foldTerm` (NFD, combining marks removed, `ß` → `ss`, lower case), `tokenize` (split at `/[^\p{L}\p{N}\p{M}]+/u`, empty tokens dropped), `queryTerms` (same, unique, at most 32, the count of dropped terms returned for the log). Test `tests/retrieval-text.test.cjs`: `Qualitätsprüfung` → `qualitatsprufung`, `é`, `ß`, `DQ-4711` → `dq`, `4711`, `snake_case`, `a+b`, Cyrillic and CJK letters kept as words, digits, the 32-term cap.
+- [x] 1.1 Dependency (D1, Libraries): add `minisearch` `7.2.0` (exact) to `dependencies` and `package-lock.json`; add its MIT notice to `build.js`'s banner without a link (`/*! minisearch — MIT License — Copyright 2022 Luca Ongaro */`), so bundle check 6 stays as it is. `tests/bundle.test.cjs` passes unchanged: the release bundle still loads where only `obsidian` can be required, and no new address appears in `main.js`. Done when `npm test` is green and `npm ls minisearch` shows `7.2.0`.
+- [x] 1.2 `src/core/retrieval/text.ts` (D2): `foldTerm` (NFD, combining marks removed, `ß` → `ss`, lower case), `tokenize` (split at `/[^\p{L}\p{N}\p{M}]+/u`, empty tokens dropped), `queryTerms` (same, unique, at most 32, the count of dropped terms returned for the log). Test `tests/retrieval-text.test.cjs`: `Qualitätsprüfung` → `qualitatsprufung`, `é`, `ß`, `DQ-4711` → `dq`, `4711`, `snake_case`, `a+b`, Cyrillic and CJK letters kept as words, digits, the 32-term cap.
 
 ## 2. The keyword index and the run engine
 
