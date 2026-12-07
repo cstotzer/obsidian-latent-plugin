@@ -65,6 +65,18 @@ The settings tab SHALL have a group "Index" with a status line, "Build index", "
 - **WHEN** the user selects "Build index"
 - **THEN** "Build index" is hidden, "Cancel" is shown, and the status line shows the progress as it rises
 
+### Requirement: A build shows its progress in a notice
+While a build runs, Latent SHALL show one notice with the progress (notes done of notes to index), whoever started the build, and SHALL end it with the outcome: finished with the notes and sections in the index after the build and, when not zero, the notes left unchanged; cancelled; or failed with the message.
+
+#### Scenario: Build from the command
+- **WHEN** the user runs "Build the index"
+- **THEN** a notice shows the progress and, at the end, the number of notes and sections indexed
+
+#### Scenario: Build with nothing changed
+- **GIVEN** the index holds 226 notes and 879 sections and no note changed since it was built
+- **WHEN** the user builds the index again
+- **THEN** the notice ends with 226 notes and 879 sections and says that 226 notes were unchanged, not that 0 notes were indexed
+
 ### Requirement: Index logs never carry note content or out-of-scope paths
 No log line of the index or of its storage on the device SHALL hold a note's text, a section's body, a heading or an embedded text, at any level. The path of a note that is out of scope or not decided yet SHALL NOT be logged at any level; such notes SHALL only be counted. Log lines about storage on the device (load, saves, failures, Delete) SHALL hold no note path at any level.
 
