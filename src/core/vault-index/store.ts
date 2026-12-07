@@ -33,6 +33,8 @@ export interface SectionStore {
   hasNote(path: string): boolean;
   paths(): string[];
   sectionsOf(path: string): readonly StoredSection[];
+  /** A copy of a note's vectors, row-major in the order of `sectionsOf`; empty without the note. */
+  vectorsOf(path: string): Float32Array;
   counts(): { readonly notes: number; readonly sections: number };
   /** Every section with a view on its vector (no copy). */
   forEach(visit: (section: StoredSection, vector: Float32Array) => void): void;
@@ -108,6 +110,15 @@ export class MemorySectionStore implements SectionStore {
 
   sectionsOf(path: string): readonly StoredSection[] {
     return (this.notes.get(path) ?? []).map((row) => this.rows[row] as StoredSection);
+  }
+
+  vectorsOf(path: string): Float32Array {
+    const rows = this.notes.get(path) ?? [];
+    const vectors = new Float32Array(rows.length * this.dimensions);
+    rows.forEach((row, index) => {
+      vectors.set(this.vectors.subarray(row * this.dimensions, (row + 1) * this.dimensions), index * this.dimensions);
+    });
+    return vectors;
   }
 
   counts(): { readonly notes: number; readonly sections: number } {
