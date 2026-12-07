@@ -2,23 +2,6 @@
 
 ## MODIFIED Requirements
 
-### Requirement: The index is built on the user's action
-The index SHALL be built only when the user selects "Build index" in the "Index" settings group or runs the command "Build the index", on desktop and on mobile. Nothing SHALL start a build on its own in this version. A build SHALL wait for Obsidian to read the vault's metadata before it reads notes, for a bounded time; a note whose metadata is still not read after the wait SHALL NOT be read and SHALL be counted as skipped. While a build runs, starting another SHALL NOT start a second build.
-
-#### Scenario: Nothing at load
-- **WHEN** Latent loads
-- **THEN** no note is read and nothing is embedded until the user starts a build
-
-#### Scenario: Build from the command on a phone
-- **GIVEN** the model is downloaded on a phone
-- **WHEN** the user runs "Build the index"
-- **THEN** the index is built as on desktop
-
-#### Scenario: Build twice
-- **GIVEN** a build is running
-- **WHEN** the user runs "Build the index" again
-- **THEN** no second build starts, and a notice says a build is running
-
 ### Requirement: A build needs the downloaded model
 When the embedding model is not completely stored on the device, a build SHALL NOT start. Latent SHALL say that the model must first be downloaded or imported in the "Embedding model" group, and SHALL NOT download anything. The saved index SHALL be kept unchanged.
 
@@ -233,12 +216,22 @@ The status SHALL also give the bytes the index's vectors take in memory, whether
 - **THEN** the status is loading until the saved index is read, then ready with its notes, 879 sections and 1.4 MB in memory (879 × 1,536 bytes of vectors)
 
 ### Requirement: The index logs its storage on the device
-Latent SHALL log with the source `vault-index`: at info, the load of the saved index (notes, sections, bytes in memory, notes removed, duration), a discarded saved index with its reason (layout, model), a re-split planned at load with its reason (chunker, indexed properties), the saves at the end of a build (saves, buckets written, bytes, duration) and a Delete; at warn, a save that failed and a corrupt saved index (the kind of failure); at error, a load that failed.
+Latent SHALL log with the source `vault-index`: at info, the load of the saved index (notes, sections, bytes in memory, notes removed, duration), a discarded saved index with its reason (layout, model), a re-split planned at load with its reason (chunker, indexed properties), the saves at the end of a build (saves, buckets written, bytes, duration) and a Delete; at warn, the first of a run of failed saves and a corrupt saved index (the kind of failure); at error, a load that failed.
 
 #### Scenario: Load at level info
 - **GIVEN** the log level is info and an index was saved on the device
 - **WHEN** Latent loads
 - **THEN** the log has one info line from `vault-index` with the notes, sections, bytes in memory and the load's duration, and no note path
+
+#### Scenario: Storage full during a long build
+- **GIVEN** the log level is info and the device's storage is full
+- **WHEN** a build tries to save several times
+- **THEN** the log has one warning from `vault-index` that the index could not be saved, and the further failed saves are logged at debug only
+
+#### Scenario: A save fails again after a successful one
+- **GIVEN** a failed save was followed by a successful one
+- **WHEN** a later save fails
+- **THEN** the log has a new warning that the index could not be saved
 
 ### Requirement: The end of a build logs what was reused
 The info line from `vault-index` at the end of a build SHALL also give the unchanged notes, the reused sections and the bytes in memory.

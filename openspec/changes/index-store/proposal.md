@@ -15,7 +15,7 @@ This change is **L6a**. Roadmap row L6 was split (Christoph, 2026-12-07): the va
 
 ## What Changes
 
-- **The index is saved on the device** in an IndexedDB database of its own per vault (`latent-index-<id>`, where the id is a random value kept in Obsidian's vault-specific local storage on that device). Nothing of the index is written to the vault or the plugin folder, so no sync tool ever carries it ([ADR 0006](../../../docs/adr/0006-the-index-stays-on-the-device.md), Proposed).
+- **The index is saved on the device** in an IndexedDB database of its own per vault (`latent-index-<id>`, where the id is a random value kept in Obsidian's vault-specific local storage on that device). Nothing of the index is written to the vault or the plugin folder, so no sync tool ever carries it ([ADR 0006](../../../docs/adr/0006-the-index-stays-on-the-device.md), accepted by Christoph at gate P on 2026-12-07).
 - **Manifest plus 16 buckets** keyed by a hash of the note path (doubled when a bucket passes about 4 MiB). The manifest names the layout version, the model (id, revision, dtype, dimensions, pooling, normalize), the chunker version, the indexed properties, counts and per bucket its rows and SHA-256. Changed buckets and the manifest are written in one transaction, the manifest last, at most every 5 s during a build, at its end and at a cancel, and once after a scope removal.
 - **Loaded at start,** in the background after Obsidian's layout is ready (the plugin's load does not wait). While it loads the status says so; a build started meanwhile waits for the load. All vectors go into memory in the existing flat layout. Notes that are gone or out of scope at load are removed (and the removal saved).
 - **Rebuild triggers.** A changed layout version or model discards the stored index (the next build is full). A changed chunker version or changed "Indexed properties" makes the next build split every note again but embed only sections whose text is new. A manifest that does not match its buckets is treated as corrupt and discarded with a warning.
@@ -24,7 +24,7 @@ This change is **L6a**. Roadmap row L6 was split (Christoph, 2026-12-07): the va
 - **Model missing:** when the model is not on the device, the stored index is still loaded and kept, and the status line says semantic search is not available until the model is downloaded or imported. Build still refuses, as in L5.
 - **Bytes in memory** in the status line and in the load and run-end log lines.
 - **A failed save** (quota, eviction) keeps the index in memory; the status says it is not saved, and the next save tries again.
-- **ADR 0006 "The index stays on the device"** (Proposed): constrains L6b, L7, L9 and every later sync idea.
+- **ADR 0006 "The index stays on the device"** (Accepted, Christoph, gate P 2026-12-07): constrains L6b, L7, L9 and every later sync idea.
 - Docs: `docs/architecture.md`, `AGENTS.md` (pitfall "Vault index"), `README.md` ("Building the index").
 
 ## Capabilities
@@ -35,7 +35,7 @@ None.
 
 ### Modified Capabilities
 
-- `vault-index`: the index survives restarts (saved per device, loaded at start), builds incrementally, discards or re-splits on the rebuild triggers, can be deleted on the device, keeps the index without the model, reports loading, bytes in memory and an unsaved index, and logs load, saves and deletes. MODIFIED: "The index is built on the user's action", "A build needs the downloaded model", "A build can be cancelled", "A scope change removes notes that left scope", "The status shows the state, progress and counts", "The Index group holds the status and the build buttons", "Index logs never carry note content or out-of-scope paths". ADDED: sixteen requirements (see `specs/vault-index/spec.md`), among them "The index survives a restart", "The index stays on this device", "A save is all or nothing", "An unchanged note is not read again", "The index can be deleted on this device" and "Without the model the index is kept and the status says so".
+- `vault-index`: the index survives restarts (saved per device, loaded at start), builds incrementally, discards or re-splits on the rebuild triggers, can be deleted on the device, keeps the index without the model, reports loading, bytes in memory and an unsaved index, and logs load, saves and deletes. MODIFIED (six): "A build needs the downloaded model", "A build can be cancelled", "A scope change removes notes that left scope", "The status shows the state, progress and counts", "The Index group holds the status and the build buttons", "Index logs never carry note content or out-of-scope paths". ADDED: sixteen requirements (see `specs/vault-index/spec.md`), among them "The index survives a restart", "The index stays on this device", "A save is all or nothing", "An unchanged note is not read again", "The index can be deleted on this device" and "Without the model the index is kept and the status says so".
 - `plugin-settings`: the requirement "Buttons in the settings tab follow one style rule" gets the new "Index" scenario ("Delete index on this device" in the warning style with a confirmation dialog). No setting is added.
 
 ## Settings, log output, public API

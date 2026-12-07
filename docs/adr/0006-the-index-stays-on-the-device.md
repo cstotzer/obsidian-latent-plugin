@@ -1,6 +1,6 @@
 # 0006. The index stays on the device
 
-- Status: Proposed
+- Status: Accepted (Christoph, index-store gate P, 2026-12-07)
 - Date: 2026-12-07
 - Capabilities: vault-index, retrieval, public-api, mcp-endpoint, query-view
 

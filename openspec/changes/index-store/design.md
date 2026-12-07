@@ -15,7 +15,7 @@ See proposal.md for why. What exists (`origin/main` at `53114aa`, PR 12 `feat: s
 
 ## Goals / Non-Goals
 
-**Goals:** the index on the device per vault (IndexedDB, manifest + buckets, one transaction per save), loaded at start in the background; the rebuild triggers; the incremental build (stat skip, vector reuse by hash, re-split on a chunker or properties change); Delete; the model-missing flag; bytes in memory; a failed save that keeps the index; the log points; ADR 0006 (Proposed).
+**Goals:** the index on the device per vault (IndexedDB, manifest + buckets, one transaction per save), loaded at start in the background; the rebuild triggers; the incremental build (stat skip, vector reuse by hash, re-split on a chunker or properties change); Delete; the model-missing flag; bytes in memory; a failed save that keeps the index; the log points; ADR 0006 (Accepted at gate P).
 
 **Non-Goals:** anything that reacts to vault events or starts a build on its own (L6b); a snapshot or a shared index; quantization or paging; search (L7); the API mapping of the status (L9); a setting.
 
@@ -37,20 +37,22 @@ Christoph accepted these on 2026-12-07: the four decisions in the research file 
 | 6 | Incremental Build (mtime/size, vector reuse by hash); "Delete index on this device" warning + confirm; rebuild = Delete + Build | D7, D8 |
 | 7 | Model removed: index kept, "model missing"; revision or dtype change: discard | D6, D9 |
 | 8 | Bytes in memory in status and run-end log | D9, D10 |
-| 9 | ADR 0006 "The index stays on the device", Proposed | ADR 0006 |
+| 9 | ADR 0006 "The index stays on the device", Proposed at PROPOSE; accepted at gate P | ADR 0006 |
 | 10 | `0.5.0` and beta `0.5.0-beta.1` at ARCHIVE | D11, task 6.2 |
+
+**Gate P (UPDATE-1).** Christoph answered at gate P on 2026-12-07 17:39:08Z in the index-store gate P REVIEW thread, "go UPDATE-1, accept all", to the question "accept ADR 0006 and the Q1-Q6 picks, and go UPDATE-1?" (runs file `latent/runs/index-store.md`, row 3). Accepted with that answer: ADR 0006; Q1 (D2), Q2 (D3, native byte order), Q3 (D7), Q4 (D9), Q5 (D5), Q6 (the spec split as validated); the details of D6 and the log keys of D10; and the gate P review's items 1 to 7, which UPDATE-1 wrote into D2, D3, D5, D6, D10, the delta spec and tasks.md.
 
 ## Decisions
 
-Status: D1 to D11 carry out the accepted picks. Where a decision settles one of the brief's open questions (Q1 to Q6), it is marked **Proposed** with the pick and its reasons; Christoph decides them at gate P, together with ADR 0006.
+Status: D1 to D11 carry out the accepted picks. The decisions that settled the brief's open questions (Q1 to Q6), the details of D6, the log keys of D10 and ADR 0006 (D12) were proposed at PROPOSE and **accepted by Christoph on 2026-12-07, index-store gate P** ("go UPDATE-1, accept all").
 
 ### D1. Folders, ports and files
 
 | File | Holds |
 |---|---|
-| `src/core/vault-index/persisted.ts` | `FORMAT_VERSION` (1), `FIRST_BUCKETS` (16), `BUCKET_LIMIT_BYTES` (4 MiB), `Manifest`, `BucketRecord`, `NoteRecord`, `bucketOf(path, count)` (FNV-1a), `encodeBucket`/`decodeBucket`, `bucketChecksum(record, sha256)`, `modelFingerprint(entry)` (D3) |
+| `src/core/vault-index/persisted.ts` | `FORMAT_VERSION` (1), `FIRST_BUCKETS` (16), `BUCKET_LIMIT_BYTES` (4 MiB), `MAX_BUCKETS` (1,024), `Manifest`, `BucketRecord`, `NoteRecord`, `bucketOf(path, count)` (FNV-1a), `encodeBucket`/`decodeBucket`, `bucketChecksum(record, sha256)`, `modelFingerprint(entry)` (D3) |
 | `src/core/vault-index/persistent-store.ts` | `PersistentSectionStore`: the `SectionStore` the index uses, over a `MemorySectionStore`, with stamps, dirty buckets, `load()`, `save()`, `destroy()`, `bytes()` (D2, D5, D6, D8) |
-| `src/core/vault-index/store.ts` | `SectionStore` gains `stampOf(path)`; `putNote` gains a `stamp` argument (`NoteStamp \| null`); `MemorySectionStore` keeps the stamps |
+| `src/core/vault-index/store.ts` | `SectionStore` gains `stampOf(path)`; `putNote` gains a `stamp` argument (`NoteStamp \| null`); `MemorySectionStore` keeps the stamps and gains `reserve(sections)` (sizes its array once before a load, D6) |
 | `src/core/vault-index/parts.ts` | `CHUNKER_VERSION` (1) next to `CHAR_BUDGET` and `HEADER_CAP` |
 | `src/core/vault-index/vault-index.ts` | `load()`, the incremental build, saves, `deleteIndex()` (D6 to D8) |
 | `src/core/vault-index/status.ts`, `status-message.ts` | `loading`, `load-failed`, `bytes`, `modelMissing`, `unsaved`, `unchanged`, `reused`, their texts (D9) |
@@ -66,7 +68,7 @@ Status: D1 to D11 carry out the accepted picks. Where a decision settles one of 
 
 **Where the adapter lives:** a new folder `src/adapters/index-db/`, not `src/adapters/embedding/`. The index database is not the embedding runtime: putting it there would tie it to ADR 0003's rules and to the worker's folder for no reason. It does not import `obsidian`, so it stays testable with `fake-indexeddb` alone and could run in a worker later. The id lives with the other Obsidian adapters, because it needs `App`.
 
-### D2. The persistence port and the store (Q1) — Proposed
+### D2. The persistence port and the store (Q1) — accepted by Christoph on 2026-12-07
 
 **Q1 pick: a `PersistentSectionStore` wraps `MemorySectionStore`; the build calls only `SectionStore` methods plus `save()`.** The store knows which buckets a `putNote`/`removeNote`/`clear` touched (a dirty set of bucket numbers) and builds the bucket records from memory when asked to save; the build decides *when* (D5). Rejected: the build calling the port itself (it would have to track which notes changed and know the record shapes; two places would describe one layout).
 
@@ -86,8 +88,8 @@ export interface IndexDatabases {
 
 export interface IndexDatabase {
   readManifest(): Promise<StorageResult<Manifest | null>>;
-  /** Every bucket record, in key order. */
-  readBuckets(): Promise<StorageResult<BucketRecord[]>>;
+  /** One bucket record; null when the database holds none for that number. The load reads them one at a time (D6). */
+  readBucket(bucket: number): Promise<StorageResult<BucketRecord | null>>;
   /**
    * One readwrite transaction over both stores: when `replaceAll`, the `buckets` store is cleared first;
    * then each record is put (an empty one is deleted), and the manifest is put last.
@@ -112,7 +114,11 @@ export interface IndexStore extends SectionStore {
 
 `PersistentSectionStore` gets `{ memory, databases, ids, sha256, entry, now, log }`. It opens the database lazily (at `load()` when an id exists, else at the first `save()` that has something to write, which creates the id) and calls `databases.persist()` once, right after its first successful open.
 
-### D3. Records and buckets (Q2) — Proposed
+**A full write when nothing is cached.** The store keeps a manifest entry (`notes`, `rows`, `sha256`) per bucket only for what it has read from or written to the database it writes. When it has none for that database (after `load-failed`, after a load that found no manifest, or at the first save into a new database), that save writes **every** bucket from memory with `replaceAll: true`, and the manifest describes exactly the buckets written: memory is the truth, and bucket records left in the database by an earlier run are cleared in the same transaction. A failed full write leaves the store without cached entries, so the next save is a full write again. Only after a successful load or a successful write do later saves write the dirty buckets alone.
+
+**What a save records as `chunker` and `properties`:** `builtWith` (D6) when it is set; while it is null (no saved index was loaded, a first build into an empty store, after Delete), the current `CHUNKER_VERSION` and the current indexed properties, because every stored note was split with them in this session.
+
+### D3. Records and buckets (Q2) — accepted by Christoph on 2026-12-07
 
 Database `latent-index-<id>`, **version 1**, two object stores with out-of-line keys:
 
@@ -152,7 +158,7 @@ export interface BucketRecord {
 - **Bucket hash:** FNV-1a 32-bit over the UTF-8 bytes of the path, `bucket = hash & (bucketCount − 1)`. Fixed for ever (a test pins vectors: `""` → `0x811c9dc5`, `"a"` → `0xe40c292c`, and two vault paths). Chosen over SHA-256 because it is a few lines in core with no port and no allocation; a collision only shifts a note to another bucket, it never mixes data (section-index rejected FNV for the *content* hash, where collisions would matter). Because `bucketCount` is a power of two, doubling splits each bucket into exactly two.
 - **Checksum:** `sha256` of a bucket is SHA-256 (through `Sha256Factory`) of the UTF-8 of `JSON.stringify(notes)` followed by the vector bytes. `encodeBucket` builds `notes` with a fixed key order, so the same contents give the same checksum. The load recomputes it per bucket (D6).
 - **Vectors:** one `ArrayBuffer` per bucket, the `Float32Array`'s own bytes. **Byte order:** the brief asked for little-endian. Every device Obsidian runs on (x64, arm64) is little-endian, and a record never leaves the device that wrote it (ADR 0006), so the native order is the stored order and no `DataView` conversion is needed; `decodeBucket` refuses a buffer whose length is not `rows × dimensions × 4` (counted as corrupt).
-- **Doubling:** after a save has built its dirty records, when any bucket's size (vector bytes plus the UTF-8 length of its notes JSON) exceeds `BUCKET_LIMIT_BYTES` (4 MiB), `bucketCount` doubles until none does, every bucket is rebuilt from memory, and the write uses `replaceAll: true`: one transaction clears `buckets`, puts every record, then the manifest. A crash leaves the old layout or the new one. 4 MiB holds about 2,600 sections, so 16 buckets reach it near 40,000 sections.
+- **Doubling:** after a save has built its dirty records, when any bucket's size (vector bytes plus the UTF-8 length of its notes JSON) exceeds `BUCKET_LIMIT_BYTES` (4 MiB), `bucketCount` doubles while some bucket exceeds it, with two bounds: it stops when a doubling does not lower the largest bucket's size (that doubling is undone, `bucketCount` stays at the count before it), and it never goes past `MAX_BUCKETS` (1,024). A bucket still over the limit (one note of more than about 2,700 sections, or paths with the same 32-bit hash) is then written as it is: the limit keeps writes small, it is not a hard cap. When `bucketCount` changed, every bucket is rebuilt from memory and the write uses `replaceAll: true`: one transaction clears `buckets`, puts every record, then the manifest. A crash leaves the old layout or the new one. 4 MiB holds about 2,600 sections, so 16 buckets reach it near 40,000 sections.
 - **Sizes (dev vault):** 879 sections × 1,536 bytes = 1.35 MB of vectors; 16 buckets of about 84 KB each.
 
 ### D4. Which vault: the index id (pick 4) — accepted pick
@@ -161,35 +167,35 @@ export interface BucketRecord {
 
 Rejected (pick 4): the vault name (two vaults of one name collide; a rename loses the index); an id in `data.json` (synced, so a copied vault on one device would share the database, and a phone would look for the laptop's); Obsidian's undocumented `appId` (not part of the API, may change). Core never sees `localStorage`.
 
-### D5. Saves (pick 5; Q5 for failures) — accepted pick, failure handling Proposed
+### D5. Saves (pick 5; Q5 for failures) — accepted pick, failure handling accepted by Christoph on 2026-12-07
 
-- **One transaction per save** (D2 `write`): the dirty buckets, then the manifest. The manifest's per-bucket `{ notes, rows, sha256 }` comes from the store's cached entries for clean buckets and from the new records for dirty ones.
+- **One transaction per save** (D2 `write`): the dirty buckets, then the manifest. The manifest's per-bucket `{ notes, rows, sha256 }` comes from the store's cached entries for clean buckets and from the new records for dirty ones. When the store has no cached entries for the database (D2 "A full write when nothing is cached"), the save writes every bucket with `replaceAll: true` instead.
 - **When:** during a build after a note is stored, when 5 s have passed since the last save started (`SAVE_INTERVAL_MS`); once at the end of every build (finished, cancelled or failed, if anything is dirty); once after a scope removal that removed something; once after the load's removals (D6). One save at a time: a save asked for while one runs is remembered and runs right after it.
 - **Snapshot:** a save builds its records synchronously from memory when it starts and clears the dirty set then; a `putNote` after that marks its bucket dirty again for the next save.
 - **On unload:** `dispose()` stops new saves; a save already writing finishes in IndexedDB on its own (the transaction was queued). A build cancelled by unload does not get its end-of-build save; the last 5 s of a build can be lost, which costs a re-embed of those notes at the next build, never a mix.
 - **`persist()`** once, after the first successful open (as the model cache does), with an info line of the outcome from the adapter.
 
-**Q5 pick: a failed save does not stop the build.** The failed buckets go back into the dirty set, the status gets `unsaved: true` (D9), one warn line `The index could not be saved` with `failure` and `buckets`, and the next save (5 s later, at the end, or after a scope removal) writes them all again; a successful save clears `unsaved`. Reasons: the vectors in memory are valid and cost minutes to make; a full disk on a phone should not throw away a build; the user still has a working index until Obsidian closes. Rejected: stopping the build with an error (loses the work for a storage problem). The adapter maps `QuotaExceededError` → `quota`, `AbortError` → `aborted`, a `blocked` open → `blocked`, `InvalidStateError`/`UnknownError`/no IndexedDB → `unavailable`, anything else → `other`. **New `IndexErrorCode`: `load-failed`** only (D6); a failed save is a flag, not an error state, because the index is still usable.
+**Q5 pick: a failed save does not stop the build.** The failed buckets go back into the dirty set, the status gets `unsaved: true` (D9), and the next save (5 s later, at the end, or after a scope removal) writes them all again; a successful save clears `unsaved`. **Logging a failed save:** the first failed save after a successful one (or the first of the session) logs the warn line `The index could not be saved` with `failure` and `buckets`; every further failure while `unsaved` stays true logs the same text and details at debug, so a full disk during a long build gives one warn line, not one every 5 s. A successful save re-arms the warn line. Reasons: the vectors in memory are valid and cost minutes to make; a full disk on a phone should not throw away a build; the user still has a working index until Obsidian closes. Rejected: stopping the build with an error (loses the work for a storage problem). The adapter maps `QuotaExceededError` → `quota`, `AbortError` → `aborted`, a `blocked` open → `blocked`, `InvalidStateError`/`UnknownError`/no IndexedDB → `unavailable`, anything else → `other`. **New `IndexErrorCode`: `load-failed`** only (D6); a failed save is a flag, not an error state, because the index is still usable.
 
-### D6. Load at start and the rebuild triggers (decision Q1, pick 7) — accepted pick, details Proposed
+### D6. Load at start and the rebuild triggers (decision Q1, pick 7) — accepted pick, details accepted by Christoph on 2026-12-07
 
 `VaultIndex.load()`, called by `main.ts` inside `workspace.onLayoutReady` without `await` (the plugin's `onload` returns first):
 
 1. State `loading`.
 2. `ids.get()` is null → nothing saved: state `idle`, done (no database is opened).
-3. Open the database and read the manifest. A failed open or read → state `error` with `load-failed` (message "The index saved on this device could not be read. Build the index to make a new one."), memory empty, error line; a build stays possible and its first save tries the same database again. No manifest → `idle`.
+3. Open the database and read the manifest. A failed open or read → state `error` with `load-failed` (message "The index saved on this device could not be read. Build the index to make a new one."), memory empty, error line; a build stays possible and its first save tries the same database again as a full write (`replaceAll: true`, D2), so bucket records left there are cleared. No manifest → `idle` (the first save is a full write too).
 4. `format` ≠ `FORMAT_VERSION` or `model` ≠ the running entry's fingerprint (`id`, `revision`, `dtype`, `dimensions`, `pooling`, `normalize`) → **discard**: close, delete the database, clear the id, info `Saved index discarded` with `reason` (`format` or `model`), state `idle`; the next build is full.
-5. Read every bucket and check it against the manifest: a record for each bucket with `rows > 0`, `rows`/`notes` equal, the checksum equal, the vector length equal, and the totals equal to `notes`/`sections`. Any mismatch → **corrupt**: delete, clear the id, warn `The saved index was corrupt` with `kind` (`missing-bucket`, `rows`, `checksum`, `vectors`, `counts`), state `idle`.
-6. Fill the memory store (one `putNote` per note record, with its stamp); the dirty set stays empty. `builtWith` = the manifest's `chunker` and `properties`. When they differ from `CHUNKER_VERSION` or the current "Indexed properties", info `The index will be re-split at the next build` with `reason` (`chunker` or `properties`).
+5. Size the memory store once from `manifest.sections` (`reserve`). Then, **one bucket at a time**, for each bucket the manifest lists with `rows > 0`: `readBucket(n)`; check it against its manifest entry (a record, `rows`/`notes` equal, the checksum equal, the vector length equal); decode it into the memory store (one `putNote` per note record, with its stamp) and drop the record before reading the next. A `null` is a missing bucket. After the last bucket, the totals must equal `notes`/`sections`. Any mismatch → **corrupt**: clear the memory store, delete, clear the id, warn `The saved index was corrupt` with `kind` (`missing-bucket`, `rows`, `checksum`, `vectors`, `counts`), state `idle`. A failed `readBucket` is a failed read as in step 3 (memory cleared, `load-failed`).
+6. The dirty set stays empty, and the manifest's entries become the store's cached entries. `builtWith` = the manifest's `chunker` and `properties`. When they differ from `CHUNKER_VERSION` or the current "Indexed properties", info `The index will be re-split at the next build` with `reason` (`chunker` or `properties`).
 7. Wait for Obsidian's metadata as a build does (`metadataReady()`, else the next `resolved` or `METADATA_WAIT_MS`), then decide every loaded path: remove each one that is gone from the vault or not in scope (`pending` included: unknown is out, ADR 0004), counted, never named; if any was removed, save once.
 8. `modelMissing` from `ModelPresence.isReady()` (D9).
-9. State `ready` when the store holds a note, else `idle`; `notIndexed` counted once; info `Index loaded` with `notes`, `sections`, `bytes`, `removed`, `ms`.
+9. State `ready` when the store holds a note, else `idle`; `updatedAt` is the manifest's `builtAt` (the time of the last save), so a restart does not make the index look freshly built; `notIndexed` counted once; info `Index loaded` with `notes`, `sections`, `bytes`, `removed`, `ms`.
 
 A `build()` during the load awaits the load first; a scope change during the load is handled after step 7 by the same pass. `Delete` during the load waits for it.
 
-**The re-split rule, and why `builtWith` is not simply "current":** the manifest's `chunker` and `properties` describe what *every* stored note was split with. A save during a re-split run writes the old values; only a re-split run that **finished** sets `builtWith` to the current ones (`markBuiltWith`), and the next save writes them. A re-split that was cancelled therefore stays pending after a restart, and an unchanged note split with the old chunker can never be skipped by its stamp. An "Indexed properties" change during a session (the scope's `properties` event) makes the current list differ from `builtWith`, so the next build re-splits; no extra flag is needed.
+**The re-split rule, and why `builtWith` is not simply "current":** the manifest's `chunker` and `properties` describe what *every* stored note was split with. A save during a re-split run writes the old values; only a re-split run that **finished** sets `builtWith` to the current ones (`markBuiltWith`), and the next save writes them. While `builtWith` is null there are no old values: a save writes the current ones (D2), so a first build cancelled after some notes loads after a restart with no re-split planned, and the next build skips the stored notes by their stamps. A re-split that was cancelled therefore stays pending after a restart, and an unchanged note split with the old chunker can never be skipped by its stamp. An "Indexed properties" change during a session (the scope's `properties` event) makes the current list differ from `builtWith`, so the next build re-splits; no extra flag is needed.
 
-### D7. The incremental build (pick 6; Q3 for change detection) — accepted pick, details Proposed
+### D7. The incremental build (pick 6; Q3 for change detection) — accepted pick, details accepted by Christoph on 2026-12-07
 
 Per note, in L5's order (section-index D8 step 6), the scope is decided first, unchanged (ADR 0004). For a note in scope:
 
@@ -217,7 +223,7 @@ The run summary adds `unchanged` (notes) and `reused` (sections); progress still
 
 UI: a row "Delete index on this device", always shown, warning style, description "Removes the index from this device. Notes and the embedding model are not touched. Build again to make a new index."; the button opens `context.confirm` ("Delete the index on this device?", warning confirm). Command `delete-index`, "Delete the index on this device", with the same dialog. The group keeps exactly one call-to-action ("Build index").
 
-### D9. Status (Q4; picks 7, 8) — Proposed
+### D9. Status (Q4; picks 7, 8) — accepted by Christoph on 2026-12-07
 
 **Q4 pick: `loading` is a new state; "model missing" and "not saved" are flags,** because they combine with any state (a ready index without the model, a build that cannot save).
 
@@ -236,13 +242,13 @@ export interface IndexStatus {
 - `modelMissing` is set at load (D6 step 8), after a refused build, and on every `ModelDownloads` state event: `ModelPresence` gains `subscribe(listener)` over `downloads.subscribe`, mapping `ready` to false and anything else to true. It never changes the store.
 - Status line texts (`status-message.ts`), bytes as `formatBytes` (decimal: `640 KB`, `1.4 MB`, one decimal from 1 MB):
   - `loading`: "Loading the index saved on this device."
-  - `ready`: "Ready: 226 notes, 879 sections, 1.4 MB in memory. Updated 11:42." then the last run ("Last build: 220 unchanged, 12 sections reused, 3 skipped.", each part only when not zero) and the not-indexed sentence, as in L5.
+  - `ready`: "Ready: 226 notes, 879 sections, 1.4 MB in memory. Updated 11:42." ("Updated" is `updatedAt`: the end of the last build in this session, or after a load the saved manifest's `builtAt`, D6 step 9) then the last run ("Last build: 220 unchanged, 12 sections reused, 3 skipped.", each part only when not zero) and the not-indexed sentence, as in L5.
   - `error` with `load-failed`: "Failed: The index saved on this device could not be read. Build the index to make a new one."
   - With `modelMissing` (any state but `loading`), one more sentence: "Semantic search is not available on this device until the embedding model is downloaded or imported."
   - With `unsaved`: "The latest changes are not saved on this device yet."
 - **L9 mapping (finding F4, extended):** `loading` maps to the API sketch's `starting`; `modelMissing` needs an additive field or a `degraded` reason in `IndexStatus` of `api.v1`; `idle` stays as F4 said.
 
-### D10. Log points — accepted pick (brief section 4), keys Proposed
+### D10. Log points — accepted pick (brief section 4), keys accepted by Christoph on 2026-12-07
 
 Source `vault-index`, in core unless noted. Every line has a test with the recording log, and the privacy test at debug covers the new lines (no path, heading or note text in any text or detail).
 
@@ -254,7 +260,8 @@ Source `vault-index`, in core unless noted. Every line has a test with the recor
 | info | `Index build finished` (L5 line) | adds `unchanged`, `reused`, `bytes` | paths |
 | info | `Index saved` | at the end of a build: `saves` (this run), `buckets` (written in all), `bytes` (written in all), `ms` | paths |
 | info | `Index deleted on this device` | — | — |
-| warn | `The index could not be saved` | `failure`, `buckets` | paths |
+| warn | `The index could not be saved` | the first failed save after a successful one (or the first of the session): `failure`, `buckets` | paths |
+| debug | `The index could not be saved` | each further failed save while `unsaved` stays true: `failure`, `buckets` | paths |
 | warn | `The saved index was corrupt` | `kind` | paths |
 | warn | `The saved index could not be deleted` | `failure` | — |
 | error | `The saved index could not be loaded` | `failure` | paths |
@@ -268,9 +275,9 @@ The adapter gets `logger.forSource('vault-index')` from `main.ts` and logs only 
 
 ARCHIVE cuts `0.5.0-beta.1` from `feat/index-store` before the bump (the phone check, task 6.1 "(human, mobile)"), then bumps `package.json`, `package-lock.json`, `manifest.json` to `0.5.0` and adds `"0.5.0": "1.15.1"` to `versions.json` as the last commit before the draft PR (task 6.2), and reports both numbers.
 
-### D12. ADR 0006 — Proposed
+### D12. ADR 0006 — accepted by Christoph on 2026-12-07
 
-[ADR 0006 "The index stays on the device"](../../../docs/adr/0006-the-index-stays-on-the-device.md): IndexedDB per device and vault, never synced, never in the vault or the plugin folder; each device builds its own; the vault's id in vault-specific local storage; a snapshot to a visible folder only as a later change with one writer. It constrains L6b, L7, L9 and any later sync idea, so it is an ADR; only Christoph accepts it.
+[ADR 0006 "The index stays on the device"](../../../docs/adr/0006-the-index-stays-on-the-device.md): IndexedDB per device and vault, never synced, never in the vault or the plugin folder; each device builds its own; the vault's id in vault-specific local storage; a snapshot to a visible folder only as a later change with one writer. It constrains L6b, L7, L9 and any later sync idea, so it is an ADR. Drafted as Proposed at PROPOSE; Christoph accepted it at gate P ("go UPDATE-1, accept all", index-store gate P, 2026-12-07), and its status is Accepted.
 
 ## Libraries
 
@@ -300,7 +307,6 @@ None in behaviour: IndexedDB, the local storage id, the group and the commands a
 - [Load memory peak: bucket records plus the flat array] → buckets are read one by one into the store's array (records dropped after decoding); the peak is the array plus the largest bucket.
 - [Load re-hashes every bucket] → SHA-256 over 1.35 MB is milliseconds on desktop; for 40,000 sections (60 MB) on a phone it may take seconds, in the background; the phone check records it. Dropping the checksum at load is a later option, not taken now.
 - [Delete blocked by another connection] → the plugin holds the only connection and closes it first; a blocked delete leaves an orphaned database that is never read (F10).
-- [ADR 0006 not accepted] → only D4 and the rejected-options lines change; the store and the port do not depend on where the bytes live.
 
 ## Migration Plan
 
@@ -329,7 +335,6 @@ None for settings (`SETTINGS_VERSION` stays 1). A user coming from `0.4.0` has n
 
 | Requirement (vault-index) | Test (`tests/`) |
 |---|---|
-| The index is built on the user's action (MODIFIED) | `plugin-load.test.cjs` (nothing read at load; load runs after layout ready); `vault-index-build.test.cjs` (a build during the load waits for it) |
 | A build needs the downloaded model (MODIFIED) | `vault-index-build.test.cjs`: refusal leaves the saved records unchanged |
 | A build can be cancelled (MODIFIED) | `vault-index-persist.test.cjs`: cancel → end save; a new store over the same `fake-indexeddb` loads the completed notes; a note with parts in flight keeps its earlier version |
 | A scope change removes notes that left scope (MODIFIED) | `vault-index-persist.test.cjs`: removal saved once; reload holds none |
@@ -348,13 +353,13 @@ None for settings (`SETTINGS_VERSION` stays 1). A user coming from `0.4.0` has n
 | A corrupt saved index is discarded | `vault-index-load.test.cjs`: wrong rows, wrong checksum, missing bucket, short vectors → deleted, `idle`, one warn line; a failing open → `error` `load-failed`, a build still runs |
 | Notes out of scope at load are removed | `vault-index-load.test.cjs`: excluded and gone paths removed after the metadata wait, saved, counted in `removed` |
 | A save is all or nothing | `idb-index-database.test.cjs` (forced abort leaves the old manifest and buckets); `vault-index-persist.test.cjs` (a write aborted midway, then a reload gives the earlier complete index) |
-| Loading the saved index reads no note | `vault-index-load.test.cjs`: the fake reader records no read during a load; a build during the load waits and skips the loaded unchanged notes |
+| Loading the saved index reads no note | `vault-index-load.test.cjs`: the fake reader records no read during a load; a build during the load waits and skips the loaded unchanged notes; `plugin-load.test.cjs` (nothing read at load; load runs after layout ready); `vault-index-build.test.cjs` (a build during the load waits for it). Also covers main's "The index is built on the user's action" (unchanged, not in the delta) |
 | The status shows the bytes in memory, a missing model and an unsaved index | `vault-index-load.test.cjs` (bytes 879 × 1,536 after loading), `vault-index-persist.test.cjs` (`unsaved`), status texts in `vault-index-status-message.test.cjs` |
-| The index logs its storage on the device | `vault-index-load.test.cjs`, `vault-index-persist.test.cjs` with the recording log (each line: source, level, text, details) |
+| The index logs its storage on the device | `vault-index-load.test.cjs`, `vault-index-persist.test.cjs` with the recording log (each line: source, level, text, details; several failed saves in a row give one warn line, the rest at debug) |
 | The end of a build logs what was reused | `vault-index-build.test.cjs` with the recording log (`unchanged`, `reused`, `bytes`) |
 | (records, D3) | `vault-index-persisted.test.cjs`: FNV vectors; bucket stable across runs; encode/decode round trip; checksum stable and sensitive; doubling splits each bucket in two |
-| (store, D2) | `vault-index-store.test.cjs` (stamps), `vault-index-persist.test.cjs` (dirty set, snapshot, doubling with `replaceAll`) |
-| (adapter, D2) | `idb-index-database.test.cjs` (`fake-indexeddb`): open creates both stores, write order, `replaceAll`, delete, failure mapping (`QuotaExceededError` → `quota`, abort → `aborted`), debug line without record contents, `persist` outcomes |
+| (store, D2) | `vault-index-store.test.cjs` (stamps, `reserve`), `vault-index-persist.test.cjs` (dirty set, snapshot, doubling with `replaceAll` and its bounds, the full write when nothing is cached) |
+| (adapter, D2) | `idb-index-database.test.cjs` (`fake-indexeddb`): open creates both stores, `readBucket` of a missing bucket gives null, write order, `replaceAll`, delete, failure mapping (`QuotaExceededError` → `quota`, abort → `aborted`), debug line without record contents, `persist` outcomes |
 
 `plugin-settings` delta: `vault-index-group.test.cjs` (button styles, the confirmation dialog in the warning style).
 
