@@ -37,7 +37,7 @@ A caller SHALL be able to ask for the mode `semantic` (meaning only) or `keyword
 - **THEN** the hits come from the meaning ranking only, and the response's mode is `semantic`
 
 ### Requirement: Search works without the model
-When the embedding model is not on the device, or the index holds no vectors, a search in the default mode SHALL answer from the keyword ranking alone and SHALL report the mode `keyword`. This SHALL hold on desktop and on mobile, also while "Index on this device" is off. A search that asks for the mode `semantic` in that state SHALL be refused with the code `not-ready`.
+When the model is not on the device or cannot be loaded, the index holds no vectors, or the saved index is still loading, a search in the default mode SHALL answer by keywords alone and report the mode `keyword`, on desktop and mobile, also with "Index on this device" off. A `semantic` search SHALL then end with `not-ready`, or `backend-failed` if the model cannot be loaded. A failed load SHALL NOT be retried until the model files change or Obsidian restarts.
 
 #### Scenario: A phone without the model
 - **GIVEN** a phone with "Index on this device" off and no embedding model
@@ -48,6 +48,11 @@ When the embedding model is not on the device, or the index holds no vectors, a 
 - **GIVEN** the embedding model is not on the device
 - **WHEN** a search runs with mode `semantic`
 - **THEN** it is refused with the code `not-ready`, and nothing is downloaded
+
+#### Scenario: The stored model cannot be loaded
+- **GIVEN** the stored model cannot be loaded
+- **WHEN** two searches run in the default mode
+- **THEN** both answer by keyword with the mode `keyword`, and the model is tried once
 
 ### Requirement: Keyword matching ignores case and accents and tolerates small typos
 Keyword matching SHALL ignore letter case, SHALL treat a letter with an accent or umlaut as the letter without it (`é` matches `e`, `ä` matches `a`, `ß` matches `ss`), SHALL split words at spaces, punctuation and symbols in any script, SHALL match the last query word of three or more letters as a prefix, and SHALL match a query word of five or more letters to a word one edit away. Words SHALL NOT be reduced to a stem.
@@ -94,12 +99,12 @@ A section stored as several parts SHALL appear as at most one hit, ranked by its
 - **THEN** the section appears once among the hits
 
 ### Requirement: Search can return notes instead of sections
-A caller SHALL be able to ask for the level `note` instead of the default `section`. At the level `note` each note SHALL appear at most once, ranked by its best section, and its hit SHALL carry no heading path.
+A caller SHALL be able to ask for the level `note` instead of the default `section`. At the level `note` each note SHALL appear at most once, ranked by its best section, and its hit SHALL carry no heading path and no line range.
 
 #### Scenario: Three sections of one note match
 - **GIVEN** a note with three sections that match the query
 - **WHEN** a search runs with level `note`
-- **THEN** the note appears once, with no heading path and a snippet from its best section
+- **THEN** the note appears once, with no heading path, no line range and a snippet from its best section
 
 ### Requirement: A search returns at most the asked number of hits
 A search SHALL return at most `limit` hits, best first. `limit` SHALL default to 10 and SHALL be a whole number from 1 to 100.
@@ -182,7 +187,7 @@ A hit SHALL carry only the note's vault path, its title, the section's heading p
 
 #### Scenario: The fields of a hit
 - **WHEN** a search returns a hit
-- **THEN** the hit has exactly the fields path, title, heading path, line range, snippet and score
+- **THEN** the hit has no fields other than path, title, heading path with positions, line range, snippet and score
 
 ### Requirement: Each hit carries a snippet from the current note
 Each hit SHALL carry a snippet of about 200 characters read from the note as it is now: from the section found by its heading path, around the first query word it contains, else from the section's start, with comments and embeds removed and links shown as their text.
@@ -206,7 +211,7 @@ A hit's line range SHALL be the section's lines in the current note. When the se
 - **THEN** its line range starts at line 13
 
 ### Requirement: An incomplete answer is flagged as partial
-A response SHALL say `partial: true` when a note in scope may be missing from a ranking that ran: the keyword index has not read every note in scope yet, or the meaning ranking ran while the saved index is still loading or notes in scope are not in it. Otherwise it SHALL say `partial: false`.
+A response SHALL say `partial: true` when a note in scope may be missing from a ranking that ran: the keyword index has not read every note in scope yet, or the meaning ranking ran while notes in scope are not in the saved index. Otherwise it SHALL say `partial: false`.
 
 #### Scenario: While the keyword index is built
 - **GIVEN** Obsidian has just started and the keyword index has read 40 of 219 notes in scope
@@ -242,7 +247,7 @@ A caller SHALL be able to stop a running search with an abort signal. A stopped 
 - **THEN** the search ends with the code `aborted`
 
 ### Requirement: A failed search has a stable code
-A search that cannot be answered because the model cannot be loaded or the query cannot be embedded SHALL end with the code `backend-failed`; an unexpected error SHALL end with `internal`. Every refusal and failure SHALL carry one of the codes `not-ready`, `invalid-argument`, `aborted`, `backend-failed` or `internal`, and a message.
+A search with the mode `semantic` that cannot be answered because the model cannot be loaded or the query cannot be embedded SHALL end with the code `backend-failed`; a search in the default mode SHALL answer by keyword instead. An unexpected error SHALL end with `internal`. Every refusal and failure SHALL carry one of the codes `not-ready`, `invalid-argument`, `aborted`, `backend-failed` or `internal`, and a message.
 
 #### Scenario: The model cannot load
 - **GIVEN** the stored model cannot be loaded

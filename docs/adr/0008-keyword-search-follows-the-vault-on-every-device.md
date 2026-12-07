@@ -1,6 +1,6 @@
 # 0008. Keyword search follows the vault on every device
 
-- Status: Proposed (hybrid-search PROPOSE, 2026-12-07; supersedes the first sentence of ADR 0007 decision 2 once accepted)
+- Status: Accepted (2026-12-07, Christoph, hybrid-search gate P, "go UPDATE-1"; drafted at hybrid-search PROPOSE; supersedes the first sentence of ADR 0007 decision 2)
 - Date: 2026-12-07
 - Capabilities: vault-index, retrieval, public-api, mcp-endpoint, query-view
 
@@ -24,5 +24,5 @@ Search (L7) runs two rankings: by meaning, over the vectors of the stored index,
 ## Consequences
 
 - Easier: every device answers keyword queries from the first start, also a phone without the model; the vectors and their device toggle stay as ADR 0007 made them.
-- Harder: every start reads every note in scope once, also when the vectors are current (no embedding, `cachedRead`); a query just after start is `partial`. The run engine carries a second sink and an "embed" switch per run, and every removal goes to both.
-- Follow-up: L9 maps `partial`, the mode that ran and the keyword status into `api.v1`; L10 and L11 show or pass them on; ADR 0007's status line gets "partly superseded by 0008" when this ADR is accepted.
+- Harder: every start reads every note in scope once, also when the vectors are current (no embedding, `cachedRead`); a query just after start is `partial`. A run that embeds first does a keyword pass over the notes the keyword index lacks (read, split, put, no embedding), then its embedding pass, which reads again only the notes whose vectors are stale; so the keyword index is complete in seconds after a start, also during a first build, at the cost of a second read of those notes. The run engine carries a second sink and an "embed" switch per run, and every removal goes to both.
+- Follow-up: L9 maps `partial`, the mode that ran and the keyword status into `api.v1`; L10 and L11 show or pass them on; ADR 0007's status line gets "partly superseded by 0008" when hybrid-search is archived.

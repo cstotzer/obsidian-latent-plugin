@@ -154,10 +154,49 @@ The status SHALL also give whether indexing is paused, whether "Index on this de
 - **WHEN** a reconcile starts on its own
 - **THEN** the status line says the index is being updated, not built, with the notes done of the notes to index
 
+### Requirement: An unchanged note is not read again
+A build SHALL decide the scope of every note first (ADR 0004). A note in scope whose modification time and size are the ones stored with it SHALL NOT be read or embedded again and SHALL be counted as unchanged, unless the chunker version or "Indexed properties" changed since it was stored, or the keyword index lacks the note or holds an older stamp for it (after a start, once).
+
+#### Scenario: A second build
+- **GIVEN** the index was just built in this session and no note changed
+- **WHEN** the user builds the index again
+- **THEN** no note is read, nothing is embedded, and the build's result counts every stored note in scope as unchanged
+
+#### Scenario: Unchanged but excluded
+- **GIVEN** a stored note `Privat/a.md` that did not change
+- **WHEN** the user adds the exclude rule `folder: Privat` while Obsidian is closed and builds the index after the restart
+- **THEN** `Privat/a.md` is not in the index and was not read
+
+### Requirement: A reconcile catches what events missed
+While indexing is not paused, Latent SHALL run a reconcile every 30 minutes: it SHALL decide the scope of every note, read only notes whose modification time or size changed since they were stored or that the keyword index lacks, add new notes, and remove notes that are gone or out of scope. It SHALL embed only while "Index on this device" is on and the model is on the device. The timer SHALL stop when the plugin unloads.
+
+#### Scenario: A change made while Obsidian was closed
+- **GIVEN** "Index on this device" is on, an index is saved, and a sync tool changed one note while Obsidian was closed
+- **WHEN** Obsidian starts
+- **THEN** the start reconcile reads every note in scope once for the keyword index, embeds only the changed note, and loads the model only for it
+
+#### Scenario: A missed event
+- **GIVEN** a note changed without an event reaching Latent
+- **WHEN** 30 minutes pass
+- **THEN** the reconcile reads and indexes that note
+
+### Requirement: The index logs its automatic runs
+Latent SHALL log from `vault-index` at info: each run that starts on its own with its reason (load, model ready, device on or off, resume, scope change, interval), the end of a reconcile that changed the saved index (notes read, sections embedded, removed, moved, time), pause, resume and each switch of "Index on this device"; at error a failed automatic run with its reason. A run that only kept the keyword index current SHALL end at debug. No info or error line SHALL hold a note path.
+
+#### Scenario: A start reconcile that finds nothing
+- **GIVEN** the log level is info and no note changed since the index was saved
+- **WHEN** Obsidian starts and the start reconcile reads every note in scope for the keyword index
+- **THEN** the log has one info line from `vault-index` that a run started with the reason load, no info line for its end, and no note path
+
+#### Scenario: Pause at level info
+- **GIVEN** the log level is info
+- **WHEN** the user pauses and resumes indexing
+- **THEN** the log has one info line for the pause and one for the resume, from `vault-index`
+
 ## ADDED Requirements
 
 ### Requirement: A keyword index follows the vault on every device
-Latent SHALL keep a keyword index of the sections of every note in scope, on desktop and on mobile, whether or not the model is on the device and whatever "Index on this device" says. After a start it SHALL read each note in scope once for it, without embedding. Edits, renames, moves, removals and scope changes SHALL reach it as they reach the stored index; while indexing is paused, no note SHALL be read for it.
+Latent SHALL keep a keyword index of the sections of every note in scope, on desktop and on mobile, with or without the model and whatever "Index on this device" says. After a start it SHALL read each note in scope once for it, without embedding. A run that embeds SHALL first put the notes the keyword index lacks into it, before it embeds. Edits, renames, moves, removals and scope changes SHALL reach it as they reach the stored index; while indexing is paused, no note SHALL be read for it.
 
 #### Scenario: A note leaves scope
 - **GIVEN** a note `Notes/a.md` in the keyword index
@@ -174,9 +213,14 @@ Latent SHALL keep a keyword index of the sections of every note in scope, on des
 - **WHEN** the user adds a new word to a note
 - **THEN** a keyword search does not find the note by it until indexing is resumed
 
+#### Scenario: Keyword search during the first build
+- **GIVEN** an empty saved index, the model on the device and "Index on this device" on
+- **WHEN** Obsidian starts and the start reconcile embeds
+- **THEN** a keyword search finds every note in scope before the embedding ends, and the response is no longer `partial`
+
 ### Requirement: The keyword index is never stored on the device
 The keyword index SHALL be held in memory only: nothing of it and no note text SHALL be written to the device's storage, the vault or the plugin's folder. It SHALL be built again after each start.
 
 #### Scenario: Nothing stored
 - **WHEN** the keyword index has read every note in scope
-- **THEN** no file in the vault, `.obsidian/` or the plugin folder changed, and the index saved in the device's storage holds no keyword data or note text
+- **THEN** no keyword data and no note text is written to the vault, `.obsidian/`, the plugin folder or the device's storage, and the index saved in the device's storage holds no keyword data or note text

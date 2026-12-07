@@ -16,7 +16,7 @@ See proposal.md for why. What exists (`origin/main` at `9995490`, PR 16 `docs: u
 
 ## Goals / Non-Goals
 
-**Goals:** the search core service (modes, levels, filters, fusion, snippets, partial, errors); the in-memory keyword index fed by the run engine on every device; the search modal; the `retrieval` log; ADR 0008 (Proposed).
+**Goals:** the search core service (modes, levels, filters, fusion, snippets, partial, errors); the in-memory keyword index fed by the run engine on every device; the search modal; the `retrieval` log; ADR 0008 (Accepted).
 
 **Non-Goals:** `related`, `readSection` (L7b); `api.v1` (L9); metadata in results; idle model unload; a priority lane for queries in the worker; persisting the keyword index; any change to splitting or embedding (`CHUNKER_VERSION` stays 1).
 
@@ -40,9 +40,9 @@ Christoph accepted these on 2026-12-07 in the hybrid-search BRIEF thread ("Chris
 
 ## Decisions
 
-Status: decisions marked **accepted pick** carry out the picks above. Decisions marked **Proposed** answer the brief's open questions Q1 to Q9 with this session's pick; Christoph decides them at gate P. ADR 0008 is **Proposed**.
+Status: decisions marked **accepted pick** carry out the picks above. D1 to D13 answer the brief's open questions Q1 to Q9; PROPOSE drafted them and UPDATE-1 folded in the gate P findings and Christoph's answers to Q-A (a keyword pass first, D4) and Q-B (a hybrid search falls back to keyword when the model cannot load, D6). All are accepted by Christoph on 2026-12-07, hybrid-search gate P, "go UPDATE-1", 22:50:10Z. ADR 0008 is **Accepted** (same go).
 
-### D1. Folders, ports and the service's shapes (Q1) — Proposed
+### D1. Folders, ports and the service's shapes (Q1) — accepted by Christoph on 2026-12-07
 
 | File | Holds |
 |---|---|
@@ -83,13 +83,14 @@ type SearchErrorCode = 'not-ready' | 'invalid-argument' | 'aborted' | 'backend-f
 `Locator` follows the API sketch (`path`, `headings`, `lines`) so L9 can pass it through; `headingOrdinals` is the additive field F4 asked for. The sketch's `Hit.link` (resolved link text) needs the metadata cache and is L9's adapter work; `Hit.meta` is out (proposal).
 
 **Ready, not ready, partial:**
-- `not-ready`: `search` before `start()` (called in `onLayoutReady`), and `mode: 'semantic'` when the meaning ranking cannot run (model missing, the vector store empty, or the saved index still loading).
-- `mode: 'hybrid'` when the meaning ranking cannot run answers by keyword and reports `mode: 'keyword'`. The keyword ranking can always run once started.
-- `partial` (D11): the keyword ranking ran and `status.keywordNotIndexed !== 0` (null, not counted yet, counts as partial); or the meaning ranking ran and `status.state === 'loading'` or `status.notIndexed !== 0`.
+- `not-ready`: `search` before `start()` (called in `onLayoutReady`), and `mode: 'semantic'` when the meaning ranking cannot run (model missing, the vector store empty, or the saved index still loading: the meaning ranking never runs while `status.state === 'loading'`). `mode: 'semantic'` with a model that fails or failed to load ends with `backend-failed` (D6).
+- `mode: 'hybrid'` when the meaning ranking cannot run (the cases above, or a model that fails or failed to load, D6) answers by keyword and reports `mode: 'keyword'`. The keyword ranking can always run once started.
+- `partial` (D11): the keyword ranking ran and `status.keywordNotIndexed !== 0` (null, not counted yet, counts as partial); or the meaning ranking ran and `status.notIndexed !== 0`.
+- At level `note` a hit's locator carries only `path`: no `headings`, no `headingOrdinals`, no `lines` (the spec: no heading path and no line range).
 
 Rejected: a `ready` event the caller must wait for (the sketch's "not ready is an error, partial is a flag" covers it); answering `semantic` by keyword (a caller who asks for meaning must learn it did not get it).
 
-### D2. Text handling (pick 7) — accepted pick; tokenizer details Proposed
+### D2. Text handling (pick 7) — accepted pick; tokenizer details accepted by Christoph on 2026-12-07
 
 - `foldTerm(word)`: `normalize('NFD')`, remove `\p{M}` (combining marks), `ß` → `ss`, lower-case. So `Qualitätsprüfung` → `qualitatsprufung`, `é` → `e`.
 - `tokenize(text)`: split at every run of characters that are not letters, digits or combining marks (`/[^\p{L}\p{N}\p{M}]+/u`), so punctuation **and symbols** separate words in any script: `DQ-4711` → `dq`, `4711`; `snake_case` → `snake`, `case`. minisearch's default splits only at `\p{Z}\p{P}`, which keeps `a+b` or `x|y` together; the stricter split gives the same tokens for the query and the text. Empty tokens are dropped.
@@ -97,7 +98,7 @@ Rejected: a `ready` event the caller must wait for (the sketch's "not ready is a
 - **Prefix** only on the last query term, and only when it has 3 or more letters (a one- or two-letter prefix expands to most of the vocabulary). **Fuzzy** with at most one edit on terms of 5 or more letters (`fuzzy: (term) => term.length >= 5 ? 1 : false`; minisearch reads a number ≥ 1 as an absolute edit distance). No stemming: no stemmer fits German and English together, and the meaning ranking covers inflection.
 - German `ä` folds to `a`, not `ae`: `Müller` and `Mueller` are one edit apart and meet through the fuzzy match (6 letters); `Mueller` vs `Muller` likewise.
 
-### D3. Keyword documents and the keyword index (Q2) — Proposed
+### D3. Keyword documents and the keyword index (Q2) — accepted by Christoph on 2026-12-07
 
 - **One document per section**, never per part: the keyword text of a section is short enough for BM25 and a hit points at a section anyway (ADR 0005). The preamble is a section with an empty heading path. A note with **no section** (only frontmatter, or empty after the cleanup) gets one document with an empty heading path and no text, so its title, aliases, tags and indexed properties still match; its hit has `headings: []` and `lines: [0, 0]`.
 - **Fields and boosts:** `title` (file name without extension, 3), `aliases` (3), `headings` (the heading path's texts joined, 2), `tags` (tags without `#`, `/` as a word break so `project/alpha` gives `project` and `alpha`, 2), `properties` (`name value` of each property in "Indexed properties", values through `formatPropertyValue`, 1), `text` (1). The note's fields repeat in each of its section documents (a title match therefore lifts every section of that note equally; the text decides among them).
@@ -109,21 +110,22 @@ Rejected: a `ready` event the caller must wait for (the sketch's "not ready is a
 
 Rejected: one document per part (a long section would count several times and parts carry no identity of their own); per note (a hit must point at a section); the embedded text with its header as the keyword text (the header repeats title and tags in every part and is capped at 400 characters, so long property values would vanish); reusing minisearch's default tokenizer (symbols stay inside tokens).
 
-### D4. Keeping the keyword index current (Q3) — Proposed
+### D4. Keeping the keyword index current (Q3) — accepted by Christoph on 2026-12-07
 
 **Pick: the same runs feed a second sink beside the store; a run's embedding is switched on or off per run.** Rejected: a store wrapper that intercepts `removeNote`/`moveNote` (the keyword index holds notes the vector store lacks, with the model missing, so a wrapper that forwards only when the store had the note loses removals); a second engine for keywords (two engines would need their own scope checks, queue and stop rules, against ADR 0007 decision 4).
 
 - **`KeywordSink`** (`src/core/vault-index/keyword-sink.ts`): `stampOf(path)`, `put(note: NoteContent, sections: readonly Section[])`, `remove(path)`, `move(from, to, sameName)`, `paths()`, `reconciled()` (called at the end of a reconcile that was not cancelled; the first call after a start logs the build, D12). `VaultIndexDeps` gains `keywords: KeywordSink`.
 - **One removal helper:** every place that removes a note from the store (`applyChanges`, `removeGone`, `removeNotInScope`, `indexNote`, `onScopeChange`, `storeNote`'s missing case) goes through `dropNote(path)`, which removes it from both and returns whether the store had it; `removeGone` and `onScopeChange` walk the union of `store.paths()` and `keywords.paths()`. `applyChanges` moves in both (`keywords.move` whether or not the store had the note).
 - **Reading:** `indexNote` decides the scope (unchanged), then computes `vectorStale` (`run.embed` and (`resplit` or the stored stamp differs)) and `keywordStale` (`keywords.stampOf(path)` differs from `reader.stamp(path)`). Neither: counted unchanged, not read. Otherwise the note is read **once**, split once (`StaleMetadata` and split errors as today), the scope is asked again and `keywords.put(note, sections)` runs; the vector part goes on only when `vectorStale` (the parts are composed from the same sections). `applyChanges` returns a path for reading when either stamp differs.
+- **Keyword pass first** (Q-A, accepted by Christoph on 2026-12-07): a run with `embed: true` that finds notes in scope whose keyword stamp differs first walks those notes in a **keyword pass** (scope, read, split, second scope check, `keywords.put`; nothing composed or embedded), then does the embedding pass as above, which reads again (`cachedRead`) only the notes whose vectors are stale and asks the scope as today; a note already put in the keyword pass is not put again unless its stamp changed in between. Neither pass has a scope rule of its own. So after a start the keyword index is complete in seconds whatever the embedding does (first build, rebuild after Delete, model or chunker change), and `partial` ends with the keyword pass. A run with `embed: false` is one pass. A cancel or pause stops either pass as today.
 - **`run.embed`:** a hand build (`reason: 'user'`) still needs the model and is refused without it (spec unchanged). A run that started on its own gets `embed` from `IndexSync` (D5); `execute()` no longer refuses it when the model is missing but runs it with `embed: false`. With `embed: false` nothing is composed, queued, embedded or stored in the vector store, the model is never loaded, and `noticeIfFirstBuild` does nothing (spec "Automatic runs open no notice"). A keyword-only reconcile settles to `ready` or `idle` by what the store holds (today a finished reconcile always settles to `ready`).
 - **Status:** `IndexStatus` gains `keywordNotIndexed: number | null` (notes in scope the keyword index lacks), counted in the same pass as `notIndexed` (`countNotIndexed` becomes one loop for both), set to null at load start. The search reads it for `partial` (D1). The status line shows no keyword count (D13).
 - **Joining:** a requested reconcile joins a running reconcile only when the running one embeds or embedding was not asked for; otherwise it is queued, and the queued reconcile embeds when any request for it did.
 - **Delete** clears the store and leaves the keyword index (spec MODIFIED): it is not on the device, and rebuilding it needs every note read again.
-- **Load:** the keyword index starts empty; the store's load reads no note (unchanged). The first reconcile after the load (reason `load`) reads every note in scope once, for the keyword index, whatever its vector stamps say; it embeds only notes whose vector stamp also differs.
+- **Load:** the keyword index starts empty; the store's load reads no note (unchanged). The first reconcile after the load (reason `load`) reads every note in scope once, for the keyword index, whatever its vector stamps say (in its keyword pass when it embeds); it embeds only notes whose vector stamp also differs. This is the spec's MODIFIED "An unchanged note is not read again" (unless the keyword index lacks it) and "A reconcile catches what events missed".
 - Privacy as before: a note is read only after the scope said yes and never while `pending`; `put` happens only after the second scope check; a note that left scope is dropped from both.
 
-### D5. What starts on its own, and ADR 0008 (pick 5, Q3, Q9) — Proposed
+### D5. What starts on its own, and ADR 0008 (pick 5, Q3, Q9) — accepted by Christoph on 2026-12-07
 
 `IndexSync` splits `allowed()` into `readAllowed()` (not paused) and `embedAllowed()` (device on, not paused, model present).
 
@@ -131,17 +133,17 @@ Rejected: one document per part (a long section would count several times and pa
 - **Syncs:** a due batch is applied (unchanged) and its reads are synced when `readAllowed()`, with `embed: embedAllowed()`.
 - **The 30-minute reconcile** runs while `readAllowed()`, with `embed: embedAllowed()` at each tick.
 - **Off and pause:** switching the toggle off stops a running automatic run (`by: 'device-off'`, unchanged) and then starts the `device-off` keyword reconcile; pause stops every run and every read until Resume or a restart (unchanged: "while paused, no note is read").
-- **ADR 0008 "Keyword search follows the vault on every device"** (`docs/adr/0008-keyword-search-follows-the-vault-on-every-device.md`, **Proposed**): (1) the keyword index follows the vault on every device, model or not, toggle on or off; "Index on this device" decides whether notes are **embedded** on their own, which supersedes the first sentence of ADR 0007 decision 2 ("decides whether runs start on their own"); a pause still stops all reads; (2) the keyword index lives in memory only and is rebuilt after each start by reading the notes in scope, never stored (ADR 0006 unchanged). ADR 0007's other decisions stay. ADR 0007's text is not edited now; once Christoph accepts 0008 at gate P, ARCHIVE adds "partly superseded by 0008" to 0007's status line (task 5.2).
+- **ADR 0008 "Keyword search follows the vault on every device"** (`docs/adr/0008-keyword-search-follows-the-vault-on-every-device.md`, **Accepted** by Christoph on 2026-12-07 at gate P): (1) the keyword index follows the vault on every device, model or not, toggle on or off; "Index on this device" decides whether notes are **embedded** on their own, which supersedes the first sentence of ADR 0007 decision 2 ("decides whether runs start on their own"); a pause still stops all reads; (2) the keyword index lives in memory only and is rebuilt after each start by reading the notes in scope, never stored (ADR 0006 unchanged). ADR 0007's other decisions stay. ADR 0007's text is not edited now; ARCHIVE adds "partly superseded by 0008" to 0007's status line (task 5.2).
 
 Both rules go into one ADR because they are one trade: following the vault on a phone without the model is affordable only because nothing is embedded or stored, and both constrain L9 (status and `partial` at start), L11 and any later change that wants to store or drop the keyword index.
 
-### D6. The model at query time (pick 8, F12) — accepted pick; details Proposed
+### D6. The model at query time (pick 8, F12) — accepted pick; details accepted by Christoph on 2026-12-07
 
-- `SearchService` calls `embedder.load(entry)` before the first meaning ranking of a session, and again only after a failed load (the host answers `alreadyLoaded` when a run loaded it first). Then `embed([query], { maxTokens: entry.maxTokens })`; the model takes no query prefix (catalog). The vector is unit length, so the score is a dot product.
+- `SearchService` calls `embedder.load(entry)` before the first meaning ranking of a session (the host answers `alreadyLoaded` when a run loaded it first). Then `embed([query], { maxTokens: entry.maxTokens })`; the model takes no query prefix (catalog). The vector is unit length, so the score is a dot product.
 - The worker host is one queue: a query asked during a run waits for the batch in flight (up to about 2 s on desktop with 16 texts; longer on a phone). Accepted for now; VERIFY measures it (finding F16).
-- A failed `load` or `embed` → `backend-failed` (the hybrid query does **not** fall back to keyword then: the failure is reported, so a broken model is not hidden). The model stays loaded; no idle unload in this change.
+- **A failed `load` or `embed`** (Q-B, accepted by Christoph on 2026-12-07): in the default mode the search answers by keyword and reports `mode: 'keyword'`, logged at warn as `Search failed` (`backend-failed`, `modeAsked: 'hybrid'`, D12); `mode: 'semantic'` ends with `backend-failed`. After a failed `load` the service marks the model **unusable** (`modelFailed`) and does not call `load` again until the model files change (`modelChanged()`, called from `main.ts` where the model's removal, download or import is already reported, the same place that starts the `model-ready` reconcile) or Obsidian restarts; until then the meaning ranking counts as unable to run (hybrid → keyword without waiting for a load, semantic → `backend-failed`). A failed `embed` with a loaded model is not remembered: the next query tries again. The model stays loaded; no idle unload in this change.
 
-### D7. Ranking, candidates and fusion (picks 3, 6; Q4) — accepted pick; candidate count Proposed
+### D7. Ranking, candidates and fusion (picks 3, 6; Q4) — accepted pick; candidate count accepted by Christoph on 2026-12-07
 
 - **Allowed notes:** per query, `allow(path)` = `scope.decide(path).inScope` and the compiled filter on `NoteMeta`, cached per path for that query. Both rankings ask it, so the filter acts before ranking and `limit` counts only matching hits.
 - **Vector ranking:** one synchronous pass over `store.forEach`: skip sections whose note is not allowed, dot product with the query vector, keep the best part per section (key: path plus heading texts and ordinals), then sort and take the candidates. Synchronous, so a run cannot change the store in the middle. About 1,000 sections in the dev vault; 40,000 sections at 384 dimensions is about 15 million multiply-adds (tens of milliseconds on a phone).
@@ -152,7 +154,7 @@ Both rules go into one ADR because they are one trade: following the vault on a 
 
 Rejected: a weighted sum of normalized scores (needs tuning per vault, pick 3); merging parts after fusion (one section would take several fusion ranks).
 
-### D8. Snippets and the current note (Q5) — Proposed
+### D8. Snippets and the current note (Q5) — accepted by Christoph on 2026-12-07
 
 - For each fused hit in order: `scope.decide(path)` again (finding F13; a hit that is now out or `pending` is dropped, not read), then `reader.read(path)`: `missing` → dropped; `no-metadata` or a read error → kept with an empty snippet and its indexed lines (counted in the debug line).
 - The section is found in `splitSections(note)` by its heading texts and ordinals. Found: `lines` are its current lines; the snippet comes from its blocks. Not found (heading renamed or removed since indexing), or the split throws `StaleMetadata`: the snippet comes from the note's first section and `lines` stay as indexed. Not flagged: `stale` belongs to `readSection` (L7b).
@@ -160,29 +162,29 @@ Rejected: a weighted sum of normalized scores (needs tuning per vault, pick 3); 
 - Snippets are made only for the hits returned (at most 100 reads, through `cachedRead`).
 - At level `note` the snippet comes from the note's best section, and the locator carries only `path`.
 
-### D9. Filters (pick 6, Q6) — accepted pick; value types Proposed
+### D9. Filters (pick 6, Q6) — accepted pick; value types accepted by Christoph on 2026-12-07
 
 - **Where values come from:** at query time, from the metadata cache and the file, never from the stored index: `VaultNotes.facts(path)` (tags with `#`, frontmatter) and `NoteReader.stamp(path).mtime`. A note without metadata matches no filter that needs it (`tag`, `property`).
 - **`tag`:** lower-case, `#` stripped from both sides; matches when the note has the tag or a tag below it (`project` matches `project` and `project/alpha`, not `projects`).
 - **`folder`:** a vault path prefix at a folder boundary, case-sensitive as the scope's `folder` rule; leading and trailing `/` ignored; an empty folder is `invalid-argument`.
-- **`property`:** the name compared case-insensitively with the frontmatter's keys, and refused unless `scope.isReturnable(name)` (anywhere in the tree, checked at validation before any note is looked at). **Types come from the value itself** (Proposed): a YAML number, boolean, string or list of them. `exists`: the key has a value that is not null, not `''`, not `[]`. `eq`/`ne`: same type only (no coercion), strings trimmed and case-insensitive; a list `eq` a value when it holds it (as the scope's `property` rule); `ne` needs the property to exist. `contains`: a string holds the value as a substring (case-insensitive); a list holds an element equal to it. `lt`/`lte`/`gt`/`gte`: numbers with a number, or ISO dates (`YYYY-MM-DD`, optionally with a time) with an ISO date string, compared as times; anything else does not match.
+- **`property`:** the name compared case-insensitively with the frontmatter's keys, and refused unless `scope.isReturnable(name)` (anywhere in the tree, checked at validation before any note is looked at). **Types come from the value itself**: a YAML number, boolean, string or list of them. `exists`: the key has a value that is not null, not `''`, not `[]`. `eq`/`ne`: same type only (no coercion), strings trimmed and case-insensitive; a list `eq` a value when it holds it (as the scope's `property` rule); `ne` needs the property to exist. `contains`: a string holds the value as a substring (case-insensitive); a list holds an element equal to it. `lt`/`lte`/`gt`/`gte`: numbers with a number, or ISO dates (`YYYY-MM-DD`, optionally with a time) with an ISO date string, compared as times; anything else does not match.
 - **`modified`:** `after` and/or `before` (at least one), ISO date-times; a date that does not parse is `invalid-argument`.
 - **`all`, `any`, `not`:** `all: []` matches every note, `any: []` none. At most 8 levels deep and 64 filters in all, else `invalid-argument`.
 - Rejected: `app.metadataTypeManager` for the declared property types (undocumented; core cannot reach it; a later change can add it through a port if declared types differ from values in practice, finding F17).
 
-### D10. The search modal (pick 9, Q7) — Proposed
+### D10. The search modal (pick 9, Q7) — accepted by Christoph on 2026-12-07
 
 - `SearchModal extends SuggestModal<SearchHit>` (keyboard navigation and the phone layout come with it), placeholder "Search notes by meaning and keywords", `limit` 20.
 - **Typing:** `getSuggestions(query)` waits 250 ms after the last keystroke, aborts the previous search (`AbortController`), and every pending call resolves with the newest query's hits, so a slower older answer never replaces a newer one. An empty query shows nothing and runs no search.
-- **Shown per hit:** the title, the heading path joined with ` › `, the snippet. A line above the list says "Keyword search only." when `mode` is `keyword` although `hybrid` was asked (with the reason when the status knows it: "The embedding model is not on this device." or "The index holds no vectors yet."), and "Partial: some notes are not indexed yet." when `partial`. Empty: "No matching notes." `not-ready`: "The index is starting. Try again in a moment." `invalid-argument` for length: "The query is too long (1,000 characters at most)." Other errors: "Search failed. The log has the details."
+- **Shown per hit:** the title, the heading path joined with ` › `, the snippet. A line above the list says "Keyword search only." when `mode` is `keyword` although `hybrid` was asked (with the reason when the service or the status knows it: "The embedding model is not on this device.", "The embedding model could not be loaded." (the service's `modelFailed`, D6) or "The index holds no vectors yet."), and "Partial: some notes are not indexed yet." when `partial`. Empty: "No matching notes." `not-ready`: "The index is starting. Try again in a moment." `invalid-argument` for length: "The query is too long (1,000 characters at most)." Other errors: "Search failed. The log has the details."
 - **Opening** (`open-hit.ts`): `workspace.getLeaf(false).openFile(file, { eState: { line } })` with the hit's first line (the section's current line, D8). `eState` is a documented field of `OpenViewState`; the key `line` is the one Obsidian's Markdown view reads to scroll to a line (not documented by name), so it lives only in this file, with a re-check after Obsidian updates (AGENTS.md) and the manual checks on desktop and phone. It works for duplicate headings, where a `Note#Heading` link would open the first heading of that name.
 - **After L10:** the modal stays as a quick-search command (no view needed); L10 decides whether it then calls the public API like the query view. It calls the core service directly now because `api.v1` does not exist yet.
 
-### D11. Validation and errors (Q1) — Proposed
+### D11. Validation and errors (Q1) — accepted by Christoph on 2026-12-07
 
 `validateRequest` runs before anything is read: the query is a string, not empty after trimming, at most 1,000 characters; `limit` an integer 1 to 100 (default 10); `level` and `mode` from their lists; `where` as D9 (each object exactly one kind, known kinds only, values of the right type, property names returnable). Any other key in `options` is ignored (the sketch's options grow additively). Errors carry a fixed English message without the caller's values. The `signal` is checked before the keyword ranking, after the embed and before each snippet read; aborted → `aborted`. Anything unexpected → `internal`, logged at warn with its kind (never the message, which might quote text).
 
-### D12. Log points (pick 10) — accepted pick; texts Proposed
+### D12. Log points (pick 10) — accepted pick; texts accepted by Christoph on 2026-12-07
 
 Source `retrieval` (core, `logger.forSource('retrieval')` wired in `main.ts`):
 
@@ -191,20 +193,20 @@ Source `retrieval` (core, `logger.forSource('retrieval')` wired in `main.ts`):
 | info | `Keyword index built` | `notes`, `sections`, `ms` (from `start()` to the first `reconciled()`), once per start |
 | debug | `Search` | `modeAsked`, `mode`, `level`, `limit`, `filters` (kinds used, e.g. `['tag', 'property']`), `terms` (count), `keywordHits`, `vectorHits`, `fused`, `returned`, `dropped`, `partial`, `modelLoaded` (loaded by this query), `ms: { keyword, embed, vector, fuse, snippets, total }` |
 | debug | `Search refused` | `code` (`not-ready`, `invalid-argument`, `aborted`), `modeAsked` |
-| warn | `Search failed` | `code` (`backend-failed`, `internal`), `modeAsked`, `kind` (the error's name) |
+| warn | `Search failed` | `code` (`backend-failed`, `internal`), `modeAsked`, `kind` (the error's name); also once for a hybrid search that fell back to keyword because the model failed to load or embed (`backend-failed`, `modeAsked: 'hybrid'`); later searches answered by keyword while the model is unusable log only their debug `Search` line |
 | warn | `Keyword index: <minisearch message>` | minisearch's own warnings (ids only) |
 
-Never the query, a term, a snippet, note text, a heading, a filter value, a property name or a path, at any level; the redaction guard for `query`/`snippet` is a backstop. `vault-index` lines: `Index build started` and `Index build finished` gain `embed` (boolean); a keyword-only reconcile that changed nothing ends at debug like any automatic run that changed nothing. `embedding-model` lines unchanged.
+Never the query, a term, a snippet, note text, a heading, a filter value, a property name or a path, at any level; the redaction guard for `query`/`snippet` is a backstop. `vault-index` lines: `Index build started` and `Index build finished` gain `embed` (boolean); the reasons at info gain `device-off`; a run that changed nothing in the saved index (no note embedded, removed or moved) ends at debug like any automatic run that changed nothing. Keyword puts alone do not count as a change: since every start reconcile puts every note into the keyword index, counting them would put every start's end at info; the keyword pass is logged once by `retrieval`'s `Keyword index built` (spec MODIFIED "The index logs its automatic runs"). `embedding-model` lines unchanged.
 
-Refusals log at debug, not warn (decision Proposed): a caller's invalid filter or an early query is not a failure of Latent.
+Refusals log at debug, not warn: a caller's invalid filter or an early query is not a failure of Latent.
 
-### D13. Status texts and the toggle's description — Proposed
+### D13. Status texts and the toggle's description — accepted by Christoph on 2026-12-07
 
 `status-message.ts`: the model-missing sentence becomes "Semantic search is not available on this device until the embedding model is downloaded or imported. Keyword search works."; the device-off sentence becomes "Semantic search is not kept up to date on this device; keyword search is." The toggle's description in `vault-index-group.ts`: "Embeds new and changed notes on its own on this device. Off on phones by default. Keyword search follows the vault either way, and Build index works either way." No keyword count in the status line (the modal shows `partial`).
 
 ### D14. Version and beta (pick 11) — accepted pick
 
-The gate V step cuts the BRAT beta `0.7.0-beta.N` from `feat/hybrid-search` (runbook 3a, before any bump) for the phone check; ARCHIVE ticks its task, adds "partly superseded by 0008" to ADR 0007's status if 0008 was accepted, and bumps `package.json`, `package-lock.json`, `manifest.json` to `0.7.0` and adds `"0.7.0": "1.15.1"` to `versions.json` as the last commit before the draft PR. No new `data.json` setting, no migration.
+The gate V step cuts the BRAT beta `0.7.0-beta.N` from `feat/hybrid-search` (runbook 3a, before any bump) for the phone check; ARCHIVE ticks its task, adds "partly superseded by 0008" to ADR 0007's status (0008 was accepted at gate P), and bumps `package.json`, `package-lock.json`, `manifest.json` to `0.7.0` and adds `"0.7.0": "1.15.1"` to `versions.json` as the last commit before the draft PR. No new `data.json` setting, no migration.
 
 ## Libraries
 
@@ -234,7 +236,9 @@ The gate V step cuts the BRAT beta `0.7.0-beta.N` from `feat/hybrid-search` (run
 - [A query waits behind an embedding batch in the one worker queue] → seconds at most on desktop; measured in VERIFY; a priority lane for queries is later work (F16).
 - [Keyword index memory on a large vault] → minisearch holds terms, not text; VERIFY records memory before and after on desktop.
 - [Title, aliases and tags repeat in every section document, so a title match lifts all sections of a note] → at level `section` the text and the meaning ranking separate them; at level `note` they collapse into one hit.
-- [A query run during the start's keyword pass misses notes] → `partial: true` (D1); the modal says so.
+- [A query run during the start's keyword pass misses notes] → `partial: true` (D1); the modal says so. The keyword pass runs before any embedding (D4), so this lasts seconds, also during a first build.
+- [The keyword pass reads the notes it puts, and the embedding pass reads the stale ones again] → a second `cachedRead` of those notes only in a run that embeds and finds notes the keyword index lacks (after a start, a first build, a rebuild); VERIFY records the start reconcile's time.
+- [A model that cannot load on a phone] → after one failed load the default search answers by keyword without retrying (D6) until the model files change or Obsidian restarts; the modal names the reason.
 - [A note's metadata (`facts`) changes between ranking and snippet] → the scope is decided again before the snippet; filters use the metadata as of the query's start.
 - [The `eState.line` key is not documented] → one file, a manual check on desktop and phone, re-check after Obsidian updates.
 - [More moving parts in `VaultIndex`'s run engine (a second sink, `embed` per run)] → the removal helper puts every removal through one place; each MODIFIED scenario has a test; the existing vault-index tests stay green.
@@ -268,11 +272,11 @@ None for settings (`SETTINGS_VERSION` stays 1). An index saved by `0.6.x` loads 
 |---|---|
 | (retrieval) Search combines meaning and keywords | `retrieval-search.test.cjs` with `tests/fixtures/retrieval/` (German and English notes) and a fake embedder that returns fixed vectors per text: an exact code found by keyword only, a paraphrase by meaning only, a section found by both first; `mode` `hybrid` |
 | A search can use one ranking only | same: `keyword` (embedder `load` and `embed` never called), `semantic` |
-| Search works without the model | same: model missing / empty store → `mode` `keyword`; `semantic` → `not-ready`; no download port touched |
+| Search works without the model | same: model missing / empty store / saved index loading → `mode` `keyword`; `semantic` → `not-ready`; no download port touched; a `load` that rejects: two hybrid searches answer by keyword with `mode` `keyword` and `load` called once, `semantic` → `backend-failed`, `modelChanged()` allows one new `load` |
 | Keyword matching ignores case and accents and tolerates small typos | `retrieval-text.test.cjs` (`foldTerm`, `tokenize`, `ß`, symbols, scripts); `retrieval-keyword-index.test.cjs` (accents, prefix ≥ 3, fuzzy ≥ 5, a 3-letter typo not matched) |
 | Keyword matches in titles, aliases, headings and tags weigh more | `retrieval-keyword-index.test.cjs` (title above text; property not in "Indexed properties" not searchable) |
 | A long section is one hit | `retrieval-fusion.test.cjs` (`bestPerSection`); `retrieval-search.test.cjs` (a three-part section once) |
-| Search can return notes instead of sections | `retrieval-fusion.test.cjs` (`bestPerNote`); `retrieval-search.test.cjs` (locator without headings and lines) |
+| Search can return notes instead of sections | `retrieval-fusion.test.cjs` (`bestPerNote`); `retrieval-search.test.cjs` (locator with `path` only: no headings, no ordinals, no lines) |
 | A search returns at most the asked number of hits | `retrieval-search.test.cjs` (default 10 of 40) |
 | Scores rank within one response | `retrieval-fusion.test.cjs` (scores in (0, 1], first-in-both = 1, non-increasing, deterministic ties) |
 | Filters apply before ranking | `retrieval-search.test.cjs` (limit 3 with a tag filter returns 3 matching) |
@@ -280,17 +284,20 @@ None for settings (`SETTINGS_VERSION` stays 1). An index saved by `0.6.x` loads 
 | A property filter needs a returnable property | `retrieval-request.test.cjs` (anywhere in the tree → `invalid-argument`, nothing read) |
 | An invalid request is refused | `retrieval-request.test.cjs` (empty, 1,001 characters, limit 0/101/2.5, unknown level/mode/kind, two kinds, bad date, depth and size caps) |
 | Excluded or undecided notes are never returned | `retrieval-search.test.cjs`: a scope change between indexing and query (not returned, not read); a `pending` note kept in the store (not returned) |
-| Results never carry internals | `retrieval-search.test.cjs`: the keys of each hit and locator exactly; no part, id, vector or model field; `headingOrdinals` only for an ordinal > 1 |
+| Results never carry internals | `retrieval-search.test.cjs`: no keys beyond the allowed ones on each hit and locator, at both levels; no part, id, vector or model field; `headingOrdinals` only for an ordinal > 1 |
 | Each hit carries a snippet from the current note; A hit points at the note as it is now | `retrieval-snippets.test.cjs` (window around a match, start fallback, Markdown cleaned, ~200 characters, lines moved, heading renamed → note start and indexed lines, missing note dropped and the next hit fills) |
-| An incomplete answer is flagged as partial | `retrieval-search.test.cjs` (keyword index part-way, `keywordNotIndexed` null, saved index loading, `notIndexed` > 0 with semantic; complete → false) |
+| An incomplete answer is flagged as partial | `retrieval-search.test.cjs` (keyword index part-way, `keywordNotIndexed` null, `notIndexed` > 0 with semantic; complete → false) |
 | A search before the index has started is not ready | `retrieval-search.test.cjs` (before `start()`) |
 | The model loads on the first query by meaning | `retrieval-search.test.cjs` (counting embedder: no `load` at start, one `load` over two hybrid queries; none for keyword) |
 | A search can be stopped | `retrieval-search.test.cjs` (abort during embed → `aborted`) |
-| A failed search has a stable code | `retrieval-search.test.cjs` (`load` rejects → `backend-failed`; unexpected throw → `internal`; `isSearchError` by code) |
-| The search modal finds and opens notes | `search-modal.test.cjs` over the obsidian stub (`SuggestModal`, debounce with fake timers, newest answer wins, the mode and partial line, error texts, `openFile` with `eState.line`); `plugin-load.test.cjs` (command `search-notes` registered) |
+| A failed search has a stable code | `retrieval-search.test.cjs` (`load` or `embed` rejects with `semantic` → `backend-failed`, with `hybrid` → keyword and one warn `Search failed`; unexpected throw → `internal`; `isSearchError` by code) |
+| The search modal finds and opens notes | `search-modal.test.cjs` over the obsidian stub (`SuggestModal`, debounce with fake timers, newest answer wins, the mode and partial line with each reason including the failed load, error texts, `openFile` with `eState.line`); `plugin-load.test.cjs` (command `search-notes` registered) |
 | Search logs counts and times; Search logs never carry the query | `retrieval-search.test.cjs` and `retrieval-keyword-index.test.cjs` with the recording log (each D12 line: source, level, text, details; a query with private words and a folder filter → none of them, no path, at debug) |
-| (vault-index) A keyword index follows the vault on every device; MODIFIED "The index follows vault changes", "Indexing on this device can be switched off", "The index starts on its own when it can", "A build needs the downloaded model" | `vault-index-keywords.test.cjs` (new; recording `KeywordSink`): start reconcile reads every note once, embeds none with unchanged vectors; edit, delete, rename (same name: no read; new name: read), folder move, scope change, `pending` never read; `index-sync.test.cjs`: device off and model missing → keyword-only runs (`embed: false`, `load` never called), the `device-off` reason, pause reads nothing, joining rule |
-| The keyword index is never stored on the device | `vault-index-persist.test.cjs` (saved records unchanged by a keyword put; `fake-indexeddb` holds no text) |
+| (vault-index) A keyword index follows the vault on every device; MODIFIED "The index follows vault changes", "Indexing on this device can be switched off", "The index starts on its own when it can", "A build needs the downloaded model" | `vault-index-keywords.test.cjs` (new; recording `KeywordSink`): start reconcile reads every note once, embeds none with unchanged vectors; with an empty store and `embed: true` every note is put into the sink before the first `embed` call (keyword pass first); edit, delete, rename (same name: no read; new name: read), folder move, scope change, `pending` never read; `index-sync.test.cjs`: device off and model missing → keyword-only runs (`embed: false`, `load` never called), the `device-off` reason, pause reads nothing, joining rule |
+| The keyword index is never stored on the device | `vault-index-persist.test.cjs` (saved records unchanged by a keyword put; `fake-indexeddb` holds no keyword data or text; no vault or plugin-folder write by the sink) |
+| MODIFIED "An unchanged note is not read again" | `vault-index-keywords.test.cjs` (a note the sink lacks or holds with an older stamp is read once after a start, then not again; a second build in the same session reads nothing) |
+| MODIFIED "A reconcile catches what events missed" | `index-sync.test.cjs` (the 30-minute timer armed with the device off or the model missing, with `embed: false`; stopped while paused and at unload); `vault-index-keywords.test.cjs` (start reconcile after one note changed: every note read once, only that note embedded, `load` only for it) |
+| MODIFIED "The index logs its automatic runs" | `index-sync.test.cjs` with the recording log (reason `device-off` at info; a start reconcile that only put notes into the keyword index ends at debug; a reconcile that embedded, removed or moved ends at info; no path) |
 | MODIFIED "A build runs on the user's action or on its own", "Automatic runs open no notice" | `vault-index-sync.test.cjs` (device off at load: reads for keywords, no embed); `vault-index-notice.test.cjs` (a keyword-only run into an empty index opens no notice) |
 | MODIFIED "The index can be deleted on this device" | `vault-index-persist.test.cjs` (Delete leaves the keyword sink untouched) |
 | MODIFIED "Without the model…", "The status shows when the index is paused or not kept up to date" | `vault-index-status-message.test.cjs` (the two new sentences); `vault-index-group.test.cjs` (toggle description) |
