@@ -1,0 +1,149 @@
+// The section store (section-index design D7): the contract L6 can persist, and the in-memory
+// implementation. Vectors live in one flat Float32Array, one row per section or part; the rows of
+// a note are found by its path. A note with no section is stored too, with no rows.
+
+import type { HeadingStep } from './sections';
+
+export type { HeadingStep };
+
+export interface StoredSection {
+  readonly path: string;
+  /** Empty for the preamble. */
+  readonly headings: readonly HeadingStep[];
+  /** Null when the section is one part. */
+  readonly part: number | null;
+  /** A hint (ADR 0005): 0-based, inclusive, as of indexing. */
+  readonly lines: readonly [number, number];
+  /** SHA-256 of the embedded text. */
+  readonly hash: string;
+}
+
+export interface SectionStore {
+  readonly modelId: string;
+  readonly dimensions: number;
+  /** Replaces all sections of one note; `vectors` holds sections.length × dimensions floats, row-major. */
+  putNote(path: string, sections: readonly StoredSection[], vectors: Float32Array): void;
+  removeNote(path: string): boolean;
+  hasNote(path: string): boolean;
+  paths(): string[];
+  sectionsOf(path: string): readonly StoredSection[];
+  counts(): { readonly notes: number; readonly sections: number };
+  /** Every section with a view on its vector (no copy). */
+  forEach(visit: (section: StoredSection, vector: Float32Array) => void): void;
+  clear(): void;
+}
+
+const FIRST_CAPACITY = 1024;
+
+export class MemorySectionStore implements SectionStore {
+  private vectors: Float32Array;
+  /** The section of each used row; null for a freed row. */
+  private rows: (StoredSection | null)[] = [];
+  private free: number[] = [];
+  private readonly notes = new Map<string, number[]>();
+
+  constructor(
+    readonly modelId: string,
+    readonly dimensions: number,
+  ) {
+    this.vectors = new Float32Array(FIRST_CAPACITY * dimensions);
+  }
+
+  putNote(path: string, sections: readonly StoredSection[], vectors: Float32Array): void {
+    if (vectors.length !== sections.length * this.dimensions) {
+      throw new Error(`Expected ${sections.length * this.dimensions} floats, got ${vectors.length}.`);
+    }
+    let rows = this.notes.get(path);
+    // The same number of sections: the rows are overwritten in place.
+    if (!rows || rows.length !== sections.length) {
+      if (rows) this.release(rows);
+      rows = sections.map(() => this.free.pop() ?? this.append());
+      this.notes.set(path, rows);
+    }
+    rows.forEach((row, index) => {
+      this.rows[row] = sections[index];
+      this.vectors.set(vectors.subarray(index * this.dimensions, (index + 1) * this.dimensions), row * this.dimensions);
+    });
+    this.compact();
+  }
+
+  removeNote(path: string): boolean {
+    const rows = this.notes.get(path);
+    if (!rows) return false;
+    this.notes.delete(path);
+    this.release(rows);
+    this.compact();
+    return true;
+  }
+
+  hasNote(path: string): boolean {
+    return this.notes.has(path);
+  }
+
+  paths(): string[] {
+    return [...this.notes.keys()];
+  }
+
+  sectionsOf(path: string): readonly StoredSection[] {
+    return (this.notes.get(path) ?? []).map((row) => this.rows[row] as StoredSection);
+  }
+
+  counts(): { readonly notes: number; readonly sections: number } {
+    return { notes: this.notes.size, sections: this.rows.length - this.free.length };
+  }
+
+  forEach(visit: (section: StoredSection, vector: Float32Array) => void): void {
+    for (const rows of this.notes.values()) {
+      for (const row of rows) {
+        visit(this.rows[row] as StoredSection, this.vectors.subarray(row * this.dimensions, (row + 1) * this.dimensions));
+      }
+    }
+  }
+
+  clear(): void {
+    this.notes.clear();
+    this.rows = [];
+    this.free = [];
+    this.vectors = new Float32Array(FIRST_CAPACITY * this.dimensions);
+  }
+
+  /** A new row at the end; the array doubles when it is full. */
+  private append(): number {
+    const row = this.rows.length;
+    if ((row + 1) * this.dimensions > this.vectors.length) {
+      const grown = new Float32Array(this.vectors.length * 2);
+      grown.set(this.vectors);
+      this.vectors = grown;
+    }
+    this.rows.push(null);
+    return row;
+  }
+
+  private release(rows: readonly number[]): void {
+    for (const row of rows) {
+      this.rows[row] = null;
+      this.free.push(row);
+    }
+  }
+
+  /** Moves the rows down once more than a quarter of the used rows are free. */
+  private compact(): void {
+    if (this.free.length * 4 <= this.rows.length) return;
+    const moved: number[] = [];
+    const kept: StoredSection[] = [];
+    this.rows.forEach((section, row) => {
+      if (!section) return;
+      const target = kept.length;
+      moved[row] = target;
+      kept.push(section);
+      if (target !== row) {
+        this.vectors.copyWithin(target * this.dimensions, row * this.dimensions, (row + 1) * this.dimensions);
+      }
+    });
+    for (const rows of this.notes.values()) {
+      for (let i = 0; i < rows.length; i++) rows[i] = moved[rows[i]];
+    }
+    this.rows = kept;
+    this.free = [];
+  }
+}
