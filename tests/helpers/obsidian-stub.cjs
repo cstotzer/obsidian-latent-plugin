@@ -48,8 +48,8 @@ class Notice {
 Notice.shown = [];
 Notice.created = [];
 
-// A desktop app by default; tests set `Platform.isDesktopApp` for mobile.
-const Platform = { isDesktopApp: true };
+// A desktop app by default; tests set `Platform.isDesktopApp` (and `isMobileApp`) for mobile.
+const Platform = { isDesktopApp: true, isMobileApp: false };
 
 // Records every request in `requestUrl.calls`; `requestUrl.respond` (set by a test) answers one:
 // it returns { status, headers, arrayBuffer } or throws to simulate a network error.

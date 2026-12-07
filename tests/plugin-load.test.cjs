@@ -41,6 +41,7 @@ function fakeDesktopModule() {
 /** Loads the plugin with a platform, vault files and an optional desktop module; returns it with the tab and notices. */
 async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirError = null, app: appOver = null, local = new Map() } = {}) {
   obsidianStub.Platform.isDesktopApp = Boolean(desktop) || desktopFails;
+  obsidianStub.Platform.isMobileApp = !obsidianStub.Platform.isDesktopApp;
   obsidianStub.Notice.shown.length = 0;
   const fake = desktop ? fakeDesktopModule() : null;
   let desktopImports = 0;
@@ -57,10 +58,16 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   const { default: LatentPlugin } = loadSource('main.ts', mocks);
   const adapter = memoryAdapter({ files });
   const layoutReady = [];
+  // The vault and metadata events the plugin listens to, by name.
+  const listening = [];
+  const emitter = (source) => ({
+    on: (name) => { const ref = { source, name }; listening.push(ref); return ref; },
+    offref: (ref) => { const at = listening.indexOf(ref); if (at >= 0) listening.splice(at, 1); },
+  });
   const app = {
-    vault: { adapter, getName: () => 'Notes', getMarkdownFiles: () => [], ...appOver?.vault },
-    metadataCache: appOver?.metadataCache,
-    workspace: { onLayoutReady: (callback) => layoutReady.push(callback) },
+    vault: { adapter, getName: () => 'Notes', getMarkdownFiles: () => [], ...emitter('vault'), ...appOver?.vault },
+    metadataCache: { ...emitter('metadata'), ...appOver?.metadataCache },
+    workspace: { layoutReady: false, onLayoutReady: (callback) => layoutReady.push(callback) },
     loadLocalStorage: (key) => local.get(key) ?? null,
     saveLocalStorage: (key, value) => (value === null ? local.delete(key) : local.set(key, value)),
   };
@@ -73,11 +80,11 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   plugin.addCommand = (command) => commands.push(command);
   if (mkdirError) adapter.fail.mkdir = mkdirError;
   await plugin.onload();
-  const ready = () => { for (const callback of layoutReady.splice(0)) callback(); };
-  return { app, ready, layoutReady, plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
+  const ready = () => { app.workspace.layoutReady = true; for (const callback of layoutReady.splice(0)) callback(); };
+  return { app, listening, local, ready, layoutReady, plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
 }
 
-test.afterEach(() => { delete globalThis.window; obsidianStub.Platform.isDesktopApp = true; });
+test.afterEach(() => { delete globalThis.window; obsidianStub.Platform.isDesktopApp = true; obsidianStub.Platform.isMobileApp = false; });
 
 test('manifest.json: id latent, loads on mobile', () => {
   assert.equal(manifest.id, 'latent');
@@ -236,6 +243,8 @@ for (const desktop of [true, false]) {
         ['test-embedding-model', 'Test the embedding model'],
         ['build-index', 'Build the index'],
         ['delete-index', 'Delete the index on this device'],
+        ['pause-indexing', 'Pause indexing'],
+        ['resume-indexing', 'Resume indexing'],
       ]);
       assert.equal(typeof commands[0].callback, 'function');
       assert.deepEqual(created, [], 'no worker at load');
@@ -536,6 +545,73 @@ test('the command "Delete the index on this device" asks in the dialog and delet
     await settle();
     assert.equal(deleted, expected, label);
   }
+  plugin.onunload();
+  await plugin.diagnostics.close();
+});
+
+// --- index-sync -------------------------------------------------------------------------------------
+
+const WATCHED = ['changed', 'create', 'delete', 'modify', 'rename'];
+const watched = (listening) => listening.map((ref) => ref.name).filter((name) => WATCHED.includes(name)).sort();
+
+test('the vault is watched only after layout ready, and not at all after unload', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  const created = countWorkers();
+  const reads = [];
+  try {
+    const { plugin, ready, listening } = await loadPlugin({
+      desktop: true,
+      app: { vault: { getMarkdownFiles: () => [], cachedRead: async () => { reads.push('read'); return ''; } } },
+    });
+    await settle();
+    assert.deepEqual(watched(listening), []);
+    ready();
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(watched(listening), WATCHED);
+    assert.deepEqual([reads, created], [[], []]);
+    let disposed = [];
+    for (const name of ['indexSync', 'vaultIndex']) {
+      const original = plugin[name].dispose.bind(plugin[name]);
+      plugin[name].dispose = () => { disposed.push(name); original(); };
+    }
+    plugin.onunload();
+    assert.deepEqual(disposed, ['indexSync', 'vaultIndex']);
+    assert.deepEqual(watched(listening), []);
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.Worker;
+    delete globalThis.indexedDB;
+  }
+});
+
+test('the index commands are registered; Pause and Resume are offered only when they apply', async () => {
+  const { plugin, commands, local } = await loadPlugin({ desktop: true });
+  const byId = Object.fromEntries(commands.map((command) => [command.id, command]));
+  for (const id of ['build-index', 'delete-index', 'pause-indexing', 'resume-indexing']) assert.ok(byId[id], id);
+  assert.deepEqual([byId['pause-indexing'].name, byId['resume-indexing'].name], ['Pause indexing', 'Resume indexing']);
+  const offered = () => [byId['pause-indexing'].checkCallback(true), byId['resume-indexing'].checkCallback(true)];
+  assert.deepEqual(offered(), [true, false]);
+  byId['pause-indexing'].checkCallback(false);
+  assert.deepEqual(offered(), [false, true]);
+  assert.equal(plugin.vaultIndex.status().paused, true);
+  byId['resume-indexing'].checkCallback(false);
+  assert.deepEqual(offered(), [true, false]);
+  plugin.indexSync.setDeviceIndexing(false);
+  assert.deepEqual(offered(), [false, false]);
+  assert.equal(local.get('latent-index-on-this-device'), false);
+  plugin.onunload();
+  await plugin.diagnostics.close();
+});
+
+test('on a phone "Index on this device" starts off: Pause is not offered', async () => {
+  const { plugin, commands, tabs } = await loadPlugin({});
+  assert.equal(commands.find((c) => c.id === 'pause-indexing').checkCallback(true), false);
+  const group = tabs[0].getSettingDefinitions().find((d) => d.type === 'group' && d.id === 'vault-index');
+  assert.deepEqual(group.items.filter((i) => (typeof i.visible === 'function' ? i.visible() : i.visible !== false)).map((i) => i.name), [
+    'Index on this device', 'Status', 'Build index', 'Delete index on this device',
+  ]);
   plugin.onunload();
   await plugin.diagnostics.close();
 });

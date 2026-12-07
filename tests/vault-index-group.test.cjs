@@ -9,7 +9,9 @@ const { vaultIndexGroup } = loadSource('ui/settings/vault-index-group.ts');
 const { statusText } = loadSource('core/vault-index/status-message.ts');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const IDLE = { state: 'idle', counts: { notes: 0, sections: 0 }, notIndexed: null, bytes: 0, modelMissing: false, unsaved: false };
+const IDLE = { state: 'idle', counts: { notes: 0, sections: 0 }, notIndexed: null, bytes: 0, modelMissing: false, unsaved: false, paused: false, deviceOff: false };
+const BY_HAND = { kind: 'reconcile', reason: 'user', notice: true };
+const ON_ITS_OWN = { kind: 'reconcile', reason: 'interval', notice: false };
 const run = (over) => ({
   outcome: 'cancelled',
   reason: 'user',
@@ -28,13 +30,14 @@ const run = (over) => ({
   ...over,
 });
 
-function fakeContext({ isDesktop = true, outcome = 'finished', confirmed = true } = {}) {
+function fakeContext({ isDesktop = true, outcome = 'finished', confirmed = true, deviceOn = isDesktop } = {}) {
   const asked = [];
   const askedFrom = [];
   const listeners = new Set();
   const calls = [];
   const notices = [];
-  let status = IDLE;
+  let status = { ...IDLE, deviceOff: !deviceOn };
+  let on = deviceOn;
   const context = {
     isDesktop,
     calls,
@@ -53,6 +56,10 @@ function fakeContext({ isDesktop = true, outcome = 'finished', confirmed = true 
       subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       build: async () => { calls.push('build'); return outcome === 'refused' ? { outcome, reason: 'model-missing' } : { outcome }; },
       cancel: () => calls.push('cancel'),
+      deviceIndexing: () => on,
+      setDeviceIndexing: (value) => { calls.push(`device ${value}`); on = value; context.set({ deviceOff: !value, paused: false }); },
+      pause: () => { calls.push('pause'); context.set({ paused: true }); },
+      resume: () => { calls.push('resume'); context.set({ paused: false }); },
       deleteIndex: async () => calls.push('delete'),
       refreshNotIndexed: () => {
         calls.push('refresh');
@@ -71,18 +78,85 @@ const render = (items, name) => {
   return setting;
 };
 
-test('the rows are Status, Build index, Cancel and Delete, the same on mobile, with no setting', () => {
+const ALL_ROWS = ['Index on this device', 'Status', 'Build index', 'Pause', 'Resume', 'Cancel', 'Delete index on this device'];
+
+test('the rows are the toggle, Status, Build index, Pause or Resume, Cancel and Delete, with no stored setting', () => {
   for (const isDesktop of [true, false]) {
     const context = fakeContext({ isDesktop });
     const items = vaultIndexGroup.definitions(context);
-    assert.deepEqual(items.map((item) => item.name), ['Status', 'Build index', 'Cancel', 'Delete index on this device']);
-    assert.deepEqual(visibleNames(items), ['Status', 'Build index', 'Delete index on this device']);
-    context.set({ state: 'loading' });
-    assert.deepEqual(visibleNames(items), ['Status', 'Build index', 'Delete index on this device']);
-    context.set({ state: 'indexing' });
-    assert.deepEqual(visibleNames(items), ['Status', 'Cancel', 'Delete index on this device']);
+    assert.deepEqual(items.map((item) => item.name), ALL_ROWS);
     assert.equal(items.some((item) => item.control), false);
   }
+});
+
+test('a phone shows the toggle off and no Pause', () => {
+  const context = fakeContext({ isDesktop: false });
+  const items = vaultIndexGroup.definitions(context);
+  assert.deepEqual(visibleNames(items), ['Index on this device', 'Status', 'Build index', 'Delete index on this device']);
+  const [toggle] = render(items, 'Index on this device').toggles;
+  assert.equal(toggle.value, false);
+});
+
+test('the desktop shows Pause; a build by hand hides Build index and shows Cancel', () => {
+  const context = fakeContext();
+  const items = vaultIndexGroup.definitions(context);
+  assert.deepEqual(visibleNames(items), ['Index on this device', 'Status', 'Build index', 'Pause', 'Delete index on this device']);
+  context.set({ state: 'loading' });
+  assert.ok(visibleNames(items).includes('Build index'));
+  context.set({ state: 'indexing', running: BY_HAND });
+  assert.deepEqual(visibleNames(items), ['Index on this device', 'Status', 'Pause', 'Cancel', 'Delete index on this device']);
+});
+
+test('during a run that started on its own Build index and Cancel are both shown', () => {
+  const context = fakeContext();
+  const items = vaultIndexGroup.definitions(context);
+  context.set({ state: 'indexing', running: ON_ITS_OWN, progress: { done: 1, total: 3 } });
+  assert.deepEqual(visibleNames(items), ['Index on this device', 'Status', 'Build index', 'Pause', 'Cancel', 'Delete index on this device']);
+});
+
+test('Pause swaps to Resume, the status line says so, and both have the default style', () => {
+  const context = fakeContext();
+  const items = vaultIndexGroup.definitions(context);
+  const status = render(items, 'Status');
+  vaultIndexGroup.onShow(context, () => {});
+  const [pause] = render(items, 'Pause').buttons;
+  const [resume] = render(items, 'Resume').buttons;
+  assert.deepEqual([pause.text, pause.style, resume.text, resume.style], ['Pause', 'default', 'Resume', 'default']);
+  pause.click();
+  assert.ok(visibleNames(items).includes('Resume'));
+  assert.ok(!visibleNames(items).includes('Pause'));
+  assert.ok(status.desc.endsWith('Paused until Obsidian restarts.'));
+  resume.click();
+  assert.ok(visibleNames(items).includes('Pause'));
+  assert.deepEqual(context.calls.filter((call) => call === 'pause' || call === 'resume'), ['pause', 'resume']);
+});
+
+test('the toggle switches indexing on this device, with its description; off hides Pause and Resume', () => {
+  const context = fakeContext();
+  const items = vaultIndexGroup.definitions(context);
+  const item = items.find((candidate) => candidate.name === 'Index on this device');
+  assert.equal(item.desc, 'Keeps the index up to date on its own on this device. Off on phones by default. Build index works either way.');
+  const [toggle] = render(items, 'Index on this device').toggles;
+  assert.equal(toggle.value, true);
+  toggle.flip();
+  assert.deepEqual(context.calls, ['device false']);
+  assert.ok(!visibleNames(items).includes('Pause'));
+  assert.ok(!visibleNames(items).includes('Resume'));
+});
+
+test('the group has one call-to-action; Pause, Resume and Cancel have the default style', () => {
+  const context = fakeContext();
+  const items = vaultIndexGroup.definitions(context);
+  const styles = Object.fromEntries(
+    ['Build index', 'Pause', 'Resume', 'Cancel', 'Delete index on this device'].map((name) => [name, render(items, name).buttons[0].style]),
+  );
+  assert.deepEqual(styles, {
+    'Build index': 'cta',
+    Pause: 'default',
+    Resume: 'default',
+    Cancel: 'default',
+    'Delete index on this device': 'destructive',
+  });
 });
 
 test('Build index is the call-to-action, Cancel has the default style, and both act', async () => {

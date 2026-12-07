@@ -70,7 +70,7 @@ export interface IndexScopeActions {
   subscribe(listener: (change: ScopeChange) => void): () => void;
 }
 
-/** What the "Index" group uses of the vault index (section-index design D10). */
+/** What the "Index" group uses of the vault index and its sync (section-index design D10, index-sync D7, D8). */
 export interface IndexActions {
   status(): IndexStatus;
   /** Calls `listener` on every new status; the result removes the listener. */
@@ -81,6 +81,12 @@ export interface IndexActions {
   deleteIndex(): Promise<void>;
   /** Counts the notes in scope that are not indexed. */
   refreshNotIndexed(): void;
+  /** "Index on this device", kept on this device only. */
+  deviceIndexing(): boolean;
+  setDeviceIndexing(on: boolean): void;
+  /** Until Resume or a restart; whether it is paused is in the status. */
+  pause(): void;
+  resume(): void;
 }
 
 /** A question the user answers in a dialog. */

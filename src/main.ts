@@ -12,9 +12,11 @@ import { WebDownloadLock } from './adapters/embedding/download-lock';
 import { WorkerEmbedder, type WorkerLike } from './adapters/embedding/worker-host';
 import { IdbIndexDatabases } from './adapters/index-db/idb-index-database';
 import { copyLog } from './adapters/obsidian/copy-log';
+import { ObsidianDeviceIndexing } from './adapters/obsidian/device-indexing';
 import { ObsidianExcludedFiles } from './adapters/obsidian/excluded-files';
 import { ObsidianIndexId } from './adapters/obsidian/index-id';
 import { ObsidianNoteReader } from './adapters/obsidian/note-reader';
+import { ObsidianVaultEvents } from './adapters/obsidian/vault-events';
 import { ObsidianVaultNotes } from './adapters/obsidian/vault-notes';
 import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
@@ -36,6 +38,7 @@ import { ModelDownloads } from './core/embedding/downloads';
 import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
 import { settingsIssueMessage } from './core/settings/issue-message';
 import { SettingsStore, type SectionList } from './core/settings/store';
+import { IndexSync } from './core/vault-index/index-sync';
 import { PersistentSectionStore, sortedNames } from './core/vault-index/persistent-store';
 import { ALREADY_BUILDING_MESSAGE, DELETE_INDEX_CONFIRMATION, MODEL_MISSING_MESSAGE } from './core/vault-index/status-message';
 import { MemorySectionStore } from './core/vault-index/store';
@@ -44,7 +47,7 @@ import type { DesktopLogging } from './adapters/desktop';
 import { DownloadNotice } from './ui/embedding/download-notice';
 import { pickFiles } from './ui/embedding/file-picker';
 import { confirmInModal } from './ui/settings/confirm-modal';
-import type { CopyLogOutcome, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
+import type { CopyLogOutcome, IndexActions, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
 import { embeddingGroup } from './ui/settings/embedding-group';
 import { indexScopeGroup } from './ui/settings/index-scope-group';
@@ -104,6 +107,7 @@ export default class LatentPlugin extends Plugin {
   private downloadNotice: DownloadNotice | null = null;
   private indexScope: IndexScope | null = null;
   private vaultIndex: VaultIndex | null = null;
+  private indexSync: IndexSync | null = null;
   private buildNotice: BuildNotice | null = null;
 
   async onload(): Promise<void> {
@@ -162,9 +166,12 @@ export default class LatentPlugin extends Plugin {
     // The one scope decision (index-scope); nothing is counted or read here beyond the settings.
     const vaultNotes = new ObsidianVaultNotes(this.app);
     const indexScope = this.createIndexScope(logger, store, vaultNotes);
-    // The vault index (section-index, index-store); no note is read or embedded until the user starts a build.
-    const vaultIndex = this.createVaultIndex(logger, vaultNotes, indexScope, downloads);
-    // One notice follows every build, whoever started it (the settings button or the command).
+    // The vault index (section-index, index-store) and its sync with the vault (index-sync); nothing
+    // is read before the layout is ready.
+    const noteReader = new ObsidianNoteReader({ app: this.app, register: (ref) => this.registerEvent(ref) });
+    const vaultIndex = this.createVaultIndex(logger, vaultNotes, noteReader, indexScope, downloads);
+    const indexSync = this.createIndexSync(logger, vaultIndex, noteReader, indexScope);
+    // One notice follows every build by hand, and the first run on its own into an empty index.
     this.buildNotice = new BuildNotice({ index: vaultIndex, open: (message) => new Notice(message, 0), timers });
     const context: SettingsContext = {
       isDesktop,
@@ -196,7 +203,7 @@ export default class LatentPlugin extends Plugin {
         obsidianExcludedFilesAvailable: () => indexScope.obsidianExcludedFilesAvailable(),
         subscribe: (listener) => indexScope.subscribe(listener),
       },
-      index: vaultIndex,
+      index: this.indexActions(vaultIndex, indexSync),
       pickFiles: (doc) => pickFiles(doc, timers),
       diagnostics: {
         defaultLogPath: desktop?.defaultLogPath ?? '',
@@ -214,9 +221,11 @@ export default class LatentPlugin extends Plugin {
     this.registerEmbeddingTest(selfTest);
     this.registerBuildIndex(vaultIndex);
     this.registerDeleteIndex(vaultIndex);
-    // The saved index is loaded in the background, once Obsidian's layout is ready.
+    this.registerPauseIndexing(indexSync);
+    // Once the layout is ready (before that, Obsidian reports every file as created): watch the
+    // vault, load the saved index in the background and bring it up to date.
     this.app.workspace.onLayoutReady(() => {
-      void vaultIndex.load();
+      void indexSync.start();
     });
 
     // 6. Settings problems: one notice at load, and one for a problem found later.
@@ -229,6 +238,7 @@ export default class LatentPlugin extends Plugin {
   onunload(): void {
     this.downloadNotice?.dispose();
     this.buildNotice?.dispose();
+    this.indexSync?.dispose();
     this.vaultIndex?.dispose();
     this.indexScope?.dispose();
     this.downloads?.dispose();
@@ -255,7 +265,13 @@ export default class LatentPlugin extends Plugin {
   }
 
   /** The one vault index: kept on this device (ADR 0006), over the note reader, the scope and the embedding worker. */
-  private createVaultIndex(logger: Logger, vault: ObsidianVaultNotes, scope: IndexScope, downloads: ModelDownloads): VaultIndex {
+  private createVaultIndex(
+    logger: Logger,
+    vault: ObsidianVaultNotes,
+    reader: ObsidianNoteReader,
+    scope: IndexScope,
+    downloads: ModelDownloads,
+  ): VaultIndex {
     const embedder = this.embedder;
     if (!embedder) throw new Error('The embedder is created first.');
     const log = logger.forSource('vault-index');
@@ -274,7 +290,7 @@ export default class LatentPlugin extends Plugin {
       log,
     });
     const vaultIndex = new VaultIndex({
-      reader: new ObsidianNoteReader({ app: this.app, register: (ref) => this.registerEvent(ref) }),
+      reader,
       vault,
       scope,
       model: {
@@ -297,13 +313,69 @@ export default class LatentPlugin extends Plugin {
     return vaultIndex;
   }
 
+  /** The index's sync with the vault, per device (index-sync, ADR 0007); starts when the layout is ready. */
+  private createIndexSync(logger: Logger, vaultIndex: VaultIndex, reader: ObsidianNoteReader, scope: IndexScope): IndexSync {
+    const indexSync = new IndexSync({
+      vaultIndex,
+      events: new ObsidianVaultEvents({ app: this.app, register: (ref) => this.registerEvent(ref) }),
+      reader,
+      scope,
+      device: new ObsidianDeviceIndexing(this.app),
+      mobileApp: Platform.isMobileApp,
+      timers,
+      now: () => performance.now(),
+      log: logger.forSource('vault-index'),
+    });
+    this.indexSync = indexSync;
+    return indexSync;
+  }
+
+  /** What the "Index" group does, on the index and on its sync. */
+  private indexActions(vaultIndex: VaultIndex, indexSync: IndexSync): IndexActions {
+    return {
+      status: () => vaultIndex.status(),
+      subscribe: (listener) => vaultIndex.subscribe(listener),
+      build: () => vaultIndex.build(),
+      cancel: () => vaultIndex.cancel(),
+      deleteIndex: () => vaultIndex.deleteIndex(),
+      refreshNotIndexed: () => vaultIndex.refreshNotIndexed(),
+      deviceIndexing: () => indexSync.deviceIndexing(),
+      setDeviceIndexing: (on) => indexSync.setDeviceIndexing(on),
+      pause: () => indexSync.pause(),
+      resume: () => indexSync.resume(),
+    };
+  }
+
+  /** The commands "Pause indexing" and "Resume indexing" (vault-index), each offered only when it applies. */
+  private registerPauseIndexing(indexSync: IndexSync): void {
+    const command = (id: string, name: string, applies: () => boolean, act: () => void): void => {
+      this.addCommand({
+        id,
+        name,
+        checkCallback: (checking) => {
+          const available = applies();
+          if (available && !checking) act();
+          return available;
+        },
+      });
+    };
+    command(
+      'pause-indexing',
+      'Pause indexing',
+      () => indexSync.deviceIndexing() && !indexSync.isPaused(),
+      () => indexSync.pause(),
+    );
+    command('resume-indexing', 'Resume indexing', () => indexSync.isPaused(), () => indexSync.resume());
+  }
+
   /** The command "Build the index" (vault-index), on desktop and on mobile. */
   private registerBuildIndex(vaultIndex: VaultIndex): void {
     this.addCommand({
       id: 'build-index',
       name: 'Build the index',
       callback: () => {
-        if (vaultIndex.isBuilding()) {
+        // A run on its own is joined or waited for.
+        if (vaultIndex.isHandBuild()) {
           new Notice(ALREADY_BUILDING_MESSAGE);
           return;
         }
