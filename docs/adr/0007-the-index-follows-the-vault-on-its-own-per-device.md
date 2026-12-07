@@ -1,6 +1,6 @@
 # 0007. The index follows the vault on its own, per device
 
-- Status: Proposed (index-sync PROPOSE, 2026-12-07; Christoph accepts or rejects it at gate P)
+- Status: Accepted (Christoph, 2026-12-07, index-sync gate P: "go UPDATE-1, accept all"; proposed at index-sync PROPOSE)
 - Date: 2026-12-07
 - Capabilities: vault-index, plugin-settings, retrieval, public-api, mcp-endpoint, query-view
 

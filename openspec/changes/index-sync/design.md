@@ -14,7 +14,7 @@ See proposal.md for why. What exists (`origin/main` at `d499f3a`, PR 14 `fix: co
 
 ## Goals / Non-Goals
 
-**Goals:** a vault-event sync with a per-note 2 s debounce; removals and moves that never wait; automatic starts and a 30-minute reconcile; "Index on this device"; pause/resume; the notice rule; failed automatic runs without retry; a lazy model load; pending notes kept at load; log points; ADR 0007 (Proposed).
+**Goals:** a vault-event sync with a per-note 2 s debounce; removals and moves that never wait; automatic starts and a 30-minute reconcile; "Index on this device"; pause/resume; the notice rule; failed automatic runs without retry; a lazy model load; pending notes kept at load; log points; ADR 0007 (accepted at gate P).
 
 **Non-Goals:** whole-bucket rewrites (S1), orphaned databases (F10), unloading the model (L7), any battery or charging rule, search and the API (L7 to L9), new settings in `data.json`.
 
@@ -37,7 +37,7 @@ Christoph accepted these on 2026-12-07 in the index-sync BRIEF thread ("Christop
 
 ## Decisions
 
-Status: D1, D7 (except its default source), D10 (rule), D11, D12, D13 and D14 carry out accepted picks. **Proposed** (Christoph decides at gate P): D2 (Q1), D3 (Q2), D4 (new Q8), D5 (Q3), D8's choice for a hand Build while paused, D9 (Q4), D7's port shape (Q5), D10's mechanism (Q6), the spec split (Q7) and ADR 0007 (D15).
+Status: D1, D7 (except its default source), D10 (rule), D11, D12, D13 and D14 carry out accepted picks. The decisions put to Christoph at gate P were **accepted by Christoph on 2026-12-07, index-sync gate P** ("go UPDATE-1, accept all", 20:31:55Z, message cmsg_01JFeYtwwdns7gBVg3jASaW5GXEkxCuE9jzPPqD6yt6XJx): ADR 0007 (D15); Q1 (D2), Q2 (D3), Q8 (D4), Q3 (D5), Q5 (D7's port shape), D8's hand Build while paused, Q4 (D9), Q6 (D10's mechanism), D13's texts and keys (automatic starts with reason `interval` stay at info, pick 20) and Q7 (the spec as listed). Gate P findings 1 to 4 were applied in UPDATE-1: the build log requirement (D13), Build/Cancel/Pause visibility and cancelling an automatic run (D2, D8), the empty-index notice once per session (D10), and the status texts kept here, not in the spec (D9). No decision is Proposed any more.
 
 ### D1. Folders, ports and files
 
@@ -57,7 +57,7 @@ Status: D1, D7 (except its default source), D10 (rule), D11, D12, D13 and D14 ca
 
 No new folder, so no new lint block. Core still imports nothing from Obsidian: `IndexSync` gets the ports, `Timers`, `now()` and `mobileApp: boolean`.
 
-### D2. Run kinds and the queue (Q1) — Proposed
+### D2. Run kinds and the queue (Q1) — accepted by Christoph on 2026-12-07
 
 **Pick: one run engine in `VaultIndex`, two kinds over the same incremental pipeline, one run at a time.**
 
@@ -65,12 +65,12 @@ No new folder, so no new lint block. Core still imports nothing from Obsidian: `
 - `sync(paths)` (reason `events`) runs the same per-note step (`indexNote`, `embedBatch`, `storeNote`) over just those paths: no metadata wait for the whole vault (a note without metadata is skipped as today and retried at its `changed` event), no `removeGone` over the store. `total` is the number of paths.
 - **Joining and queuing.** A reconcile asked for while a reconcile runs joins it (as `build()` does today); a hand `build()` that joins an automatic reconcile turns its notice on (D10). A reconcile asked for while a sync runs is queued and starts when the sync ends; its promise resolves at the queued run's end. Paths asked for while any run runs are queued; when the run ends, a queued reconcile runs first and drops the paths queued before it started (it reads them by their stamps anyway); paths queued during it run as one sync after it.
 - **What a hand Build does while an event sync runs:** waits for the sync (seconds at most), then runs the reconcile with its notice; the command does not say "A build is running." because no hand build runs.
-- **Cancel** (button, `by: 'user'`) stops the running run after its batch and drops the queue; the next event or tick starts again. Pause and the device toggle stop runs with `by: 'pause'` or `by: 'device-off'` (D7, D8).
+- **Cancel** (button, `by: 'user'`) stops any running run, a hand Build or one that started on its own, after its batch and drops the queue; nothing restarts because of the cancel, and the next event, the next 30-minute tick or the user's action starts again (gate P finding 2). The button is therefore shown during any run, while "Build index" is hidden only during a hand build, so the user can turn an automatic reconcile into a hand Build with its notice (D8, D10). Pause and the device toggle stop runs with `by: 'pause'` or `by: 'device-off'` (D7, D8).
 - `lastRun` comes from reconciles only; a sync updates the counts, `updatedAt` and, when it fails, the error (D6).
 
 Rejected: a separate `SyncRun` class beside `VaultIndex` (two engines would need their own scope re-decision, saves and stop rules, and could store the same note concurrently); treating every event as a full reconcile (reads the scope of every note per keystroke burst and re-lists the vault).
 
-### D3. The event port, the debounce and the timers (Q2) — Proposed
+### D3. The event port, the debounce and the timers (Q2) — accepted by Christoph on 2026-12-07
 
 - **Port.** `VaultEvents.subscribe(listener)`; the adapter `ObsidianVaultEvents` registers `vault.on('create' | 'modify' | 'delete' | 'rename')` and `metadataCache.on('changed')` through `registerEvent` and maps them: `create`, `modify` and `changed` → `changed`; `delete` → `deleted`; `rename` → `renamed` with `oldPath`. Only `TFile`s with extension `md` count; a rename that turns a `.md` into another extension is `deleted` for the old path, the reverse is `changed` for the new one. **A folder rename** (`TFolder`) is expanded by the adapter into one `renamed` per Markdown file under the new folder (old path = old folder + the rest), so a move works whether or not Obsidian also fires per-file renames (a second move of the same note finds nothing under the old path and is a no-op). The adapter logs nothing.
 - **Registration after layout ready.** `main.ts` creates `IndexSync` in `onload` but calls `indexSync.start()` (which subscribes) inside `workspace.onLayoutReady`, together with `vaultIndex.load()`; the vault's start-up `create` events never reach the index. Events that arrive while the load runs are debounced as usual, and `applyChanges` awaits the load before it touches the store.
@@ -78,7 +78,7 @@ Rejected: a separate `SyncRun` class beside `VaultIndex` (two engines would need
 - **The batch:** `vaultIndex.applyChanges({ paths, renames })` does D4 at once and returns the paths that need a read; when automatic indexing is allowed (D6), `IndexSync` asks `vaultIndex.sync(those)`; otherwise they are dropped (pick 17: not queued; the next reconcile catches them by their stamps).
 - **The 30-minute reconcile:** a chained `setTimeout` of `RECONCILE_INTERVAL_MS` through `Timers` (no `setInterval` in the port, so none is added), armed while automatic indexing is allowed and cleared on pause, device off and `dispose()`; each tick asks `reconcile('interval')` and re-arms. Debug lines when it is set and cleared.
 
-### D4. Removals and moves do not wait for a run (new Q8) — Proposed
+### D4. Removals and moves do not wait for a run (Q8) — accepted by Christoph on 2026-12-07
 
 **Pick: every due path is decided at once, in every state; only reads wait for a run.** `applyChanges` (after the load) does, per due path, without the model and without reading a note:
 
@@ -94,7 +94,7 @@ One save follows when anything was removed or moved. **Why also when paused, off
 
 Rejected: handling deletes and renames only inside runs (they would wait for the device toggle, the pause and the model, so the index could hold gone or excluded paths for hours); removing at the event without the 2 s debounce (a rename is often a delete + create pair inside a sync tool; the debounce sees the settled state).
 
-### D5. Rename (Q3) — Proposed
+### D5. Rename (Q3) — accepted by Christoph on 2026-12-07
 
 **Pick: a store operation `moveNote(from, to, keepStamp)`.** It rewrites the `path` of the note's rows (vectors stay where they are in the flat array), moves the stamp when `keepStamp` (dropped otherwise), and marks the buckets of both paths dirty, so the next save writes the old path's removal and the new path's records in one transaction. `keepStamp` is true when the file name (title) is unchanged, i.e. a folder move: the note's headers do not hold its folder, so nothing is read or embedded. A changed file name drops the stamp: the note is returned for a read (D4 step 5), every part's header holds the new title, so its hashes differ and its sections are embedded again with the new title, as the pick says.
 
@@ -120,7 +120,7 @@ Rejected: remove + re-read with the old path's vectors offered for reuse (a fold
 
 Nothing starts while not allowed. A refusal of an automatic run (the model went missing between the check and the run) logs at debug and opens no notice. **A failed automatic run** (`model-load-failed`, `embedding-failed`, `internal`) ends as a failed build does today (state `error`, the message, `Index build failed` at error, now with `reason`), opens no notice (D10), and `IndexSync` starts nothing because of it: the next event, the next tick or the user's action tries again (pick 18). A failed sync sets the same error; the next successful run clears it.
 
-### D7. "Index on this device" (picks 12, 16; Q5) — port shape Proposed, default source corrected
+### D7. "Index on this device" (picks 12, 16; Q5) — port shape accepted by Christoph on 2026-12-07; default source corrected at PROPOSE
 
 - **Port (Q5 pick): `DeviceIndexing.get(): boolean | null` and `set(on)`; the default lives in core.** `IndexSync` reads `get() ?? !mobileApp`, so the platform rule is tested without Obsidian; the adapter only stores. `set` is called only when the user flips the toggle, so an untouched device keeps following the default.
 - **Default source:** the brief says `Platform.isMobile`. That is the UI mode (a desktop window emulating mobile reports it too). The runtime fact is `Platform.isMobileApp`, the same distinction `AGENTS.md` makes for `isDesktopApp`; `main.ts` passes `mobileApp: Platform.isMobileApp`. This keeps the pick's meaning (desktop app on, mobile app off).
@@ -133,10 +133,10 @@ Nothing starts while not allowed. A refusal of an automatic run (the model went 
 
 - `IndexSync.pause()`: `paused` true; the running run stops after its batch (`by: 'pause'`, any run, also a hand Build: pause means stop indexing); queued reads dropped; reconcile timer cleared; `status.paused` true; info `Indexing paused`. Not stored: a new `IndexSync` (a restart) starts unpaused.
 - `IndexSync.resume()`: `paused` false; timer armed; `reconcile('resume')`; info `Indexing resumed`.
-- **A hand Build while paused (Proposed pick): one reconcile that leaves the pause on.** Same rule as "Build index" with the device toggle off (pick 16): the hand Build is a one-off update; Resume stays the one way back to automatic indexing, so a pause never ends silently. Rejected: Build resumes (the user would have to pause again, and the status would change under them).
-- **UI:** a row with one default-style button, "Pause" or "Resume", visible while "Index on this device" is on. Commands `pause-indexing` "Pause indexing" (`checkCallback`: device on and not paused) and `resume-indexing` "Resume indexing" (paused).
+- **A hand Build while paused (accepted by Christoph on 2026-12-07): one reconcile that leaves the pause on.** Same rule as "Build index" with the device toggle off (pick 16): the hand Build is a one-off update; Resume stays the one way back to automatic indexing, so a pause never ends silently. Rejected: Build resumes (the user would have to pause again, and the status would change under them).
+- **UI:** a row with one default-style button, "Pause" or "Resume", visible only while "Index on this device" is on. "Build index" (call-to-action) is hidden only while a hand build runs and stays shown during a run that started on its own; "Cancel" (default style) is shown during any run (D2; gate P finding 2). Commands `pause-indexing` "Pause indexing" (`checkCallback`: device on and not paused) and `resume-indexing` "Resume indexing" (paused).
 
-### D9. Status (Q4) — Proposed
+### D9. Status (Q4) — accepted by Christoph on 2026-12-07
 
 **Pick: flags for paused and device off, and a `running` field for the run in progress,** because they combine with any state (a ready index that is paused; a failed one that is off), as `modelMissing` and `unsaved` do.
 
@@ -156,9 +156,9 @@ export interface IndexStatus {
 - **Texts:** during a run with reason `user` "Building: 3 of 219 notes." as today; any other reason "Updating: 3 of 12 notes."; after a reconcile "Last build: …" for `user` and "Last update: …" for an automatic one; with `paused` one more sentence "Paused until Obsidian restarts."; with `deviceOff` "Not kept up to date on this device." (the flags never both hold: device off ends a pause). The model-missing and unsaved sentences stay.
 - **L9 mapping (finding F4, extended):** `paused` and `deviceOff` mean "may be stale" for a consumer; `api.v1`'s `IndexStatus` needs an additive field (for example `autoUpdate: 'on' | 'paused' | 'off'`) or a `degraded` reason; `running.kind`/`reason` map to `indexing` with an optional trigger.
 
-### D10. Notices (pick 14; Q6) — mechanism Proposed
+### D10. Notices (pick 14; Q6) — mechanism accepted by Christoph on 2026-12-07
 
-**Pick: the status says whether the running run wants a notice (`running.notice`), and `BuildNotice` opens only for those.** `notice` is true for reason `user`, and for an automatic reconcile that starts while the store holds no note and the scope counts at least one note in scope ("the first automatic full build into an empty index"). A hand `build()` that joins an automatic reconcile sets it true (the notice opens at the next progress). `BuildNotice` keeps its timers and its end text; it ends only a notice it opened, as today. "Once": the next automatic run finds the store non-empty; a run into an empty index that was cancelled or failed shows it again on the next try.
+**Pick: the status says whether the running run wants a notice (`running.notice`), and `BuildNotice` opens only for those.** `notice` is true for reason `user`, and for an automatic reconcile that starts while the store holds no note and the scope counts at least one note in scope ("the first automatic full build into an empty index"). A hand `build()` that joins an automatic reconcile sets it true (the notice opens at the next progress). `BuildNotice` keeps its timers and its end text; it ends only a notice it opened, as today. **Once until Obsidian restarts** (gate P finding 3, pick 18): `VaultIndex` keeps a session flag `emptyBuildNoticeShown` (in memory, never stored) and sets it when it gives an automatic reconcile `notice: true`; while it is set, no automatic run gets a notice, even into an empty index. If that one run fails or is cancelled, its notice ends with the outcome as a hand Build's would ("failed" with the message, or "cancelled"), and later automatic runs in the session open none: a model that cannot load after a Delete opens one notice, not one per event or tick. A hand Build is not affected (it always has its notice). A restart (a new `VaultIndex`) clears the flag.
 
 Rejected: an event "notice wanted" beside the status (a second channel to keep in order with the status); `BuildNotice` deciding from `counts` itself (it cannot tell a hand Build from an automatic one).
 
@@ -170,9 +170,9 @@ Rejected: an event "notice wanted" beside the status (a second channel to keep i
 
 `removeNotInScope()` at load, `onScopeChange` and `indexNote()` keep a stored note whose decision is `pending` (no read, no removal) and add it to `VaultIndex`'s `undecided` set. `IndexSync` listens to `reader.onMetadataResolved` and feeds `undecided` paths into the due set; the metadata `changed` event of such a note does the same on its own. `applyChanges` then decides: out of scope → removed; in scope with an equal stamp → kept, nothing read; in scope and changed → read. ADR 0004 holds: a `pending` note is never read, and keeping vectors stored by an earlier build reads nothing; serving surfaces ask `IndexScope` per result (ADR 0004), so an undecided note is never served (finding F13). The scenario "A note not decided yet" of "Excluded notes are never read" is unchanged.
 
-### D13. Log points — accepted pick (brief section 4, pick 20); texts and keys Proposed
+### D13. Log points — accepted pick (brief section 4, pick 20); texts and keys accepted by Christoph on 2026-12-07
 
-Source `vault-index`, all in core. Every line has a test with the recording log; the debug privacy test covers events, syncs, moves and removals.
+Source `vault-index`, all in core. The MODIFIED requirement "The index logs counts and failures" keeps the info start and end lines for a hand build and for a reconcile on its own that changed something; one that changed nothing ends at debug, and event syncs log only at debug (gate P finding 1). Every line has a test with the recording log; the debug privacy test covers events, syncs, moves and removals.
 
 | Level | Text | Details | Never |
 |---|---|---|---|
@@ -194,9 +194,9 @@ Paths only at debug and only for in-scope notes that failed (`Note not indexed`,
 
 The gate V step cuts the BRAT beta `0.6.0-beta.N` from `feat/index-sync` (runbook 3a, before any bump) for the phone check; ARCHIVE ticks its task. ARCHIVE bumps `package.json`, `package-lock.json`, `manifest.json` to `0.6.0` and adds `"0.6.0": "1.15.1"` to `versions.json` as the last commit before the draft PR.
 
-### D15. ADR 0007 — Proposed
+### D15. ADR 0007 — accepted by Christoph on 2026-12-07
 
-`docs/adr/0007-the-index-follows-the-vault-on-its-own-per-device.md` (Proposed): the index follows the vault through events and reconciles; automatic indexing is opt-in per device and stored on the device; removals and moves never wait; reads and embeds happen only in runs, one at a time. It constrains L7, L9, the MCP endpoint and the query view (they read the status flags instead of assuming a fresh index) and every later change that adds a trigger. Christoph accepts or rejects it at gate P.
+`docs/adr/0007-the-index-follows-the-vault-on-its-own-per-device.md` (Accepted, 2026-12-07): the index follows the vault through events and reconciles; automatic indexing is opt-in per device and stored on the device; removals and moves never wait; reads and embeds happen only in runs, one at a time. It constrains L7, L9, the MCP endpoint and the query view (they read the status flags instead of assuming a fresh index) and every later change that adds a trigger. Christoph accepted it on 2026-12-07 at index-sync gate P.
 
 ## Libraries
 
@@ -222,7 +222,6 @@ No new dependency.
 - [A sync per edit writes the note's whole bucket, about 84 KB in the dev vault (S1)] → accepted for now (pick 19, out); measure on a big vault later.
 - [Obsidian saves a note about every 2 s while typing, so a sync can run mid-typing] → the accepted 2 s; the metadata `changed` event resets the wait too; an extra sync re-embeds one or two sections.
 - [`notIndexed` is recounted over the vault after every run] → one `decide` per note (no read); fine for thousands of notes; a later change can count incrementally if a big vault shows it.
-- [An info line for every 30-minute reconcile start] → the accepted pick logs every automatic start at info (48 lines a day); the end line is info only when something changed. If that is too chatty, `interval` starts can move to debug at gate P.
 - [Folder rename events differ between Obsidian versions] → the adapter expands a folder rename itself and duplicate moves are no-ops (D3); VERIFY records which events a folder move fires.
 - [A note renamed into a path not decided yet stays undecided until `resolved` or the next reconcile] → rare (a rename keeps metadata); never read or served while undecided.
 - [Pause during a hand Build stops it] → the status says why (paused); Build by hand works while paused.
@@ -256,11 +255,13 @@ None for settings (`SETTINGS_VERSION` stays 1; "Index on this device" lives in l
 | Requirement (vault-index) | Test (`tests/`) |
 |---|---|
 | A build runs on the user's action or on its own (RENAMED, MODIFIED) | `vault-index-sync.test.cjs`: device off → nothing at load; hand Build with device off works; Build twice; a hand Build joins an automatic reconcile and turns its notice on; `plugin-load.test.cjs` (command says "A build is running." only for a hand build) |
+| A build can be cancelled (MODIFIED) | `vault-index-build.test.cjs` (hand cancel unchanged); `vault-index-sync.test.cjs`: cancel of an automatic reconcile stops after the batch, keeps the completed notes, drops the queue, starts nothing; the next event syncs as usual |
 | A build needs the downloaded model (MODIFIED) | `index-sync.test.cjs`: model missing at start → load, no run, no notice; `vault-index-build.test.cjs` (refusal unchanged) |
 | A scope change removes notes that left scope (MODIFIED) | `vault-index-persist.test.cjs` (removal saved; a pending note kept); `index-sync.test.cjs` (rule removed with device on → reconcile `scope-change` brings the notes back; off → not) |
-| The Index group holds the status and the build buttons (MODIFIED) | `vault-index-group.test.cjs`: row order, toggle off on mobile, Pause/Resume visibility and swap, one CTA |
-| A build shows its progress in a notice (MODIFIED); Automatic runs open no notice | `vault-index-notice.test.cjs`: notice only with `running.notice`; an automatic sync opens none; the first automatic reconcile into an empty index opens one; a later one none |
+| The Index group holds the status and the build buttons (MODIFIED) | `vault-index-group.test.cjs`: row order, toggle off on mobile, "Build index" hidden only during a hand build and shown during an automatic run, "Cancel" during any run, Pause/Resume only while the device toggle is on and their swap, one CTA |
+| A build shows its progress in a notice (MODIFIED); Automatic runs open no notice | `vault-index-notice.test.cjs`: notice only with `running.notice`; an automatic sync opens none; the first automatic reconcile into an empty index opens one; a later one none; a failing first automatic reconcile into an empty index ends its notice with the failure and no later automatic run in the session opens one |
 | Notes out of scope at load are removed (MODIFIED) | `vault-index-load.test.cjs`: pending kept, never read; late metadata in scope → kept, no read, no embed; with the tag → removed and saved |
+| The index logs counts and failures (MODIFIED) | `vault-index-build.test.cjs` ("A finished build at level info": hand build start and end at info, unchanged); `vault-index-sync.test.cjs` / `index-sync.test.cjs` with the recording log (D13): an automatic reconcile that changed something ends at info with `reason`, one that changed nothing ends at debug, an event sync logs only at debug |
 | Index logs never carry note content or out-of-scope paths (MODIFIED) | debug privacy test in `index-sync.test.cjs`: create, edit, rename, delete under `Privat/`, a move into it → no `Privat`, no text, no property names in any line |
 | The index follows vault changes | `index-sync.test.cjs` with the fake event source, fake reader with stamps and counting embedder: one edited section embedded, four reused; a created note indexed; a `stale-metadata` note read again at its `changed` event; events before `start()` ignored |
 | Changes are synced two seconds after the last change of a note | `index-sync.test.cjs` (fake timers): nothing before 2 s of quiet; a burst → one sync; two notes 1.5 s apart → each at its own 2 s; one timer pending in a storm of 1,000 paths; an event during a run synced after it |
@@ -270,7 +271,7 @@ None for settings (`SETTINGS_VERSION` stays 1; "Index on this device" lives in l
 | A reconcile catches what events missed | `index-sync.test.cjs` (fake timers, shortened interval option): ticks every interval, reads only changed stamps; timer cleared on `dispose`, pause, device off |
 | Indexing on this device can be switched off | `index-sync.test.cjs` (default by `mobileApp`, `get()` null → default, stored value wins; off stops an automatic run, not a hand Build); `obsidian-device-indexing.test.cjs` (only `loadLocalStorage`/`saveLocalStorage`, key, values, nothing through `saveData`) |
 | Indexing can be paused until restart | `index-sync.test.cjs`: pause stops after the batch; events not read; Resume reconciles; a new `IndexSync` is unpaused; hand Build while paused leaves it paused; `plugin-load.test.cjs` (`checkCallback` of both commands) |
-| A failed automatic run is not retried at once | `index-sync.test.cjs`: a failing embedder → status error, no notice, no new run until the next event or tick |
+| A failed automatic run is not retried at once | `index-sync.test.cjs`: a failing embedder → status error, no notice, no new run until the next event or tick; empty index and a model that cannot load → the start reconcile's notice ends with the failure, a later sync opens none |
 | A run with nothing to embed does not load the model | `vault-index-build.test.cjs` / `index-sync.test.cjs`: counting embedder `load` 0 for an unchanged reconcile, removals only, a folder move |
 | The status shows when the index is paused or not kept up to date | `vault-index-status-message.test.cjs`: "Updating", "Last update", the paused and device-off sentences |
 | The index logs its automatic runs; The index logs its syncs at debug | `index-sync.test.cjs` with the recording log: each line of D13 (source, level, text, details) |

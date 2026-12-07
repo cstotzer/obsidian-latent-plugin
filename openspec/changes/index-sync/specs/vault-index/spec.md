@@ -41,6 +41,24 @@ When the embedding model is not completely stored on the device, a build SHALL N
 - **WHEN** Latent loads
 - **THEN** the index is loaded, no run starts, no notice opens, and the status line says semantic search is not available until the model is downloaded or imported
 
+### Requirement: A build can be cancelled
+The user SHALL be able to cancel a running build with "Cancel" in the "Index" group; it SHALL stop after the batch in flight. Notes whose sections were all embedded SHALL stay in the index and be saved on the device; a note with only some sections embedded SHALL NOT be stored, and its version saved before, if any, SHALL stay as it was. A run that started on its own SHALL be cancelled the same way; the next event, 30-minute reconcile or user action SHALL start one again.
+
+#### Scenario: Cancel
+- **GIVEN** a build is running
+- **WHEN** the user selects "Cancel"
+- **THEN** the build stops after the batch in flight, the status says it was cancelled, and the index holds the notes completed before the cancel
+
+#### Scenario: Cancel, then restart Obsidian
+- **GIVEN** a build was cancelled after 42 notes were completed
+- **WHEN** Obsidian is restarted
+- **THEN** the loaded index holds those 42 notes
+
+#### Scenario: Cancel a run that started on its own
+- **GIVEN** "Index on this device" is on and a reconcile started on its own is running
+- **WHEN** the user selects "Cancel"
+- **THEN** the run stops after the batch in flight, the notes completed stay in the index, no run starts at once, and the next edit of a note is synced as usual
+
 ### Requirement: A scope change removes notes that left scope
 When the index scope announces a change, Latent SHALL remove from the index at once every note that is out of scope, SHALL remove them from the index saved on the device, and SHALL cancel a running build. A note whose scope is not decided yet SHALL be kept and SHALL NOT be read. Notes that entered scope SHALL be indexed by the next run; until then the status SHALL show how many notes in scope are not indexed.
 
@@ -70,7 +88,7 @@ When the index scope announces a change, Latent SHALL remove from the index at o
 - **THEN** the loaded index holds no note under `Projekte/`, and nothing stored on the device holds them
 
 ### Requirement: The Index group holds the status and the build buttons
-The settings tab SHALL have a group "Index" with, in this order, "Index on this device" (its one setting), a status line, "Build index", "Pause" or "Resume", "Cancel" and "Delete index on this device", the same on desktop and mobile. "Build index" SHALL be shown while no build runs, in the call-to-action style; "Cancel" only while a build runs, in the default style. The status line SHALL follow the status while the tab is open.
+The settings tab SHALL have a group "Index" with, in this order, "Index on this device", a status line, "Build index", "Pause" or "Resume", "Cancel" and "Delete index on this device", the same on desktop and mobile. "Build index" (call-to-action style) SHALL be hidden only while a build by hand runs; "Cancel" (default style) SHALL be shown during any run; "Pause" or "Resume" (default style) only while "Index on this device" is on. The status line SHALL follow the status while the tab is open.
 
 #### Scenario: Open the group on a phone
 - **WHEN** the user opens Latent's settings on a phone
@@ -84,7 +102,12 @@ The settings tab SHALL have a group "Index" with, in this order, "Index on this 
 #### Scenario: Pause and resume from the group
 - **GIVEN** "Index on this device" is on
 - **WHEN** the user selects "Pause"
-- **THEN** "Resume" is shown in its place, and the status line says "Paused until Obsidian restarts."
+- **THEN** "Resume" is shown in its place, and the status line says indexing is paused until Obsidian restarts
+
+#### Scenario: During a run that started on its own
+- **GIVEN** the settings tab is open
+- **WHEN** a reconcile starts on its own
+- **THEN** "Build index" stays shown, "Cancel" is shown, and the status line shows the progress as it rises
 
 ### Requirement: A build shows its progress in a notice
 While a build by hand runs, Latent SHALL show one notice with the progress (notes done of notes to index), whether it was started from the button or the command, and SHALL end it with the outcome: finished with the notes and sections in the index after the build and, when not zero, the notes left unchanged; cancelled; or failed with the message.
@@ -115,6 +138,14 @@ After loading the saved index, and after Obsidian has read the vault's metadata 
 - **GIVEN** the same rule and a stored note `b.md` kept undecided at load
 - **WHEN** Obsidian reads its metadata and it has the tag `#hr`
 - **THEN** `b.md` is removed from the index and from the device
+
+### Requirement: The index logs counts and failures
+Latent SHALL log with the source `vault-index`: at info, the start of a build by hand or a reconcile on its own (with reason), its end when by hand or when it changed something (notes, sections, skipped notes by reason, cut texts, duration, sections per second), a cancel, each removal after a scope change; at warn, a failing note or batch (counts, kind); at error, a failed build. A reconcile on its own that changed nothing SHALL end at debug. A failed note's path SHALL be logged at debug only.
+
+#### Scenario: A finished build at level info
+- **GIVEN** the log level is info
+- **WHEN** a build by hand finishes
+- **THEN** the log has one info line from `vault-index` with the notes, sections, skipped notes by reason, cut texts, duration and sections per second, and no note path
 
 ### Requirement: Index logs never carry note content or out-of-scope paths
 No log line of the index, of its storage on the device or of its sync SHALL hold a note's text, a section's body, a heading or an embedded text, at any level. The path of a note that is out of scope or not decided yet SHALL NOT be logged at any level; such notes SHALL only be counted. Log lines about storage on the device (load, saves, failures, Delete) SHALL hold no note path at any level. Property names SHALL NOT be logged.
@@ -250,7 +281,7 @@ The user SHALL be able to pause indexing with "Pause" in the "Index" group or th
 #### Scenario: Pause during a run
 - **GIVEN** a reconcile is running
 - **WHEN** the user runs "Pause indexing"
-- **THEN** the run stops after the batch in flight, the notes completed stay in the index, and the status line says "Paused until Obsidian restarts."
+- **THEN** the run stops after the batch in flight, the notes completed stay in the index, and the status line says indexing is paused until Obsidian restarts
 
 #### Scenario: Edits while paused
 - **GIVEN** indexing is paused
@@ -273,7 +304,7 @@ The user SHALL be able to pause indexing with "Pause" in the "Index" group or th
 - **THEN** one reconcile runs, and indexing is still paused afterwards
 
 ### Requirement: Automatic runs open no notice
-A run that started on its own SHALL open no notice; the status line SHALL show its progress. The one exception SHALL be a run that starts on its own into an empty index while notes are in scope: it SHALL show the build notice once, so the user sees why the device is busy.
+A run that started on its own SHALL open no notice; the status line SHALL show its progress. The one exception SHALL be a run that starts on its own into an empty index while notes are in scope: it SHALL show the build notice, at most once until Obsidian restarts, so the user sees why the device is busy.
 
 #### Scenario: An edit synced on its own
 - **WHEN** the user edits a note and its sync runs
@@ -285,12 +316,17 @@ A run that started on its own SHALL open no notice; the status line SHALL show i
 - **THEN** one notice shows its progress and outcome, and later automatic runs open none
 
 ### Requirement: A failed automatic run is not retried at once
-When a run that started on its own fails (the model cannot be loaded, batches cannot be embedded, or an unexpected error), Latent SHALL set the status to failed with the message and log it, SHALL open no notice, and SHALL NOT start another run because of the failure. The next run SHALL start only on the next event, the next 30-minute reconcile or the user's action.
+When a run that started on its own fails (the model cannot be loaded, batches cannot be embedded, or an unexpected error), Latent SHALL set the status to failed with the message and log it, SHALL open no notice (the one notice of the first automatic build into an empty index MAY end with the failure), and SHALL NOT start another run because of the failure. The next run SHALL start only on the next event, the next 30-minute reconcile or the user's action.
 
 #### Scenario: A model that cannot load
 - **GIVEN** "Index on this device" is on and the stored model cannot be loaded
 - **WHEN** an edit is synced
 - **THEN** the status line says the model could not be loaded, no notice opens, and no further run starts until the next edit or the next reconcile
+
+#### Scenario: A failing first build into an empty index
+- **GIVEN** "Index on this device" is on, the index is empty, notes are in scope and the stored model cannot be loaded
+- **WHEN** the start reconcile fails and later an edit is synced
+- **THEN** the start reconcile's notice ends with the failure, and no further notice opens until Obsidian restarts
 
 ### Requirement: A run with nothing to embed does not load the model
 A run SHALL load the embedding model only when it has a text to embed. A run in which every note is unchanged, removed, moved with all its vectors, or has all its vectors stored SHALL NOT load the model.
@@ -301,17 +337,17 @@ A run SHALL load the embedding model only when it has a text to embed. A run in 
 - **THEN** the index follows the move and the model is not loaded
 
 ### Requirement: The status shows when the index is paused or not kept up to date
-The status SHALL also give whether indexing is paused, whether "Index on this device" is off, and, while a run is running, whether it was started by hand or on its own. The status line SHALL say "Paused until Obsidian restarts." while paused and "Not kept up to date on this device." while "Index on this device" is off, and SHALL say "Updating" instead of "Building" during a run that started on its own.
+The status SHALL also give whether indexing is paused, whether "Index on this device" is off, and, while a run is running, whether it was started by hand or on its own. The status line SHALL say that indexing is paused until Obsidian restarts while paused, that the index is not kept up to date on this device while "Index on this device" is off, and that the index is being updated rather than built during a run that started on its own.
 
 #### Scenario: Off on this device
 - **GIVEN** "Index on this device" is off and the index holds 219 notes
 - **WHEN** the user opens the "Index" group
-- **THEN** the status line says the index holds 219 notes and "Not kept up to date on this device."
+- **THEN** the status line says the index holds 219 notes and is not kept up to date on this device
 
 #### Scenario: An automatic run in the status line
 - **GIVEN** the settings tab is open
 - **WHEN** a reconcile starts on its own
-- **THEN** the status line says "Updating" with the notes done of the notes to index
+- **THEN** the status line says the index is being updated, not built, with the notes done of the notes to index
 
 ### Requirement: The index logs its automatic runs
 Latent SHALL log with the source `vault-index` at info: each run that starts on its own with its reason (load, model ready, device on, resume, scope change, interval), the end of a reconcile that changed something (notes read, sections embedded, removed, moved, duration), pause, resume and each switch of "Index on this device"; and at error a failed automatic run with its reason. No info or error line SHALL hold a note path.
