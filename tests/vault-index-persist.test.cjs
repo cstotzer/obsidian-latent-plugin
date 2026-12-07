@@ -406,3 +406,25 @@ test('building, saving and deleting write nothing to the vault, the plugin folde
   assert.deepEqual([...stored.keys()], []);
   assert.deepEqual([adapter.calls, Object.keys(adapter.files), saved], [[], ['.obsidian/plugins/latent/data.json'], []]);
 });
+
+// --- moveNote (index-sync design D5) --------------------------------------------------------------
+
+test('a move is saved as one write of both buckets, and a reload holds the note only under the new path', async () => {
+  const device = disk();
+  const { store } = setup({ device });
+  const from = 'a.md';
+  const to = ['b.md', 'c.md', 'd.md', 'e.md', 'f.md'].find((path) => bucketOf(path, FIRST_BUCKETS) !== bucketOf(from, FIRST_BUCKETS));
+  put(store, from, 2, 0.25);
+  await store.save();
+  const before = Array.from(store.vectorsOf(from));
+  assert.equal(store.moveNote(from, to, true), true);
+  assert.equal(store.moveNote('missing.md', 'x.md', true), false);
+  await store.save();
+  assert.equal(device.writes.length, 2);
+  assert.deepEqual([...device.writes[1].buckets].sort((a, b) => a - b), bucketsOf([from, to]));
+  const again = await reloaded(device);
+  assert.deepEqual(again.store.paths(), [to]);
+  assert.deepEqual(Array.from(again.store.vectorsOf(to)), before);
+  assert.deepEqual(again.store.stampOf(to), { mtime: 1, size: 2 });
+  assert.deepEqual(again.store.sectionsOf(to).map((s) => s.path), [to, to]);
+});

@@ -155,6 +155,16 @@ export class PersistentSectionStore implements IndexStore {
     return removed;
   }
 
+  moveNote(from: string, to: string, keepStamp: boolean): boolean {
+    const moved = this.deps.memory.moveNote(from, to, keepStamp);
+    if (moved) {
+      // Both, so one write removes the old path and holds the new one.
+      this.touch(from);
+      this.touch(to);
+    }
+    return moved;
+  }
+
   clear(): void {
     this.deps.memory.clear();
     for (const bucket of range(this.bucketCount)) this.dirty.add(bucket);
