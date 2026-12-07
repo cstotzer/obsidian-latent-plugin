@@ -84,6 +84,20 @@ export interface Applied {
   readonly moved: number;
 }
 
+/** The notes whose wait ended. */
+export interface Changes {
+  readonly paths: readonly string[];
+  /** The new path of each renamed note among them, with the path it had before. */
+  readonly renames: ReadonlyMap<string, string>;
+}
+
+export interface ChangesResult extends Applied {
+  /** The notes that have to be read. */
+  readonly reads: string[];
+}
+
+const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+
 interface Deferred {
   readonly promise: Promise<BuildResult>;
   resolve(result: BuildResult): void;
@@ -173,6 +187,8 @@ export class VaultIndex {
   /** Asked for while a run ran: a reconcile goes first and covers the paths queued before it. */
   private nextReconcile: (Deferred & { reason: RunReason }) | null = null;
   private nextSync: (Deferred & { readonly paths: Set<string>; applied: Applied }) | null = null;
+  /** Stored notes kept although the scope cannot decide them yet (design D12). */
+  private readonly kept = new Set<string>();
   /** The one notice of a run on its own into an empty index was given (until Obsidian restarts). */
   private emptyBuildNoticeShown = false;
   private disposed = false;
@@ -380,6 +396,62 @@ export class VaultIndex {
     return this.deleting;
   }
 
+  /**
+   * Decides every changed note at once, in every state: moves and removes what it can without the
+   * model and without reading a note, saves, and answers which notes have to be read (design D4).
+   */
+  async applyChanges(changes: Changes): Promise<ChangesResult> {
+    while (this.loading || this.deleting) await (this.loading ?? this.deleting);
+    const reads: string[] = [];
+    if (this.disposed) return { reads, removed: 0, moved: 0 };
+    const { scope, store, reader } = this.deps;
+    let removed = 0;
+    let moved = 0;
+    let undecided = 0;
+    const remove = (path: string): void => {
+      this.kept.delete(path);
+      if (store.removeNote(path)) removed++;
+    };
+    // Renames first, so a new note under an old path does not take the old one's place.
+    for (const [path, oldPath] of changes.renames) {
+      const decision = scope.decide(path);
+      if (!decision.inScope && decision.reason !== 'pending') remove(oldPath);
+      // The title is part of every embedded text: a new file name is read again.
+      else if (store.moveNote(oldPath, path, fileName(oldPath) === fileName(path))) {
+        this.kept.delete(oldPath);
+        moved++;
+      }
+    }
+    for (const path of changes.paths) {
+      const stamp = reader.stamp(path);
+      const decision = scope.decide(path);
+      if (!stamp) remove(path);
+      else if (decision.inScope) {
+        this.kept.delete(path);
+        const stored = store.stampOf(path);
+        if (!stored || stored.mtime !== stamp.mtime || stored.size !== stamp.size) reads.push(path);
+      } else if (decision.reason === 'pending') {
+        undecided++;
+        this.keep(path);
+      } else remove(path);
+    }
+    if (removed > 0 || moved > 0) {
+      this.deps.log.debug('Index changes applied', { removed, moved, undecided });
+      this.set({ notIndexed: this.countNotIndexed(), updatedAt: this.deps.date().toISOString() });
+      await this.save();
+    }
+    return { reads, removed, moved };
+  }
+
+  /** The stored notes that wait for Obsidian's metadata. */
+  undecided(): string[] {
+    return [...this.kept].filter((path) => this.deps.store.hasNote(path));
+  }
+
+  private keep(path: string): void {
+    if (this.deps.store.hasNote(path)) this.kept.add(path);
+  }
+
   /** One pass over the notes: how many are in scope and not in the index. */
   refreshNotIndexed(): void {
     if (this.disposed) return;
@@ -474,19 +546,31 @@ export class VaultIndex {
 
   /** What was saved and is gone from the vault or not in scope now; counted, never named. */
   private removeNotInScope(): number {
-    const { scope, store, vault } = this.deps;
+    const { store, vault } = this.deps;
     const present = new Set(vault.markdownPaths());
     let removed = 0;
     for (const path of store.paths()) {
-      if ((!present.has(path) || !scope.decide(path).inScope) && store.removeNote(path)) removed++;
+      if (!present.has(path)) {
+        if (store.removeNote(path)) removed++;
+      } else if (this.leftScope(path) && store.removeNote(path)) removed++;
     }
     return removed;
+  }
+
+  /** Out of scope for certain; a note not decided yet is kept and remembered. */
+  private leftScope(path: string): boolean {
+    const decision = this.deps.scope.decide(path);
+    if (decision.inScope) return false;
+    if (decision.reason !== 'pending') return true;
+    this.keep(path);
+    return false;
   }
 
   private async runDelete(earlier: readonly Promise<unknown>[]): Promise<void> {
     this.loadStarted = true;
     await Promise.all(earlier);
     const result = await this.deps.store.destroy();
+    this.kept.clear();
     if (this.disposed) return;
     this.set({
       state: 'idle',
@@ -624,13 +708,19 @@ export class VaultIndex {
     const { deps } = this;
     const decision = deps.scope.decide(path);
     if (!decision.inScope) {
-      if (decision.reason === 'pending') run.skipped.pending++;
-      else run.outOfScope++;
-      // What is out of scope now is not kept from an earlier build.
-      if (deps.store.removeNote(path)) run.removed++;
+      if (decision.reason === 'pending') {
+        // Not read, and what an earlier build stored is kept until the metadata decides it.
+        run.skipped.pending++;
+        this.keep(path);
+      } else {
+        run.outOfScope++;
+        // What is out of scope now is not kept from an earlier build.
+        if (deps.store.removeNote(path)) run.removed++;
+      }
       this.passed(run);
       return;
     }
+    this.kept.delete(path);
 
     const stored = run.resplit ? null : deps.store.stampOf(path);
     if (stored) {
@@ -945,10 +1035,10 @@ export class VaultIndex {
     this.stop('scope-change');
     // The load asks the scope about every note itself; saving a half-loaded store would lose the rest.
     if (this.loadPass) return;
-    const { scope, store, log, date } = this.deps;
+    const { store, log, date } = this.deps;
     let removed = 0;
     for (const path of store.paths()) {
-      if (!scope.decide(path).inScope && store.removeNote(path)) removed++;
+      if (this.leftScope(path) && store.removeNote(path)) removed++;
     }
     if (removed > 0) log.info('Notes removed after a scope change', { removed, cause: change.cause });
     this.set({ notIndexed: this.countNotIndexed(), ...(removed > 0 ? { updatedAt: date().toISOString() } : {}) });

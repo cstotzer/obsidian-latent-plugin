@@ -428,3 +428,31 @@ test('a move is saved as one write of both buckets, and a reload holds the note 
   assert.deepEqual(again.store.stampOf(to), { mtime: 1, size: 2 });
   assert.deepEqual(again.store.sectionsOf(to).map((s) => s.path), [to, to]);
 });
+
+// --- a scope change keeps what is not decided yet (index-sync design D12) -------------------------
+
+test('a scope change keeps a note not decided yet and saves the removal once', async () => {
+  const device = disk();
+  const run = setup({ files: { 'a.md': 'a', 'P/b.md': 'b', 'c.md': 'c' }, device });
+  await run.index.build();
+  run.vault.notes.find((note) => note.path === 'c.md').unread = true;
+  run.reader.reads.length = 0;
+  device.writes.length = 0;
+  await run.exclude('folder: P\ntag: #hr');
+  await settle();
+  // `a.md` and `c.md` have no tag known: `a.md` is decided and in scope, `c.md` is not decided.
+  assert.deepEqual(run.store.paths().sort(), ['a.md', 'c.md']);
+  assert.deepEqual(run.index.undecided(), ['c.md']);
+  assert.equal(device.writes.length, 1);
+  assert.deepEqual(run.reader.reads, []);
+});
+
+test('a build keeps a note not decided yet', async () => {
+  const run = setup({ files: { 'c.md': 'c' }, excludeRules: 'tag: #hr' });
+  await run.index.build();
+  run.vault.notes[0].unread = true;
+  await run.index.build();
+  assert.deepEqual(run.store.paths(), ['c.md']);
+  assert.deepEqual(run.index.undecided(), ['c.md']);
+  assert.equal(run.index.status().lastRun.skipped.pending, 1);
+});

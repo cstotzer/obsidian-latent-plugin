@@ -325,3 +325,136 @@ test('a refused run on its own is a debug line only', async () => {
   assert.deepEqual(line('Automatic index run refused', 'debug').details, [{ reason: 'load', refusal: 'model-missing' }]);
   assert.deepEqual(entries.filter((e) => e.level === 'info'), []);
 });
+
+// --- removals and moves at once (design D4, D5) ---------------------------------------------------
+
+const batch = (index, paths, renames = []) => index.applyChanges({ paths, renames: new Map(renames) });
+
+async function built(options) {
+  const run = setup(options);
+  await run.index.build();
+  run.reader.reads.length = 0;
+  run.embedder.batches.length = 0;
+  run.entries.length = 0;
+  run.device.writes.length = 0;
+  return run;
+}
+
+/** The vault and the reader see `from` as `to`, with the same content and stamp. */
+function move(run, from, to) {
+  const note = run.vault.notes.find((candidate) => candidate.path === from);
+  note.path = to;
+  run.files[to] = run.files[from];
+  delete run.files[from];
+}
+
+test('applyChanges removes a gone note and saves once, reading and loading nothing', async () => {
+  const run = await built({ files: notes(3) });
+  delete run.files['N/00.md'];
+  run.vault.notes.splice(0, 1);
+  const loads = run.embedder.loads;
+  assert.deepEqual(await batch(run.index, ['N/00.md']), { reads: [], removed: 1, moved: 0 });
+  assert.deepEqual(run.store.paths(), ['N/01.md', 'N/02.md']);
+  assert.equal(run.device.writes.length, 1);
+  assert.deepEqual([run.reader.reads, run.embedder.loads], [[], loads]);
+  assert.deepEqual(run.line('Index changes applied', 'debug').details, [{ removed: 1, moved: 0, undecided: 0 }]);
+  assert.equal(run.index.status().counts.notes, 2);
+});
+
+test('applyChanges removes a note out of scope; an unchanged one gives nothing and saves nothing', async () => {
+  const run = await built({ files: { 'a.md': 'a', 'b.md': 'b' } });
+  assert.deepEqual(await batch(run.index, ['a.md']), { reads: [], removed: 0, moved: 0 });
+  assert.equal(run.device.writes.length, 0);
+  assert.equal(run.all('Index changes applied').length, 0);
+  await run.exclude('folder: Privat');
+  move(run, 'b.md', 'Privat/b.md');
+  assert.deepEqual(await batch(run.index, ['Privat/b.md'], [['Privat/b.md', 'b.md']]), { reads: [], removed: 1, moved: 0 });
+  assert.deepEqual(run.store.paths(), ['a.md']);
+});
+
+test('applyChanges returns a changed note and a new one for a read', async () => {
+  const run = await built({ files: notes(2) });
+  run.files['N/00.md'] = 'Ein anderer Satz.';
+  run.files['neu.md'] = 'neu';
+  run.vault.notes.push({ path: 'neu.md', tags: [], frontmatter: null });
+  assert.deepEqual((await batch(run.index, ['N/00.md', 'N/01.md', 'neu.md'])).reads, ['N/00.md', 'neu.md']);
+  assert.deepEqual(run.reader.reads, []);
+});
+
+test('a note not decided yet is kept, not read and counted as undecided', async () => {
+  const run = await built({ files: notes(2), excludeRules: 'tag: #hr' });
+  run.vault.notes[0].unread = true;
+  run.files['N/00.md'] = 'Geändert und länger.';
+  assert.deepEqual(await batch(run.index, ['N/00.md']), { reads: [], removed: 0, moved: 0 });
+  assert.equal(run.store.hasNote('N/00.md'), true);
+  assert.deepEqual(run.index.undecided(), ['N/00.md']);
+  run.vault.notes[0].unread = false;
+  assert.deepEqual((await batch(run.index, ['N/00.md'])).reads, ['N/00.md']);
+  assert.deepEqual(run.index.undecided(), []);
+});
+
+test('a folder move keeps the stamp: nothing is returned for a read, both paths saved', async () => {
+  const run = await built({ files: { 'P/a.md': sectioned(3) } });
+  const vectors = Array.from(run.store.vectorsOf('P/a.md'));
+  move(run, 'P/a.md', 'Archiv/P/a.md');
+  assert.deepEqual(await batch(run.index, ['Archiv/P/a.md'], [['Archiv/P/a.md', 'P/a.md']]), { reads: [], removed: 0, moved: 1 });
+  assert.deepEqual(run.store.paths(), ['Archiv/P/a.md']);
+  assert.deepEqual(Array.from(run.store.vectorsOf('Archiv/P/a.md')), vectors);
+  assert.equal(run.device.writes.length, 1);
+});
+
+test('a new file name drops the stamp: the note is returned for a read and embedded with its title', async () => {
+  const run = await built({ files: { 'Lakehouse.md': sectioned(3) } });
+  move(run, 'Lakehouse.md', 'Data Lakehouse.md');
+  const applied = await batch(run.index, ['Data Lakehouse.md'], [['Data Lakehouse.md', 'Lakehouse.md']]);
+  assert.deepEqual(applied, { reads: ['Data Lakehouse.md'], removed: 0, moved: 1 });
+  await run.index.sync(applied.reads, applied);
+  assert.equal(run.embedder.texts().length, 3);
+  assert.ok(run.embedder.texts().every((text) => text.startsWith('Title: Data Lakehouse\n')));
+  assert.deepEqual(run.store.paths(), ['Data Lakehouse.md']);
+  assert.equal(run.line('Index sync').details[0].moved, 1);
+});
+
+test('a rename out of scope removes the old path; a rename into scope reads the new one', async () => {
+  const run = await built({ files: { 'a.md': 'a', 'Privat/b.md': 'b' }, excludeRules: 'folder: Privat' });
+  move(run, 'a.md', 'Privat/a.md');
+  assert.deepEqual(await batch(run.index, ['Privat/a.md'], [['Privat/a.md', 'a.md']]), { reads: [], removed: 1, moved: 0 });
+  assert.deepEqual(run.store.paths(), []);
+  move(run, 'Privat/b.md', 'b.md');
+  assert.deepEqual(await batch(run.index, ['b.md'], [['b.md', 'Privat/b.md']]), { reads: ['b.md'], removed: 0, moved: 0 });
+});
+
+test('a rename to a note that is gone again leaves neither path', async () => {
+  const run = await built({ files: { 'a.md': 'a' } });
+  delete run.files['a.md'];
+  run.vault.notes.splice(0, 1);
+  await batch(run.index, ['b.md'], [['b.md', 'a.md']]);
+  assert.deepEqual(run.store.paths(), []);
+});
+
+test('applyChanges waits for the load', async () => {
+  const first = await built({ files: notes(2) });
+  first.index.dispose();
+  const again = setup({ files: notes(2), device: first.device });
+  delete again.files['N/00.md'];
+  again.vault.notes.splice(0, 1);
+  const load = again.index.load();
+  const applied = batch(again.index, ['N/00.md']);
+  await load;
+  await applied;
+  assert.deepEqual(again.store.paths(), ['N/01.md']);
+});
+
+test('a run in flight stores no path that was removed or moved meanwhile', async () => {
+  const run = setup({ files: { 'a.md': 'a', 'b.md': 'b' } });
+  hold(run.embedder);
+  const build = run.index.build();
+  await settle();
+  move(run, 'a.md', 'x/a.md');
+  delete run.files['b.md'];
+  run.vault.notes.splice(1, 1);
+  await batch(run.index, ['x/a.md', 'b.md'], [['x/a.md', 'a.md']]);
+  await letGo(run.embedder);
+  await build;
+  assert.deepEqual(run.store.paths(), []);
+});
