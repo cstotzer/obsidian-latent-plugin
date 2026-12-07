@@ -729,7 +729,11 @@ export class VaultIndex {
 
     const paths = reconcile ? deps.vault.markdownPaths() : run.paths;
     if (reconcile) this.removeGone(run, paths);
-    if (run.embed) await this.keywordPass(run, paths);
+    if (run.embed) {
+      await this.keywordPass(run, paths);
+      // The keyword index has read every note now: reported before the embedding, not after it.
+      if (reconcile && !this.stopped(run)) deps.keywords.reconciled();
+    }
     const queue: QueuedText[] = [];
     for (const path of paths) {
       if (this.stopped(run)) return;
@@ -740,7 +744,7 @@ export class VaultIndex {
     if (!reconcile || this.stopped(run)) return;
     // Only a re-split that reached its end has split every note with the new values.
     if (run.resplit) deps.store.markBuiltWith(builtNow.chunker, builtNow.properties);
-    deps.keywords.reconciled();
+    if (!run.embed) deps.keywords.reconciled();
   }
 
   /**

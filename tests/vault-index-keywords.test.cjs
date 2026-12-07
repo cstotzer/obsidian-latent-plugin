@@ -205,8 +205,23 @@ test('keywordNotIndexed counts what the keyword index lacks', async () => {
   assert.equal(run.index.status().keywordNotIndexed, 1);
 });
 
-test('a cancelled reconcile is not reported as reconciled', async () => {
+test('a reconcile stopped during its keyword pass is not reported as reconciled', async () => {
+  const run = setup({ files: notes(3) });
+  run.keywords.onPut = () => run.index.cancel();
+  await run.index.build();
+  assert.equal(run.keywords.puts.length, 1);
+  assert.equal(run.keywords.reconciles, 0);
+});
+
+test('a reconcile that embeds reports its keyword pass before the first embed call, also when the embedding is stopped', async () => {
+  // Retrieval spec "Search logs counts and times": the keyword index has read every note before a first build embeds.
   const run = setup({ files: { 'a.md': sectioned(20) } });
+  let reconcilesAtFirstEmbed = null;
+  const embed = run.embedder.embed;
+  run.embedder.embed = (texts) => {
+    reconcilesAtFirstEmbed ??= run.keywords.reconciles;
+    return embed(texts);
+  };
   run.embedder.hold = true;
   const build = run.index.build();
   await settle();
@@ -214,7 +229,8 @@ test('a cancelled reconcile is not reported as reconciled', async () => {
   run.embedder.hold = false;
   run.embedder.release();
   await build;
-  assert.equal(run.keywords.reconciles, 0);
+  assert.equal(reconcilesAtFirstEmbed, 1);
+  assert.equal(run.keywords.reconciles, 1);
 });
 
 test('a reconcile that must embed is queued behind a keyword-only one; a keyword one joins an embedding one', async () => {

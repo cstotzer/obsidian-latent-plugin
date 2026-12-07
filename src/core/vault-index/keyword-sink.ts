@@ -14,6 +14,6 @@ export interface KeywordSink {
   /** With the same file name the note moves; with a new one it is dropped, to be read again. */
   move(from: string, to: string, sameName: boolean): void;
   paths(): string[];
-  /** A reconcile that was not cancelled reached its end. */
+  /** A reconcile read every note it had to for the keyword index: its keyword pass, or the whole run if it does not embed. */
   reconciled(): void;
 }
