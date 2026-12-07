@@ -24,6 +24,7 @@ function fakeTimers() {
       }
       now = until;
     },
+    now: () => now,
     get pendingCount() {
       return pending.size;
     },
