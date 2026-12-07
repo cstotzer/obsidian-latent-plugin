@@ -106,6 +106,17 @@ class Setting {
 class TFile {
   constructor(path) {
     this.path = path;
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const dot = name.lastIndexOf('.');
+    this.extension = dot < 0 ? '' : name.slice(dot + 1);
+  }
+}
+
+// A folder with its direct children.
+class TFolder {
+  constructor(path, children = []) {
+    this.path = path;
+    this.children = children;
   }
 }
 
@@ -128,4 +139,4 @@ function parseFrontMatterAliases(frontmatter) {
   return aliases.length > 0 ? aliases : null;
 }
 
-module.exports = { parseFrontMatterAliases, TFile, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+module.exports = { parseFrontMatterAliases, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
