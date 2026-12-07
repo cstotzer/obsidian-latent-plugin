@@ -21,6 +21,11 @@ function notesUnder(folder: TFolder): TFile[] {
   return folder.children.flatMap((child) => (child instanceof TFolder ? notesUnder(child) : isNote(child) ? [child] : []));
 }
 
+/** The part of `path` after the folder `folder`, starting with `/`; null when it is not under it. */
+function restUnder(path: string, folder: string): string | null {
+  return path.startsWith(`${folder}/`) ? path.slice(folder.length) : null;
+}
+
 export class ObsidianVaultEvents implements VaultEvents {
   constructor(private readonly deps: ObsidianVaultEventsDeps) {}
 
@@ -38,8 +43,11 @@ export class ObsidianVaultEvents implements VaultEvents {
     };
     const renamed = (file: TAbstractFile, oldPath: string): void => {
       if (file instanceof TFolder) {
+        // Obsidian reports the folder before its children have their new paths: each child's rest
+        // is taken from whichever prefix it has.
         for (const note of notesUnder(file)) {
-          send({ kind: 'renamed', path: note.path, oldPath: `${oldPath}${note.path.slice(file.path.length)}` });
+          const rest = restUnder(note.path, file.path) ?? restUnder(note.path, oldPath);
+          if (rest !== null) send({ kind: 'renamed', path: `${file.path}${rest}`, oldPath: `${oldPath}${rest}` });
         }
       } else if (isNote(file)) {
         send(isMarkdownPath(oldPath) ? { kind: 'renamed', path: file.path, oldPath } : { kind: 'changed', path: file.path });

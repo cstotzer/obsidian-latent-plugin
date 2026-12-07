@@ -84,6 +84,26 @@ test('the extension is compared without case', () => {
   assert.deepEqual(seen, [{ kind: 'changed', path: 'A.MD' }]);
 });
 
+// Obsidian 1.15.1 (index-sync VERIFY-1): the folder's rename comes while its children still have
+// their old paths, then one rename per subfolder (children still old) and per file (new path).
+test('a folder rename whose children still have their old paths, as Obsidian sends it, gives the right pairs', () => {
+  const { vault, seen } = setup();
+  const a = new TFile('Projekte/a.md');
+  const b = new TFile('Projekte/Sub/b.md');
+  const sub = folder('Projekte/Sub', [b]);
+  const moved = folder('Archiv/Projekte', [a, new TFile('Projekte/bild.png'), sub]);
+  vault.fire('rename', moved, 'Projekte');
+  sub.path = 'Archiv/Projekte/Sub';
+  vault.fire('rename', sub, 'Projekte/Sub');
+  a.path = 'Archiv/Projekte/a.md';
+  vault.fire('rename', a, 'Projekte/a.md');
+  b.path = 'Archiv/Projekte/Sub/b.md';
+  vault.fire('rename', b, 'Projekte/Sub/b.md');
+  assert.ok(seen.every((event) => event.kind === 'renamed'));
+  const pairs = seen.map((event) => `${event.oldPath} -> ${event.path}`);
+  assert.deepEqual([...new Set(pairs)].sort(), ['Projekte/Sub/b.md -> Archiv/Projekte/Sub/b.md', 'Projekte/a.md -> Archiv/Projekte/a.md']);
+});
+
 test('a note renamed to another extension is deleted; the reverse is changed', () => {
   const { vault, seen } = setup();
   vault.fire('rename', new TFile('a.txt'), 'a.md');
