@@ -126,6 +126,7 @@ const FILES = {
       "type T = import('../adapters/obsidian/allowed').Thing;",
       "console.log('not through the logger');",
       "import { main } from '../main';",
+      "import { own } from '../../packages/obsidian-latent/src/allowed';",
     ],
     allowed: [],
   },
@@ -164,6 +165,7 @@ const FILES = {
       "const lazy = import('../embedding/allowed');",
       "type E = import('../embedding/allowed').Other;",
       "import { main } from '../../main';",
+      "import { own } from '../../../packages/obsidian-latent/src/allowed';",
     ],
     allowed: [],
   },
@@ -286,6 +288,7 @@ const FILES = {
       "import { BrowserWindow } from 'electron';",
       "import { pipeline } from '@huggingface/transformers';",
       "import * as ort from 'onnxruntime-web';",
+      "import { own } from '../packages/obsidian-latent/src/allowed';",
     ],
     allowed: [
       "import { Plugin } from 'obsidian';",
@@ -470,4 +473,18 @@ test('transformers.js and onnxruntime-web are allowed only in src/adapters/embed
 test('src/flat.ts: a file directly in src/ is reported', () => {
   const r = results['src/flat.ts'];
   assert.ok(r.errors.some((e) => e.ruleId === 'no-restricted-syntax' && /Only src\/main\.ts/.test(e.message)));
+});
+
+test('only src/api/ imports the types package, and the error names the ADR 0001 amendment', () => {
+  const cases = {
+    'src/ui/forbidden.ts': "import { own } from '../../packages/obsidian-latent/src/allowed';",
+    'src/adapters/obsidian/forbidden.ts': "import { own } from '../../../packages/obsidian-latent/src/allowed';",
+    'src/main.ts': "import { own } from '../packages/obsidian-latent/src/allowed';",
+  };
+  for (const [file, text] of Object.entries(cases)) {
+    const r = results[file];
+    const errors = r.errors.filter((e) => e.line === lineOf(r, text));
+    assert.ok(errors.some((e) => e.ruleId === 'architecture/folder-boundaries' && /ADR 0001's amendment/.test(e.message)), file);
+  }
+  assert.deepEqual(results['src/api/allowed.ts'].errors, []);
 });

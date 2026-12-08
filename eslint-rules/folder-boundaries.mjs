@@ -13,7 +13,8 @@
 //   any other path under src/   -> src (only reachable from the package, which may not import it;
 //                                  eslint.config.mjs guards that no .ts file but main.ts sits there)
 // Forbidden:
-//   core    -> api, ui, adapters, package
+//   anything but api and the package itself -> package (ADR 0001's amendment)
+//   core    -> api, ui, adapters
 //   api     -> ui, adapters
 //   ui      -> adapters
 //   adapter -> ui, api, any other adapter (also the bare adapters folder)
@@ -46,7 +47,8 @@ function forbidden(from, to) {
   if (!from || !to) return false;
   if (to.layer === 'entry') return from.layer !== 'entry';
   if (from.layer === 'package') return to.layer !== 'package';
-  if (from.layer === 'core') return ['api', 'ui', 'adapters', 'package'].includes(to.layer);
+  if (to.layer === 'package') return from.layer !== 'api';
+  if (from.layer === 'core') return ['api', 'ui', 'adapters'].includes(to.layer);
   if (from.layer === 'api') return to.layer === 'ui' || to.layer === 'adapters';
   if (from.layer === 'ui') return to.layer === 'adapters';
   if (from.layer === 'adapters') {
@@ -62,6 +64,7 @@ export default {
     schema: [],
     messages: {
       forbidden: "{{from}} must not import from {{to}} ('{{source}}'). See ADR 0001 and docs/architecture.md, Layers.",
+      package: "{{from}} must not import from {{to}} ('{{source}}'): only src/api/ does (ADR 0001's amendment). Reach the API through src/api/.",
     },
   },
   create(context) {
@@ -78,7 +81,7 @@ export default {
       if (forbidden(from, to)) {
         context.report({
           node,
-          messageId: 'forbidden',
+          messageId: to.layer === 'package' ? 'package' : 'forbidden',
           data: { from: describe(from), to: describe(to), source },
         });
       }
