@@ -55,6 +55,12 @@ The dialog says **Keyword search only** when results come from words alone: whil
 
 **Partial: some notes are not indexed yet** means the results may miss notes that are still being read or embedded.
 
+## Related notes
+
+The command **Latent: Show related notes** (desktop and phone, while a note is open) lists the notes closest in meaning to the open one, whether or not they are linked. Typing narrows the list. It needs an index with vectors on this device, but not the embedding model: with **Index on this device** off, it answers from your last build, and says **Partial** when notes are missing from it or the open note changed since.
+
+Related notes for a free text, which other plugins will get through the API, count only about the first 512 tokens of the text.
+
 ## Network use and the embedding model
 
 Latent embeds your notes on your device. It needs a model and a runtime that are not part of the plugin, so you download them once per device, from the **Embedding model** group in Latent's settings (button **Download**, with **Import files…**, **Cancel** and **Remove**) or by running the command **Latent: Test the embedding model**, which downloads what is missing (about 137 MB) and keeps them in the app's own browser storage (IndexedDB), outside your vault and the plugin folder, so no sync service copies them. One copy serves every vault on the device. Nothing is downloaded until you press the button or run the command, and a cancelled or interrupted download continues where it stopped. An older plugin version cannot read the updated model cache. Nothing is ever sent to these hosts but the request for the file.
