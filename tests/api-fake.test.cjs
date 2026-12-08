@@ -1,0 +1,258 @@
+// createFakeLatent (api-conformance design D2; public-api spec, the two fake requirements).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { assertPlain } = require('./helpers/plain-data.cjs');
+
+const { createFakeLatent } = loadSource('../packages/obsidian-latent/src/testing/index.ts');
+const { getAPI, whenReady, isLatentError } = loadSource('../packages/obsidian-latent/src/index.ts');
+
+const LAKE = 'Notes/Lakehouse.md';
+const OTHER = 'Notes/Other.md';
+const SECRET = 'Private/Secret.md';
+
+const notes = () => ({
+  [LAKE]: '# Lakehouse\n\nA platform.\n\n## Advantages\n\nOne copy of the data.\n\n## Operations\n\nCompaction.',
+  [OTHER]: '---\ntags: [x]\n---\nSomething about a lakehouse.',
+  [SECRET]: '# Secret\n\nThe zebrafinch lakehouse.',
+});
+const fake = (over) => createFakeLatent({ notes: notes(), excluded: ['Private/'], returnableProperties: ['Owner'], ...over });
+
+const paths = (response) => response.results.map((hit) => hit.locator.path);
+const rejects = (promise, code, reason) =>
+  assert.rejects(promise, (error) => {
+    assert.ok(isLatentError(error), String(error));
+    assert.deepEqual([error.code, error.reason], [code, reason]);
+    return true;
+  });
+const fakeApp = (api) => ({ plugins: { plugins: { latent: { api } } }, workspace: { on: () => ({}), offref: () => {} } });
+
+test('a caller finds the fake with getAPI and whenReady, and searches it', async () => {
+  const { api, v1 } = fake();
+  const app = fakeApp(api);
+  assert.equal(getAPI(app, 1), v1);
+  assert.equal(await whenReady(app, 1), v1);
+  assert.equal(v1.apiVersion, '1.0.0');
+  assert.ok(['search', 'related', 'read-section', 'events', 'link'].every((feature) => v1.supports(feature)));
+  assert.ok(!v1.supports('links'));
+
+  const response = await v1.search('lakehouse advantages');
+  assertPlain(response);
+  assert.equal(response.mode, 'hybrid');
+  assert.equal(response.partial, false);
+  assert.deepEqual(response.results[0], {
+    locator: { path: LAKE, headings: ['Lakehouse', 'Advantages'], lines: [6, 6] },
+    title: 'Lakehouse',
+    link: 'Notes/Lakehouse#Advantages',
+    snippet: 'One copy of the data.',
+    score: 1,
+  });
+});
+
+test('ranking: the share of the query words, then path and line; deterministic', async () => {
+  const { v1 } = fake();
+  const response = await v1.search('compaction lakehouse');
+  assert.deepEqual(
+    response.results.map((hit) => [hit.link, hit.score]),
+    [
+      ['Notes/Lakehouse#Operations', 1],
+      ['Notes/Lakehouse#Lakehouse', 0.5],
+      ['Notes/Lakehouse#Advantages', 0.5],
+      ['Notes/Other', 0.5],
+    ],
+  );
+  assert.deepEqual(await v1.search('compaction lakehouse'), response);
+  assert.deepEqual((await v1.search('compaction lakehouse', { limit: 1 })).results, response.results.slice(0, 1));
+  const byNote = await v1.search('compaction lakehouse', { level: 'note' });
+  assert.deepEqual(byNote.results.map((hit) => [hit.locator, hit.score, hit.link]), [
+    [{ path: LAKE }, 1, 'Notes/Lakehouse'],
+    [{ path: OTHER }, 0.5, 'Notes/Other'],
+  ]);
+  assert.deepEqual((await v1.search('quux')).results, []);
+});
+
+test('filters, and a property that is not returnable', async () => {
+  const { v1 } = fake();
+  assert.deepEqual(paths(await v1.search('lakehouse', { where: { tag: 'x' } })), [OTHER]);
+  await rejects(v1.search('lakehouse', { where: { property: 'salary', op: 'exists' } }), 'invalid-argument');
+  assert.deepEqual((await v1.search('lakehouse', { where: { property: 'owner', op: 'exists' } })).results, []);
+});
+
+test('modes with and without search by meaning', async () => {
+  const withMeaning = fake().v1;
+  for (const mode of ['hybrid', 'semantic', 'keyword']) assert.equal((await withMeaning.search('lakehouse', { mode })).mode, mode);
+  const without = fake({ semantic: false }).v1;
+  assert.equal(without.status().semantic, false);
+  assert.equal((await without.search('lakehouse')).mode, 'keyword');
+  assert.equal((await without.search('lakehouse', { mode: 'keyword' })).mode, 'keyword');
+  await rejects(without.search('lakehouse', { mode: 'semantic' }), 'not-ready', 'model-missing');
+  await rejects(without.related({ text: 'lakehouse' }), 'not-ready', 'model-missing');
+  await rejects(without.related({ path: LAKE }), 'not-ready', 'no-vectors');
+  await rejects(without.related({ locator: { path: LAKE, headings: ['Lakehouse'] } }), 'not-ready', 'no-vectors');
+  await rejects(without.related({ path: SECRET }), 'excluded');
+});
+
+test('related: a note, a section and a text; never the target itself', async () => {
+  const { v1 } = fake();
+  const toNote = await v1.related({ path: LAKE });
+  assert.deepEqual([paths(toNote), toNote.mode], [[OTHER], 'semantic']);
+  assert.deepEqual(paths(await v1.related({ path: LAKE }, { level: 'section' })), [OTHER]);
+  const section = { path: LAKE, headings: ['Lakehouse', 'Advantages'] };
+  const toSection = await v1.related({ locator: section }, { level: 'section' });
+  assert.ok(toSection.results.length > 0);
+  assert.ok(!toSection.results.some((hit) => hit.link === 'Notes/Lakehouse#Advantages'));
+  assert.ok(!paths(await v1.related({ locator: section })).includes(LAKE));
+  assert.deepEqual(paths(await v1.related({ text: 'compaction' })), [LAKE]);
+  assertPlain(toNote);
+  await rejects(v1.related({ path: 'Notes/Missing.md' }), 'not-found');
+  await rejects(v1.related({ locator: { path: LAKE, headings: ['Nope'] } }), 'not-found');
+  await rejects(v1.related({ path: SECRET }), 'excluded');
+});
+
+test('readSection: a heading with everything under it, by heading texts and ordinals', async () => {
+  const { v1 } = createFakeLatent({
+    notes: { 'a.md': '---\nk: 1\n---\nIntro.\n\n# A\n\nfirst\n\n## B\n\nb\n\n# A\n\nsecond\n', 'empty.md': '' },
+  });
+  const read = await v1.readSection({ path: 'a.md', headings: ['A'] });
+  assertPlain(read);
+  assert.deepEqual(read, {
+    locator: { path: 'a.md', headings: ['A'], lines: [5, 11] },
+    link: 'a#A',
+    text: '# A\n\nfirst\n\n## B\n\nb',
+    stale: false,
+  });
+  const second = await v1.readSection({ path: 'a.md', headings: ['A'], headingOrdinals: [2] });
+  assert.deepEqual([second.text, second.locator.headingOrdinals], ['# A\n\nsecond', [2]]);
+  assert.equal((await v1.readSection({ path: 'a.md', headings: [] })).text, 'Intro.');
+  const whole = await v1.readSection({ path: 'a.md' });
+  assert.deepEqual([whole.locator, whole.link], [{ path: 'a.md', lines: [3, 15] }, 'a']);
+  assert.ok(whole.text.startsWith('Intro.') && whole.text.endsWith('second'));
+  // The caller's lines: the section's own (as a hit has them) or its whole extent are current.
+  const stale = async (lines) => (await v1.readSection({ path: 'a.md', headings: ['A'], lines })).stale;
+  assert.deepEqual([await stale([7, 7]), await stale([5, 11]), await stale([1, 2])], [false, false, true]);
+  const cut = await v1.readSection({ path: 'a.md', headings: ['A'] }, { maxChars: 12 });
+  assert.deepEqual([cut.text, cut.truncated], ['# A\n\nfirst', true]);
+  assert.equal((await v1.readSection({ path: 'a.md', headings: ['A'] }, { maxChars: 2 })).text, '# ');
+  await rejects(v1.readSection({ path: 'a.md', headings: ['Nope'] }), 'not-found');
+  await rejects(v1.readSection({ path: 'missing.md' }), 'not-found');
+  await rejects(v1.readSection({ path: 'a.txt' }), 'not-found');
+  await rejects(v1.readSection({ path: 'empty.md', headings: [] }), 'not-found');
+});
+
+test('an excluded note is never returned, read or named', async () => {
+  const { v1, control } = fake({ excluded: [SECRET] });
+  const heard = [];
+  v1.onIndexChange((change) => heard.push(change));
+  assert.deepEqual((await v1.search('zebrafinch')).results, []);
+  assert.deepEqual((await v1.search('zebrafinch', { where: { folder: 'Private' } })).results, []);
+  await rejects(v1.readSection({ path: SECRET }), 'excluded');
+  control.setNote(SECRET, 'new text');
+  control.setNote(SECRET, null);
+  assert.deepEqual(heard, []);
+  assert.deepEqual(v1.status().counts, { notes: 2, sections: 4 });
+});
+
+test('the status: counts of what a search can return, and what the caller sets', () => {
+  const { v1, control } = fake({ status: { updatedAt: '2026-12-08T00:00:00Z' } });
+  assert.deepEqual(v1.status(), { state: 'ready', counts: { notes: 2, sections: 4 }, semantic: true, updatedAt: '2026-12-08T00:00:00Z' });
+  const heard = [];
+  const stop = v1.onStatusChange((status) => heard.push(status));
+  control.setStatus({ state: 'indexing', progress: { done: 1, total: 2 } });
+  assert.equal(heard.length, 1);
+  assertPlain(heard[0]);
+  assert.deepEqual(heard[0].progress, { done: 1, total: 2 });
+  heard[0].counts.notes = 99;
+  assert.equal(v1.status().counts.notes, 2);
+  control.setStatus({ state: 'ready', progress: undefined });
+  assertPlain(v1.status());
+  stop();
+  control.setStatus({ state: 'error' });
+  assert.equal(heard.length, 2);
+});
+
+test('partial while the status is not ready', async () => {
+  const { v1, control } = fake();
+  control.setStatus({ state: 'indexing' });
+  assert.equal((await v1.search('lakehouse')).partial, true);
+  assert.equal((await v1.related({ path: LAKE })).partial, true);
+});
+
+test('setNote adds, changes and removes, and names the path to index listeners', async () => {
+  const { v1, control } = fake();
+  const heard = [];
+  const stop = v1.onIndexChange((change) => heard.push(change));
+  control.setNote('Notes/New.md', { markdown: 'quokka', modified: '2026-12-01T00:00:00Z' });
+  assert.deepEqual(paths(await v1.search('quokka', { where: { modified: { after: '2026-11-01' } } })), ['Notes/New.md']);
+  control.setNote('Notes/New.md', 'wombat');
+  assert.deepEqual((await v1.search('quokka')).results, []);
+  assert.deepEqual((await v1.search('wombat', { where: { modified: { after: '2026-11-01' } } })).results, []);
+  control.setNote('Notes/New.md', null);
+  control.setNote('Notes/Never.md', null);
+  control.setNote('image.png', 'x');
+  assert.deepEqual(heard, Array(3).fill({ paths: ['Notes/New.md'] }));
+  assert.equal(v1.status().counts.notes, 2);
+  stop();
+  control.setNote(OTHER, 'x');
+  assert.equal(heard.length, 3);
+});
+
+test('failNext fails one call, whichever comes next', async () => {
+  const { v1, control } = fake();
+  control.failNext('backend-failed');
+  await rejects(v1.search('lakehouse'), 'backend-failed');
+  assert.ok((await v1.search('lakehouse')).results.length > 0);
+  control.failNext('not-ready', 'loading');
+  await rejects(v1.readSection({ path: LAKE }), 'not-ready', 'loading');
+  control.failNext('internal');
+  await rejects(v1.related({ path: LAKE }), 'internal');
+});
+
+test('an aborted signal', async () => {
+  const { v1 } = fake();
+  const signal = AbortSignal.abort();
+  await rejects(v1.search('lakehouse', { signal }), 'aborted');
+  await rejects(v1.related({ path: LAKE }, { signal }), 'aborted');
+  await rejects(v1.readSection({ path: LAKE }, { signal }), 'aborted');
+});
+
+test('a throwing listener does not stop the next', () => {
+  const { v1, control } = fake();
+  const heard = [];
+  const boom = () => {
+    throw new Error('boom');
+  };
+  v1.onStatusChange(boom);
+  v1.onStatusChange(() => heard.push('status'));
+  v1.onIndexChange(boom);
+  v1.onIndexChange(() => heard.push('index'));
+  control.setStatus({ state: 'ready' });
+  control.setNote(OTHER, 'x');
+  assert.deepEqual(heard, ['status', 'index']);
+});
+
+test('unload: every call rejects, the status is starting and no listener is called', async () => {
+  const { api, v1, control } = fake();
+  const heard = [];
+  v1.onStatusChange((status) => heard.push(status));
+  v1.onIndexChange((change) => heard.push(change));
+  control.unload();
+  await rejects(v1.search('lakehouse'), 'not-ready', 'unloaded');
+  await rejects(v1.related({ path: LAKE }), 'not-ready', 'unloaded');
+  await rejects(v1.readSection({ path: LAKE }), 'not-ready', 'unloaded');
+  assert.deepEqual(v1.status(), { state: 'starting', counts: { notes: 0, sections: 0 }, semantic: false });
+  v1.onStatusChange((status) => heard.push(status))();
+  control.setStatus({ state: 'ready' });
+  control.setNote(OTHER, 'text');
+  assert.deepEqual(heard, []);
+  assert.deepEqual(api.versions, [1]);
+});
+
+test('a changed answer does not change the next', async () => {
+  const { v1 } = fake();
+  const first = await v1.search('lakehouse advantages');
+  const copy = structuredClone(first);
+  first.results[0].locator.headings.push('x');
+  first.results[0].locator.lines[0] = 99;
+  first.results.length = 0;
+  assert.deepEqual(await v1.search('lakehouse advantages'), copy);
+});
