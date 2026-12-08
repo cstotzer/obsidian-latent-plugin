@@ -139,6 +139,11 @@ function parseFrontMatterAliases(frontmatter) {
   return aliases.length > 0 ? aliases : null;
 }
 
+// A heading as Obsidian writes it into a link: the characters a link cannot hold become spaces.
+function stripHeadingForLink(heading) {
+  return heading.replace(/([:#|^\\\r\n]|%%|\[\[|\]\])/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 // A DOM element as Obsidian extends it, as far as the code under test uses it: `createDiv`,
 // `createEl`, `setText`, `before`, `toggle`. `texts()` is everything written into it.
 function fakeElement(tag = 'div', options = {}) {
@@ -180,4 +185,4 @@ class SuggestModal extends Modal {
 }
 SuggestModal.opened = [];
 
-module.exports = { SuggestModal, fakeElement, parseFrontMatterAliases, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+module.exports = { stripHeadingForLink, SuggestModal, fakeElement, parseFrontMatterAliases, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };

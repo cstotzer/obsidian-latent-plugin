@@ -11,6 +11,9 @@
 // that does not reads for keywords only, and composes, embeds and saves nothing. One that does first
 // puts the notes the keyword index lacks into it, then embeds. A removal goes to both.
 //
+// What changed is announced to `subscribeChanges` (public-api design D7): the paths of notes put,
+// removed or moved in either index, once per run, batch of removals and moves, and intermediate save.
+//
 // Logging (source `vault-index`): counts and failure kinds at info and warn; a note's path only at
 // debug and only while the note is in scope; never note text or embedded text. Syncs log at debug.
 
@@ -201,7 +204,7 @@ class BuildFailure extends Error {
   }
 }
 
-type IndexEvents = { status: IndexStatus };
+type IndexEvents = { status: IndexStatus; changed: readonly string[] };
 
 export class VaultIndex {
   private current: IndexStatus;
@@ -212,6 +215,8 @@ export class VaultIndex {
   private nextSync: (Deferred & { readonly paths: Set<string>; applied: Applied; embed: boolean }) | null = null;
   /** Stored notes kept although the scope cannot decide them yet (design D12). */
   private readonly kept = new Set<string>();
+  /** Notes put, removed or moved since the last announcement. */
+  private readonly changed = new Set<string>();
   /** The one notice of a run on its own into an empty index was given (until Obsidian restarts). */
   private emptyBuildNoticeShown = false;
   private disposed = false;
@@ -249,6 +254,11 @@ export class VaultIndex {
   /** Calls `listener` with every new status; the result removes it. */
   subscribe(listener: (status: IndexStatus) => void): () => void {
     return this.events.subscribe('status', listener);
+  }
+
+  /** Calls `listener` with the paths of changed notes, sorted; the result removes it. */
+  subscribeChanges(listener: (paths: readonly string[]) => void): () => void {
+    return this.events.subscribe('changed', listener);
   }
 
   isBuilding(): boolean {
@@ -455,6 +465,7 @@ export class VaultIndex {
       else {
         // The title is part of every embedded text and keyword document: a new file name is read again.
         const sameName = fileName(oldPath) === fileName(path);
+        if (this.searchable(oldPath)) this.changed.add(oldPath).add(path);
         keywords.move(oldPath, path, sameName);
         if (store.moveNote(oldPath, path, sameName)) {
           this.kept.delete(oldPath);
@@ -482,6 +493,7 @@ export class VaultIndex {
       // A new or renamed note may be missing now, also when nothing reads it (paused).
       this.set(this.countNotIndexed());
     }
+    this.announceChanges();
     return { reads, removed, moved };
   }
 
@@ -494,12 +506,26 @@ export class VaultIndex {
     return this.deps.store.hasNote(path) || this.deps.keywords.stampOf(path) !== null;
   }
 
+  /** Whether a search can return the note: also a keyword copy that is out of date. */
+  private searchable(path: string): boolean {
+    return this.deps.store.hasNote(path) || this.deps.keywords.has(path);
+  }
+
+  /** Tells the listeners what changed since the last time, if anything. */
+  private announceChanges(): void {
+    if (this.disposed || this.changed.size === 0) return;
+    const paths = [...this.changed].sort();
+    this.changed.clear();
+    this.events.emit('changed', paths);
+  }
+
   private keep(path: string): void {
     if (this.holds(path)) this.kept.add(path);
   }
 
   /** Takes a note out of the index and the keyword index; true when the index had it. */
   private dropNote(path: string): boolean {
+    if (this.searchable(path)) this.changed.add(path);
     this.deps.keywords.remove(path);
     return this.deps.store.removeNote(path);
   }
@@ -587,6 +613,7 @@ export class VaultIndex {
         removed = this.removeNotInScope();
       }
       this.loadPass = false;
+      this.announceChanges();
       if (removed > 0) await this.save();
       const ready = await deps.model.isReady();
       if (this.disposed) return;
@@ -630,8 +657,10 @@ export class VaultIndex {
   private async runDelete(earlier: readonly Promise<unknown>[]): Promise<void> {
     this.loadStarted = true;
     await Promise.all(earlier);
+    const stored = this.deps.store.paths();
     const result = await this.deps.store.destroy();
     this.kept.clear();
+    for (const path of stored) if (!this.deps.store.hasNote(path)) this.changed.add(path);
     if (this.disposed) return;
     this.set({
       state: 'idle',
@@ -642,6 +671,7 @@ export class VaultIndex {
       error: undefined,
       ...this.countNotIndexed(),
     });
+    this.announceChanges();
     // A failed delete is warned about by the store.
     if (result.ok) this.deps.log.info('Index deleted on this device');
   }
@@ -781,6 +811,7 @@ export class VaultIndex {
   private putKeywords(path: string, { note, sections }: SplitNote): boolean {
     if (this.deps.reader.stamp(path) === null || !this.deps.scope.decide(path).inScope) return false;
     this.deps.keywords.put(note, sections);
+    this.changed.add(path);
     return true;
   }
 
@@ -1045,6 +1076,7 @@ export class VaultIndex {
       this.readAgain(run, note.path);
     } else {
       this.deps.store.putNote(note.path, note.sections, note.vectors, note.stamp);
+      this.changed.add(note.path);
       run.notes++;
       run.sections += note.sections.length;
       run.reused += note.reused;
@@ -1052,6 +1084,7 @@ export class VaultIndex {
       if (now - run.lastSave >= SAVE_INTERVAL_MS) {
         run.lastSave = now;
         run.saves.add(this.save());
+        this.announceChanges();
       }
     }
     run.done++;
@@ -1148,6 +1181,7 @@ export class VaultIndex {
       });
       this.settle(run, run.embed ? 'ready' : stored, summary);
     }
+    this.announceChanges();
     return { outcome };
   }
 
@@ -1169,6 +1203,7 @@ export class VaultIndex {
     this.deps.log.error('Index build failed', { code, reason: run.reason }, failure.reason);
     await this.finishSaves(run);
     this.settle(run, 'error', this.summary(run, 'failed'), { code, message: errorMessage(code) });
+    this.announceChanges();
     return { outcome: 'failed' };
   }
 
@@ -1185,6 +1220,7 @@ export class VaultIndex {
     }
     if (removed > 0) log.info('Notes removed after a scope change', { removed, cause: change.cause });
     this.set({ ...this.countNotIndexed(), ...(removed > 0 ? { updatedAt: date().toISOString() } : {}) });
+    this.announceChanges();
     if (removed > 0) void this.save();
   }
 }

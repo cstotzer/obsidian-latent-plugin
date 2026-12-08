@@ -5,6 +5,7 @@ function fakeVaultNotes(notes = []) {
     notes,
     factsCalls: 0,
     markdownPaths: () => vault.notes.filter((note) => note.path.toLowerCase().endsWith('.md')).map((note) => note.path),
+    exists: (path) => vault.notes.some((note) => note.path === path),
     facts(path) {
       vault.factsCalls++;
       const note = vault.notes.find((candidate) => candidate.path === path);

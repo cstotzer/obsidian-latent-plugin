@@ -108,6 +108,10 @@ export class KeywordIndex implements KeywordSink {
     this.started = this.deps.now();
   }
 
+  has(path: string): boolean {
+    return this.notes.has(path);
+  }
+
   stampOf(path: string): NoteStamp | null {
     const held = this.notes.get(path);
     if (!held || held.properties !== signature(this.deps.indexedProperties())) return null;

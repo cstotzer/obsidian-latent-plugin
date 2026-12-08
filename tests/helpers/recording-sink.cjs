@@ -9,6 +9,7 @@ function recordingSink() {
     moves: [],
     reconciles: 0,
     onPut: null,
+    has: (path) => held.has(path),
     stampOf: (path) => held.get(path)?.stamp ?? null,
     put(note, sections) {
       held.set(note.path, { stamp: note.stamp, sections });

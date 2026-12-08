@@ -12,6 +12,10 @@ export class ObsidianVaultNotes implements VaultNotes {
     return this.app.vault.getMarkdownFiles().map((file) => file.path);
   }
 
+  exists(path: string): boolean {
+    return this.app.vault.getAbstractFileByPath(path) instanceof TFile;
+  }
+
   facts(path: string): NoteFacts | null {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return null;

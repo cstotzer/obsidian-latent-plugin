@@ -9,4 +9,6 @@ export interface VaultNotes {
   markdownPaths(): string[];
   /** The facts of one note, or null while its metadata is not read yet (or the path is no note). */
   facts(path: string): NoteFacts | null;
+  /** Whether there is a file at the path now. */
+  exists(path: string): boolean;
 }
