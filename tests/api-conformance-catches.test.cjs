@@ -148,3 +148,57 @@ test('missing control that is not listed fails and says what to list', async () 
   assert.match(failures.events, /^events \/ needs: .*setNote.*; list 'set-note' in unsupported$/);
   assert.match(failures.unload, /^unload \/ needs: .*unload.*; list 'unload' in unsupported$/);
 });
+
+// The other groups, each against one broken promise.
+
+test('another major version fails surface', () => failsOnly(() => ({ apiVersion: '2.0.0' }), 'surface', /^surface \/ apiVersion: .*2\.0\.0/));
+
+test('an extra status field fails status', () =>
+  failsOnly((v1) => ({ status: () => ({ ...v1.status(), vectors: 3 }) }), 'status', /^status \/ keys: .*vectors/));
+
+test('a section read that says it is stale fails the round trip', () =>
+  failsOnly(
+    (v1) => ({ readSection: async (locator, options) => ({ ...(await v1.readSection(locator, options)), stale: true }) }),
+    'round trip',
+    /^round trip \/ stale[^:]*: .*true/,
+  ));
+
+test('a related note that is the target fails related', () =>
+  failsOnly(
+    (v1) => ({
+      async related(target, options) {
+        const response = await v1.related(target, options);
+        if (!target.path || (options?.level ?? 'note') !== 'note') return response;
+        const itself = { locator: { path: target.path }, title: 'Lakehouse', link: 'Notes/Lakehouse', snippet: '', score: 0.001 };
+        return { ...response, results: [...response.results, itself] };
+      },
+    }),
+    'related',
+    /^related \/ related to a note \(note\): .*Lakehouse\.md/,
+  ));
+
+test('an ignored tag filter fails filters', () =>
+  failsOnly(
+    (v1) => ({ search: (query, options) => v1.search(query, options?.where?.tag ? { ...options, where: undefined } : options) }),
+    'filters',
+    /^filters \/ tag: also returned/,
+  ));
+
+test('a limit that is cut instead of refused fails errors', () =>
+  failsOnly(
+    (v1) => ({ search: (query, options) => v1.search(query, options?.limit === 101 ? { ...options, limit: 100 } : options) }),
+    'errors',
+    /^errors \/ limit 101: expected a rejection/,
+  ));
+
+test('a change nobody hears of fails events', () =>
+  failsOnly(() => ({ onIndexChange: () => () => {} }), 'events', /^events \/ a changed note: /));
+
+test('an unload that changes nothing fails unload', async () => {
+  const { failures } = await collect((fixture) => {
+    const made = backend()(fixture);
+    return { ...made, control: { ...made.control, unload: () => {} } };
+  });
+  assert.deepEqual(Object.keys(failures), ['unload']);
+  assert.match(failures.unload, /^unload \/ search: expected a rejection/);
+});
