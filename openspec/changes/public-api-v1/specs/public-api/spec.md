@@ -45,7 +45,7 @@ When Latent is disabled or reloaded, it SHALL remove `api` from its instance. A 
 - **THEN** the call rejects with `not-ready`, reason `unloaded`, the old listener is not called, and `getAPI(app, 1)` returns the new object
 
 ### Requirement: Search answers through the API as in core
-`v1.search(query, options)` SHALL answer as Latent's own search does, with the same options, defaults and limits (`limit` 10 by default, at most 100; `level` `section`; `mode` `hybrid`; filters with `where`; `signal`), in an envelope `{ results, partial, mode }`. The API SHALL add no rule of its own to what is valid.
+`v1.search(query, options)` SHALL answer as Latent's own search does, with the same options, defaults and limits (`limit` 10 by default, at most 100; `level` `section`; `mode` `hybrid`; filters with `where`; `signal`), in an envelope `{ results, partial, mode }`. Each hit SHALL be `{ locator, title, link, snippet, score }`, and each locator `{ path, headings?, headingOrdinals?, lines? }`. The API SHALL add no rule of its own to what is valid.
 
 #### Scenario: The same hits as the search modal
 - **GIVEN** an index of the dev vault
@@ -110,7 +110,7 @@ When the last heading's text appears more than once in the note, the link SHALL 
 - **THEN** the heading part of its `link` has no `#` or `|` of the heading, and the link opens that section
 
 ### Requirement: The status says what works on this device
-`v1.status()` SHALL return `{ state, progress?, counts, updatedAt?, error?, semantic }`. `state` SHALL be `starting` until calls answer, `indexing` while a run runs (with `progress` in notes), `error` after a failed load or run, else `ready`. `semantic` SHALL be true only when a search by meaning can run now. `counts` SHALL be the notes and sections a search can return on this device.
+`v1.status()` SHALL return `{ state, progress?, counts, updatedAt?, error?, semantic }`. `state` SHALL be `starting` before Latent has started and while it loads its saved index (calls may answer by keyword then), `indexing` during a run, `error` after a failed load or run, else `ready`. `progress` SHALL be `{ done, total }` in notes; `counts` `{ notes, sections }` that search can return here; `error` `{ code, message }`. `semantic` SHALL be true only when a search by meaning can run now.
 
 #### Scenario: Before the layout is ready
 - **WHEN** a plugin calls `v1.status()` while Latent is still starting
@@ -187,12 +187,22 @@ A listener that throws SHALL NOT stop other listeners, the index, or the call th
 - **THEN** the second listener is called, the index goes on, and the log has one warn line from `public-api` with the error kind and no message text
 
 ### Requirement: Excluded notes never reach a caller
-No result, section, link or event SHALL name or come from a note that is excluded or not yet decided by the index scope. An event's paths SHALL be checked against the scope again right before the listener is called; a path out of scope SHALL be left out, also for a removal.
+No result, section, link or event SHALL name or come from a note that is excluded or not yet decided by the index scope. An event's paths SHALL be checked against the scope again right before the listener is called; a path out of scope SHALL be left out, also for a removal. A path no longer in the vault SHALL be decided by the path rules and Obsidian's excluded files only, as tag and property rules cannot read a note that is gone.
 
 #### Scenario: A folder is excluded
 - **GIVEN** a listener is subscribed and the exclude rule `folder: Latent DE` is saved
 - **WHEN** the index removes those notes
 - **THEN** no event names a path under `Latent DE/`, and no search or related call returns one
+
+#### Scenario: A note is deleted while a tag rule is saved
+- **GIVEN** a listener is subscribed, the exclude rule `tag: privat` is saved, and the indexed note `Notes/a.md` does not have that tag
+- **WHEN** `Notes/a.md` is deleted
+- **THEN** the listener is called with `paths` holding `Notes/a.md`
+
+#### Scenario: A note a new tag rule excludes stays hidden
+- **GIVEN** a listener is subscribed and the indexed note `Notes/c.md` has the tag `privat`
+- **WHEN** the exclude rule `tag: privat` is saved and the index removes `Notes/c.md`
+- **THEN** no event names `Notes/c.md`
 
 #### Scenario: Reading an excluded note
 - **GIVEN** `Latent DE/Datenqualität.md` is excluded

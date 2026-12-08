@@ -1,6 +1,6 @@
 # 0010. The public API grows by version namespace
 
-- Status: Proposed
+- Status: Accepted (2026-12-08, Christoph at public-api-v1 gate P: "go UPDATE-1, all accepted", 19:46:58Z)
 - Date: 2026-12-08
 - Capabilities: public-api, mcp-endpoint, query-view (and every capability whose results the API returns: retrieval, vault-index, index-scope)
 

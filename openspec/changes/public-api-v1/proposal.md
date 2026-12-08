@@ -13,9 +13,9 @@ This change is **L9a** of roadmap row L9, split at the BRIEF (pick 1): the fake 
 - **The contract in `obsidian-latent`** (`packages/obsidian-latent/`, still private, published at L12): the `LatentV1` interface and every type it uses, with TSDoc, and three helpers: `getAPI(app, 1)`, `whenReady(app, 1, { timeoutMs })` and `isLatentError(e)`. The helpers type `app` structurally, so the package needs no `obsidian` dependency; the undocumented `app.plugins` is read in one place inside the package.
 - **`api.v1` in the plugin** (`src/api/`): maps core's `SearchService`, `RelatedService`, `SectionReader` and `VaultIndex` status field by field to the contract; core validates the options, the API adds no rules of its own. The plugin sets `api = { versions: [1], v1 }` on its instance once the services exist, fires the workspace event `latent:api-ready`, and removes the object in `onunload`.
 - **A `link` on every hit and every read section**: Obsidian's link text for the note, from `fileToLinktext` with the vault root as source (the shortest name unique in the whole vault), plus `#` and the section's heading cleaned with `stripHeadingForLink` (the heading path when the last heading's text repeats in the note); a note-level hit and the preamble link to the note. Through a new core port with an Obsidian adapter.
-- **Two events**: `onStatusChange` (at most once a second while indexing) and `onIndexChange({ paths })` (batched per run, sync and removal batch; in-scope paths only), each returning an unsubscribe function. They need a new "notes changed" event from `VaultIndex` in core.
+- **Two events**: `onStatusChange` (at most once a second while indexing) and `onIndexChange({ paths })` (batched per run, sync and removal batch; in-scope paths only), each returning an unsubscribe function. They need a new "notes changed" event from `VaultIndex` in core, and `IndexScope.decideGone` so that a deleted note, or the old path of a renamed one, is still reported when a tag or property rule is saved (decided by path rules and Obsidian's "Excluded files" only).
 - **The API report**: `@microsoft/api-extractor` 7.60.2 writes `packages/obsidian-latent/etc/obsidian-latent.api.md`; `npm run api:check` fails on any difference (CI already calls it), `npm run api:report` updates it on purpose.
-- **The layer rule for the package** (ADR 0001 amendment, Proposed): only `src/api/` imports `packages/obsidian-latent/`, with lint, fixture and test lines.
+- **The layer rule for the package** (ADR 0001 amendment, accepted by Christoph on 2026-12-08): only `src/api/` imports `packages/obsidian-latent/`, with lint, fixture and test lines.
 - **Docs**: README "API stability", a consumer guide `docs/api.md`, `docs/architecture.md`, `docs/ci-and-releases.md`, `AGENTS.md`.
 - No new UI: "Search notes" and "Show related notes" stay on core until the query view (L10).
 
@@ -54,14 +54,14 @@ None. `retrieval`'s requirements stay as they are: its hits keep their fields, a
 
 ## Known gaps
 
-- **L-4** (ADR 0001 silent on which layers besides `src/api/` may import `packages/obsidian-latent/`): **fixed** for the package half by the Proposed ADR 0001 amendment with its lint, fixture and test lines (the desktop and embedding halves were fixed earlier). L-4 closes when the amendment is accepted and this change merges.
+- **L-4** (ADR 0001 silent on which layers besides `src/api/` may import `packages/obsidian-latent/`): **fixed** for the package half by the ADR 0001 amendment (accepted by Christoph on 2026-12-08, folded into its decision table) with its lint, fixture and test lines (the desktop and embedding halves were fixed earlier). L-4 closes when this change merges.
 - **L-5** (`@modelcontextprotocol/sdk` half): untouched, stays with L11.
 - No new gap. Findings that belong elsewhere are listed in design.md ("Findings for later changes").
 
 ## Impact
 
 - **New code**: `packages/obsidian-latent/src/` (`v1.ts`, `errors.ts`, `access.ts`, `index.ts`), `packages/obsidian-latent/api-extractor.json`, `tsconfig.api.json` and `etc/obsidian-latent.api.md`; `src/api/` (the v1 object, mapping, errors, events, registration); `src/core/ports/link-text.ts`; `src/adapters/obsidian/link-text.ts`.
-- **Changed code**: `src/core/vault-index/vault-index.ts` (a "notes changed" event), `src/main.ts` (wiring, `api`, `latent:api-ready`, `onunload`), `eslint-rules/folder-boundaries.mjs`, `tests/architecture-rules.test.cjs` and its fixtures, `package.json` (scripts `api:report`, `api:check`; dev dependency `@microsoft/api-extractor` 7.60.2; an `overrides` entry for its `minimatch`, design Q10), `.gitignore`.
+- **Changed code**: `src/core/vault-index/vault-index.ts` (a "notes changed" event), `src/core/index-scope/scope.ts` (`decideGone`), `src/core/ports/vault-notes.ts` and its Obsidian adapter (`exists`), `src/main.ts` (wiring, `api`, `latent:api-ready`, `onunload`), `eslint-rules/folder-boundaries.mjs`, `tests/architecture-rules.test.cjs` and its fixtures, `package.json` (scripts `api:report`, `api:check`; dev dependency `@microsoft/api-extractor` 7.60.2; an `overrides` entry for its `minimatch`, design Q10), `.gitignore`.
 - **Bundle**: grows by the mapping and the package helpers only (no library). api-extractor is a dev dependency and never reaches a bundle.
-- **ADRs**: ADR 0010 "The public API grows by version namespace" (Proposed); an amendment to ADR 0001 (Proposed).
+- **ADRs**: ADR 0010 "The public API grows by version namespace" and an amendment to ADR 0001, both accepted by Christoph on 2026-12-08 at gate P.
 - **Version**: `0.8.1` → `0.9.0` at ARCHIVE; BRAT beta `0.9.0-beta.N` at gate V.
