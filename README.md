@@ -2,7 +2,7 @@
 
 **Semantic search for your notes, with a stable API other plugins can build on.**
 
-Latent keeps a semantic index of your Obsidian vault on your device and offers it to other plugins through a versioned API, to AI agents through an MCP endpoint (desktop), and to you through a simple search view. Status: early development; you can search your notes (see "Searching"), the API, the MCP endpoint and the search view are not there yet.
+Latent keeps a semantic index of your Obsidian vault on your device and offers it to other plugins through a versioned API, to AI agents through an MCP endpoint (desktop), and to you through a simple search view. Status: early development; you can search your notes (see "Searching") and other plugins can use the API (see "API stability"). The MCP endpoint and the search view are not there yet.
 
 Planned for v1:
 
@@ -59,7 +59,15 @@ The dialog says **Keyword search only** when results come from words alone: whil
 
 The command **Latent: Show related notes** (desktop and phone, while a note is open) lists the notes closest in meaning to the open one, whether or not they are linked. Typing narrows the list. It needs an index with vectors on this device, but not the embedding model: with **Index on this device** off, it answers from your last build, and says **Partial** when notes are missing from it or the open note changed since.
 
-Related notes for a free text, which other plugins will get through the API, count only about the first 512 tokens of the text.
+Related notes for a free text, which other plugins get through the API, count only about the first 512 tokens of the text.
+
+## API stability
+
+Other plugins reach Latent through `api.v1`; the guide for them is [docs/api.md](docs/api.md). The plugin's version and the API's version are independent: Latent can go to 2.x while the API stays version 1.
+
+Within a major version the API only grows: new calls, new optional options, new optional result fields, new `supports()` features and new values of open enums. Nothing is renamed, removed or retyped, and no meaning or default changes. A breaking change ships as `api.v2` next to `v1`.
+
+Callers do their part: they ignore fields they do not know, treat an unknown state as not ready and an unknown error code or reason as a failure, and ask `supports()` before using a newer feature.
 
 ## Network use and the embedding model
 

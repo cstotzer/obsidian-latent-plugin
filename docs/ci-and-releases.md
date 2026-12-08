@@ -9,7 +9,7 @@ Runs on every pull request, on pushes to `main`, by hand, and from the release w
 | Job | Runs | What |
 |---|---|---|
 | `repo` | always | Tests and runs `.github/scripts/check-versions.mjs`: `package.json` and `manifest.json` carry the same **stable** version, and `versions.json` maps it to `manifest.json`'s `minAppVersion` |
-| `check` | since the scaffold (`package.json` exists) | `npm ci`, `npm run lint`, `npm run typecheck`, `npm run api:check` (if the script exists), `npm run build:release`, and that `dist/main.js` exists |
+| `check` | since the scaffold (`package.json` exists) | `npm ci`, `npm run lint`, `npm run typecheck`, `npm run api:check`, `npm run build:release`, and that `dist/main.js` exists |
 | `test (ubuntu/windows/macos)` | since the scaffold | `npm ci`, `npm test` on all three desktop systems, none optional |
 | `dependency review` | pull requests | Fails a PR that adds a dependency with a known vulnerability |
 | `result` | always | Passes when every job above passed or was skipped: the one required check, `CI / result` |
@@ -23,7 +23,9 @@ The `scaffold` change has landed, so `check` and `test` run (before it they were
 - `package.json` with the scripts `lint`, `typecheck`, `test` (`node --test tests/`) and `build:release`, and a committed `package-lock.json` (`npm ci` and the npm cache need it).
 - `npm run build:release` writes `dist/main.js`; `styles.css` (optional) and `manifest.json` stay at the repo root.
 - `manifest.json` and `package.json` with the same stable version (for example `0.0.1`), and `versions.json` with that version mapped to `minAppVersion`.
-- Not there yet: `npm run api:check` (api-extractor) and the conformance suite inside `npm test` arrive with `public-api-v1`; until then `check` skips `api:check` (`--if-present`).
+- `npm run api:check` (api-extractor, since `public-api-v1`) builds the declarations of `packages/obsidian-latent` and fails when they differ from the committed report `etc/obsidian-latent.api.md`. The workflow still calls it with `--if-present`. A planned API change updates the report with `npm run api:report`.
+- `package.json` overrides api-extractor's `minimatch` to `^11.0.8` because the version it asks for is vulnerable. Drop the override once api-extractor depends on `minimatch` 11.0.8 or newer.
+- Not there yet: the conformance suite inside `npm test` (a later change).
 
 ## Releases (`.github/workflows/release.yml`)
 
