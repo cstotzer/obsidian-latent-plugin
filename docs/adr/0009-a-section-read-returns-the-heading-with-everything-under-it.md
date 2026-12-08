@@ -1,6 +1,6 @@
 # 0009. A section read returns the heading with everything under it
 
-- Status: Proposed
+- Status: Accepted (2026-12-08, Christoph at related-and-read gate P: "go UPDATE-1, all accepted", 12:33:52Z)
 - Date: 2026-12-08
 - Capabilities: retrieval, public-api, mcp-endpoint, query-view
 
@@ -15,7 +15,7 @@ ADR 0005 says how a section is identified (path, heading texts with ordinals) an
 1. **Extent.** A section read returns the heading line with everything under it, up to the next heading of the same or a higher rank (as many `#` or fewer), or the note's end: the part of the note Obsidian folds under that heading. It is therefore larger than the indexed section whenever the heading has sub-headings, and it exists for a heading with no body of its own. A locator with no heading path returns the whole body; an empty heading path returns the text before the first heading (`not-found` when there is none). Headings are those of Obsidian's metadata cache, so a `#` line inside a code block is not a boundary.
 2. **Text boundary.** The text is the Markdown as written, minus the frontmatter and minus comments (`%%…%%` and `<!--…-->`, the same comments the index removes); embeds, links, code and math stay as written; line endings are `\n`. No properties are returned with the text (a later `fields` option may add returnable ones).
 3. **Lines.** The returned locator carries the current line range of the returned extent (0-based, inclusive, from the heading line to the last non-blank line). A locator's line range counts as unchanged for `stale` when it equals either the extent's lines or the indexed section's own lines, so a locator from `search` and one from `readSection` both work.
-4. **Excluded before not found.** A read of a note that is out of scope or undecided answers `excluded` before the note is read or its headings are looked at, so a caller cannot learn an excluded note's headings from `not-found`. A path that is not a Markdown note answers `not-found`.
+4. **Excluded before not found.** A read of a note that is out of scope or undecided answers `excluded` before the note is read or its headings are looked at, also when no note exists at that path, so a caller cannot learn an excluded note's headings from `not-found`. A path that is not a Markdown note answers `not-found`.
 5. **No guessing.** A heading path that is not in the note answers `not-found`; no other section, and no section found by lines, is returned in its place.
 
 ## Alternatives considered

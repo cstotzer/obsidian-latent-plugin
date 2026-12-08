@@ -20,7 +20,7 @@ The public API (L9), the MCP endpoint (L11: `related`, `read_section`) and the q
 - **Two new error codes**, `not-found` and `excluded`, added to the core error type and its `isSearchError` check (additive; no rename). A `not-ready` error carries an optional `reason`.
 - **A related list:** the command **"Latent: Show related notes"** (desktop and phone) for the active Markdown note opens a list like "Search notes" (title, heading path, snippet; Enter or a click opens the hit at its section; the not-ready and excluded answers shown as text). `readSection` gets no UI in this change (L9, L11); VERIFY checks it through the core service.
 - **Logging**, source `retrieval`: one debug line per `related` call and per `readSection` call (kinds, counts, flags, times), refusals at debug, failures at warn. Never a path, a heading text, the target or query text, a snippet or note text.
-- A **Proposed ADR 0009** "A section read returns the heading with everything under it", because the extent and the text boundary of `readSection` will be published by L9 and L11 and differ from the indexed section of ADR 0005.
+- **ADR 0009** (Accepted at gate P, 2026-12-08) "A section read returns the heading with everything under it", because the extent and the text boundary of `readSection` will be published by L9 and L11 and differ from the indexed section of ADR 0005.
 - Docs: `docs/architecture.md` (the `retrieval` part), `AGENTS.md` (status line, the "Retrieval" pitfall), `README.md` ("Related notes").
 
 ## Capabilities
@@ -56,6 +56,6 @@ None fixed or partly fixed. L-6 and L-7 (UI checks borrow Copilot Agents' dev in
 
 ## Impact
 
-- New: `src/core/retrieval/related.ts` (`RelatedService`), `src/core/retrieval/read-section.ts` (`SectionReader`), `src/core/retrieval/query-embedder.ts` (the model at query time, moved out of `SearchService`), `src/core/retrieval/hits.ts` (turning ranked sections into hits, moved out of `SearchService`), `src/ui/search/related-modal.ts`, `docs/adr/0009-a-section-read-returns-the-heading-with-everything-under-it.md` (Proposed), tests.
+- New: `src/core/retrieval/related.ts` (`RelatedService`), `src/core/retrieval/read-section.ts` (`SectionReader`), `src/core/retrieval/query-embedder.ts` (the model at query time, moved out of `SearchService`), `src/core/retrieval/hits.ts` (turning ranked sections into hits, moved out of `SearchService`), `src/ui/search/related-modal.ts`, `docs/adr/0009-a-section-read-returns-the-heading-with-everything-under-it.md` (Accepted 2026-12-08), tests.
 - Changed: `src/core/retrieval/errors.ts`, `request.ts`, `search.ts` (uses the moved parts; behaviour unchanged), `vector-search.ts` (a section skip), `keyword-index.ts` (a read of a section's held lines), `src/core/vault-index/sections.ts` (the heading tree), `embedded-text.ts` (comment ranges), `src/ui/search/search-modal.ts` (shared hit rendering), `src/main.ts` (wiring, the command `show-related-notes`), `docs/architecture.md`, `AGENTS.md`, `README.md`.
 - No new dependency. Version `0.7.0` → `0.8.0` at ARCHIVE; the BRAT beta `0.8.0-beta.N` is cut from `feat/related-and-read` at gate V.

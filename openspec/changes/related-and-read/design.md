@@ -16,7 +16,7 @@ See proposal.md for why. What exists (`origin/main` at `b5fef6d`, PR 17 `feat: h
 
 ## Goals / Non-Goals
 
-**Goals:** `related` and `readSection` as core services; the codes `not-found` and `excluded`; the command "Show related notes"; their log lines; ADR 0009 (Proposed).
+**Goals:** `related` and `readSection` as core services; the codes `not-found` and `excluded`; the command "Show related notes"; their log lines; ADR 0009 (Accepted 2026-12-08).
 
 **Non-Goals:** `findNote`, the outline, `links` (L8); `api.v1` (L9); the query view (L10); MCP (L11); linked-note options; embedding a note target at query time; idle unload; a priority lane for query embeds; any change to splitting, embedding or search's ranking.
 
@@ -42,9 +42,9 @@ Christoph accepted these on 2026-12-08 in the related-and-read BRIEF thread ("Ch
 
 ## Decisions
 
-Status: decisions marked **accepted pick** carry out the picks above. D1 to D11 answer the brief's open questions Q1 to Q9 and are **Proposed** (PROPOSE's pick) until gate P. ADR 0009 is **Proposed**; only Christoph accepts it.
+Status: decisions marked **accepted pick** carry out the picks above. D1 to D11 answer the brief's open questions Q1 to Q9 and were proposed at PROPOSE; all of them, with the UPDATE-1 wording fixes (D1, D5, D6, D7) and the two points beyond picks 6 and 8 (D5's `partial` for notes missing from the saved index, D6's `<!-- -->` and comment blocks), are accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z. ADR 0009 is Accepted (2026-12-08), on the same answer.
 
-### D1. Services, files and shapes (Q1) — Proposed
+### D1. Services, files and shapes (Q1) — accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
 | File | Holds |
 |---|---|
@@ -73,7 +73,7 @@ interface RelatedOptions { limit?: number; level?: SearchLevel; where?: Filter; 
 interface ReadSectionOptions { maxChars?: number; signal?: AbortSignal }  // maxChars 1..100,000, default 20,000
 interface SectionText { locator: Locator; text: string; stale: boolean; truncated?: true }
 type SearchErrorCode = 'not-ready' | 'invalid-argument' | 'aborted' | 'backend-failed' | 'internal' | 'not-found' | 'excluded';
-type NotReadyReason = 'starting' | 'loading' | 'no-vectors' | 'source-not-indexed' | 'model-missing';
+type NotReadyReason = 'starting' | 'loading' | 'no-vectors' | 'source-not-indexed' | 'model-missing';  // used by related and section reads (a section read: `starting`, `loading`)
 // SearchError gains `reason?: NotReadyReason`, set only with `not-ready`
 ```
 
@@ -82,7 +82,7 @@ type NotReadyReason = 'starting' | 'loading' | 'no-vectors' | 'source-not-indexe
 - **Messages** are fixed and never hold what the caller sent: `not-found` "The note or section was not found.", `excluded` "The note is excluded from Latent's index.", and the existing ones (`not-ready` for related: "The index is not ready for this request.").
 - `SectionText.truncated` is present only when true (the API sketch's shape gains it additively).
 
-### D2. Query vectors (Q2) — accepted pick; details Proposed
+### D2. Query vectors (Q2) — accepted pick; details accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
 - **Note target:** `store.sectionsOf(path)` and `store.vectorsOf(path)`; the mean of all rows, **each row (part) weighted equally**, then divided by its length. Equal weight per part, not per section: a part holds up to `CHAR_BUDGET` characters, so a long section already weighs more by having more parts, which is close to weighting by length without storing lengths (the store holds no text, ADR 0006). A note stored with no rows (empty body) answers `not-ready` with `source-not-indexed`, as a note not stored at all: there is nothing to rank against.
 - **Section target:** the rows whose heading path (texts and ordinals; ordinals default to 1 when `headingOrdinals` is absent) equals the locator's; their mean, renormalized. No such row → `not-found`. The locator's `lines` are not used.
@@ -91,7 +91,7 @@ type NotReadyReason = 'starting' | 'loading' | 'no-vectors' | 'source-not-indexe
 
 Rejected: comparing every source section with every candidate (pick 2: cost grows with sections × sections, and long notes weigh more); weighting parts by line count (lines are hints and say little about text length).
 
-### D3. Ranking and exclusion (Q3) — accepted pick; details Proposed
+### D3. Ranking and exclusion (Q3) — accepted pick; details accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
 - `allow(path)` as search's (`scope.decide(path).inScope` and the compiled filter, cached per call), and for a note target also `path !== source`. `skip(section)` for a section target: the row's path and heading path equal the source's. Both act inside the one `rankVectors` pass before scoring, so `limit` counts only allowed hits and the source never takes a candidate place.
 - Candidates `candidateCount(limit)` (`max(limit × 5, 50)`), as search's vector ranking; at level `note` the ranking is cut only after `bestPerNote`. Scores: `fuse([ranking], level)`, so related scores follow the same rank-only rule as a semantic search (first hit 1, then non-increasing, in (0, 1]).
@@ -102,7 +102,7 @@ Rejected: comparing every source section with every candidate (pick 2: cost grow
 
 As D3. No link graph is read: linked notes are neither hidden nor boosted (a v1.x option).
 
-### D5. Readiness matrix (Q4) — Proposed
+### D5. Readiness matrix (Q4) — accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
 The order of checks: validation → started → (path or section target) scope of the target → existence → index state → stored vectors → (text target) model. So an excluded target always answers `excluded`, whatever the index state.
 
@@ -122,23 +122,23 @@ The order of checks: validation → started → (path or section target) scope o
 | Notes in scope not in the saved index (`status.notIndexed !== 0`, null counts) | `partial: true` | `partial: true` |
 | Aborted | `aborted` | `aborted` |
 
-This lines up with a `semantic` search (hybrid-search D1, D11): `not-ready` when the meaning ranking cannot run, `backend-failed` when the model cannot load, `partial` when the saved index lacks notes in scope. The `partial` rule for `notIndexed` extends pick 6 (which named only a stale source) so that L9 maps one rule for both calls. `existence` comes after the scope so that a missing path under an excluded folder answers `excluded` like an existing one (a path in scope may reveal that it does not exist; that is no private content).
+This lines up with a `semantic` search (hybrid-search D1, D11): `not-ready` when the meaning ranking cannot run, `backend-failed` when the model cannot load, `partial` when the saved index lacks notes in scope. The `partial` rule for `notIndexed` extends pick 6 (which named only a stale source) so that L9 maps one rule for both calls; accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z. `existence` comes after the scope so that a missing path under an excluded folder answers `excluded` like an existing one (a path in scope may reveal that it does not exist; that is no private content). The spec says it in "An excluded target is never used" and "An excluded note is never read" (also when no note exists at that path); `not-found` for a path holds only for a path in scope.
 
-### D6. Section extent and text (Q5) — accepted pick; details Proposed (ADR 0009)
+### D6. Section extent and text (Q5) — accepted pick; details accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z (ADR 0009)
 
 - **Heading tree** (`headingTree(note)` in `sections.ts`, the heading-path builder `ranges` already uses, exported and used by `ranges` so both agree): per heading of `NoteContent.headings` its heading path with ordinals, `level`, `line`, `offset`, and the consistency check of `splitSections` (a `StaleMetadata` throw when the metadata cache does not match the text). The split's output does not change (`CHUNKER_VERSION` stays 1; the existing sections tests stay green).
 - **Find:** the heading whose path (texts and ordinals) equals the locator's. Not there → `not-found`.
 - **Extent:** from the heading's `offset` to the `offset` of the next heading whose `level` is ≤ its level, or the text's end. `headings: []`: from `bodyStart` to the first heading's `offset` (or the end); `not-found` when that range holds only whitespace. No `headings`: from `bodyStart` to the end. A `#` line inside a code block or a callout is not in `headings`, so it is not a boundary (as in the index).
-- **Text:** the extent with comment ranges removed (`Cleanup.comments`: the `%%` pairs, `<!-- -->` and comment blocks that `findCleanup` already finds, kept in their own list next to `removed`; embeds and link brackets are not removed), `\r\n` turned into `\n`, trailing blank lines dropped. Frontmatter is never in an extent (`bodyStart`).
+- **Text:** the extent with comment ranges removed (`Cleanup.comments`: the `%%` pairs, `<!-- -->` and comment blocks that `findCleanup` already finds, kept in their own list next to `removed`; embeds and link brackets are not removed; `<!-- -->` and comment blocks go beyond pick 8's `%%` so that a read and the index agree on what a comment is, accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z), `\r\n` turned into `\n`, trailing blank lines dropped. Frontmatter is never in an extent (`bodyStart`).
 - **Lines:** `[heading line (or the first non-blank line of the preamble or body), last non-blank line of the extent]`, from the text's own line breaks (comments removed from the text do not change the lines, which point into the file).
 - **`maxChars`:** whole lines are kept while the text stays within `maxChars` (counted after `\n` normalisation); when the first line alone is longer, it is cut at `maxChars` (never half a surrogate pair); `truncated: true`. The locator keeps the whole extent's lines.
-- **Metadata out of step** (`StaleMetadata`, the note changed between Obsidian's parse and the read): `not-ready` with the reason `loading`; the next call a moment later finds them in step. A `no-metadata` read is answered the same way.
+- **Metadata out of step** (`StaleMetadata`, the note changed between Obsidian's parse and the read): `not-ready` with the reason `loading`; the next call a moment later finds them in step. A `no-metadata` read is answered the same way. The spec says it in "Related and section reads have stable codes" (reasons `starting` and `loading` for a section read).
 
 Rejected: up to the next heading of any level (pick 7); Obsidian's `resolveSubpath` / `getSectionInfo` in an adapter (they resolve `#A#B` to the **first** matching heading, so ordinals would still need our tree; `getSectionInfo` is for a rendered element; core cannot import `obsidian`, and the metadata cache's headings already come through `NoteReader`); remark/mdast or `markdown-it` (a second parse that could disagree with Obsidian's headings, ADR 0005).
 
-### D7. `stale` (Q6) — accepted pick; details Proposed
+### D7. `stale` (Q6) — accepted pick; details accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
-- **Own lines now:** the current indexed-style section for the heading path, from `splitSections(note)` (null when the heading has no body of its own). **Extent lines now:** D6.
+- **Own lines now:** the current indexed-style section for the heading path, from `splitSections(note)` (null when the heading has no body of its own): the lines the section has as the index splits it, up to the next heading of any level, the words the spec uses in "A section read reports when its lines moved" and "… when it changed since indexing". **Extent lines now:** D6.
 - **Against the locator:** when the locator has `lines`, `stale` when they equal neither the own lines nor the extent lines. A locator from `search` carries own lines, one from `readSection` extent lines; both pass when nothing moved.
 - **Against the keyword index:** `heldLines(path, headings)` → `{ held: false }` when the keyword index does not hold the note (still building after a start, paused before it read the note, or its stamp is outdated by a changed "Indexed properties", in which case the lines are still the last read's and count); else `{ held: true, lines }` with the held own lines for that heading path, or `lines: null` when the note's copy has no such section (the placeholder document of a note with no section is ignored). When held, `stale` also when the held lines and the current own lines differ (one null and the other not counts as different).
 - **Whole-note locator** (no `headings`): only the locator's `lines` against the extent lines.
@@ -147,7 +147,7 @@ Rejected: up to the next heading of any level (pick 7); Obsidian's `resolveSubpa
 
 `KeywordIndex.heldLines` lives in `retrieval`, so `read-section.ts` imports it within the capability; `vault-index` still imports nothing from `retrieval` (hybrid-search D1).
 
-### D8. The related list (Q7) — Proposed
+### D8. The related list (Q7) — accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
 - `RelatedModal extends SuggestModal<SearchHit>` (keyboard navigation and the phone layout come with it). On open it runs `related({ path: activeFile.path }, { limit: 20, signal })` once; the input filters the fetched hits by their title and heading path (case-insensitive substring, no new call); placeholder "Filter related notes"; abort on close.
 - Each hit is shown by `renderHit` (moved out of `SearchModal` and used by both: title, heading path joined with ` › `, snippet) and opened by `openHit`.
@@ -156,11 +156,11 @@ Rejected: up to the next heading of any level (pick 7); Obsidian's `resolveSubpa
 - **Note only:** no section target in this change (the heading at the cursor needs the editor; the default `level` is `note` anyway). The section and text targets are checked through the core service in VERIFY.
 - **After L10** (F18): the list stays as a quick command next to "Search notes"; L10 decides whether both then call the public API.
 
-### D9. Spec (Q8) — Proposed
+### D9. Spec (Q8) — accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
-ADDED in `retrieval` (28 requirements, each under 500 characters as `openspec validate --strict` asks): related — "Related notes are found by meaning", "A related target is compared as a whole", "Related leaves out the source", "Related returns notes by default", "Related filters and hits work as in a search", "Related needs stored vectors, not the model, for a note or section", "Related for free text needs the model", "Related says why it is not ready", "A related target that is not indexed yet", "A related answer missing notes is partial", "A related target that does not exist is not found", "An excluded target is never used", "A related call can be stopped"; section read — "A section is read as it is now", "A section read returns the Markdown without frontmatter and comments", "A section read needs no model", "A long section read is cut and says so", "A section read reports when its lines moved", "A section read reports when it changed since indexing", "A missing section is not found", "An excluded note is never read"; both — "Related and section reads have stable codes", "An invalid related or read request is refused", "The related list opens related notes", "Related calls log counts and times", "Section reads log counts and times", "Related and read refusals log at debug, failures at warn", "Related and section read logs never carry paths or text". MODIFIED: "Excluded or undecided notes are never returned" (now names related hits; both scenarios kept, one added). Search's requirements on codes and logs stay as they are: search never answers `not-found` or `excluded`, and the new calls get their own code and log requirements, so no search scenario changes.
+ADDED in `retrieval` (28 requirements, each under 500 characters as `openspec validate --strict` asks): related — "Related notes are found by meaning", "A related target is compared as a whole", "Related leaves out the source", "Related returns notes by default", "Related filters and hits work as in a search", "Related needs stored vectors, not the model, for a note or section", "Related for free text needs the model", "Related says why it is not ready", "A related target that is not indexed yet", "A related answer missing notes is partial", "A related target that does not exist is not found", "An excluded target is never used", "A related call can be stopped"; section read — "A section is read as it is now", "A section read returns the Markdown without frontmatter and comments", "A section read needs no model", "A long section read is cut and says so", "A section read reports when its lines moved", "A section read reports when it changed since indexing", "A missing section is not found", "An excluded note is never read"; both — "Related and section reads have stable codes", "An invalid related or read request is refused", "The related list opens related notes", "Related calls log counts and times", "Section reads log counts and times", "Related and read refusals log at debug, failures at warn", "Related and section read logs never carry paths or text". MODIFIED: "Excluded or undecided notes are never returned" (now names related hits; both scenarios kept, one added). UPDATE-1 added the scenarios "A missing note under an excluded folder" and "A note Obsidian has not read yet" and sharpened the wording of the stale, excluded and not-found requirements; still 28 ADDED. Search's requirements on codes and logs stay as they are: search never answers `not-found` or `excluded`, and the new calls get their own code and log requirements, so no search scenario changes.
 
-### D10. Log points (pick 11) — accepted pick; texts Proposed
+### D10. Log points (pick 11) — accepted pick; texts accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
 Source `retrieval` (core, the `Log` already wired for search):
 
@@ -177,11 +177,11 @@ Source `retrieval` (core, the `Log` already wired for search):
 
 ### D11. Version and beta (pick 13) — accepted pick
 
-The gate V step cuts the BRAT beta `0.8.0-beta.N` from `feat/related-and-read` (runbook 3a, before any bump) for the phone check; ARCHIVE ticks its task, records ADR 0009's status as Christoph decided it, and bumps `package.json`, `package-lock.json`, `manifest.json` to `0.8.0` and adds `"0.8.0": "1.15.1"` to `versions.json` (the same minimum app version as `0.7.0`) as the last commit before the draft PR. No new `data.json` setting, no migration, no proxy check (no network request).
+The gate V step cuts the BRAT beta `0.8.0-beta.N` from `feat/related-and-read` (runbook 3a, before any bump) for the phone check; ARCHIVE ticks its task (ADR 0009 is already Accepted at gate P; nothing to record) and bumps `package.json`, `package-lock.json`, `manifest.json` to `0.8.0` and adds `"0.8.0": "1.15.1"` to `versions.json` (the same minimum app version as `0.7.0`) as the last commit before the draft PR. No new `data.json` setting, no migration, no proxy check (no network request).
 
-### Q9. ADR 0009 — Proposed
+### Q9. ADR 0009 — accepted by Christoph on 2026-12-08, related-and-read gate P, "go UPDATE-1, all accepted", 12:33:52Z
 
-Drafted: [ADR 0009](../../../docs/adr/0009-a-section-read-returns-the-heading-with-everything-under-it.md) "A section read returns the heading with everything under it" (**Proposed**). Why an ADR and not only design: the extent (D6) differs from ADR 0005's indexed section, the text boundary and "excluded before not found" will be published by L9 (`api.v1`) and L11 (`read_section`) and constrain L8's outline, so they bind three later changes and cannot change within `api.v1`. ADR 0005 says only how a section is identified. If Christoph prefers no ADR, D6 and D7 carry the same decisions and the ADR file is dropped in UPDATE-1.
+Drafted: [ADR 0009](../../../docs/adr/0009-a-section-read-returns-the-heading-with-everything-under-it.md) "A section read returns the heading with everything under it" (**Accepted** 2026-12-08). Why an ADR and not only design: the extent (D6) differs from ADR 0005's indexed section, the text boundary and "excluded before not found" will be published by L9 (`api.v1`) and L11 (`read_section`) and constrain L8's outline, so they bind three later changes and cannot change within `api.v1`. ADR 0005 says only how a section is identified. Christoph kept the ADR and accepted it at gate P (2026-12-08, "go UPDATE-1, all accepted", 12:33:52Z).
 
 ## Libraries
 
@@ -240,7 +240,7 @@ None (`SETTINGS_VERSION` stays 1, no format or chunker change, nothing stored). 
 | Related leaves out the source | same: note target (no hit from the note at level `section`), section target (that section absent, a sibling present) |
 | Related returns notes by default; Related filters and hits work as in a search | same: default `level` `note` and `limit` 10, one hit per note, no heading path or lines; `where` before ranking; a non-returnable property → `invalid-argument`; parts merged; scores in (0, 1] non-increasing; snippet from the section start; hit keys as search's |
 | Related needs stored vectors, not the model, for a note or section; Related for free text needs the model; Related says why it is not ready | same: device off with stored vectors answers with `load` never called; no vectors → `not-ready` `no-vectors`; text without the model → `model-missing`, no download port touched; text loads the model once over two calls and shares the load with search (`QueryEmbedder`); a failing `load` → `backend-failed` |
-| A related target that is not indexed yet; A related answer missing notes is partial; A related target that does not exist is not found | same: stale stamp → `partial: true`; `notIndexed` > 0 → `partial`; not stored → `source-not-indexed`, no `load`/`embed`; unknown heading path → `not-found`; a `.txt` path and a missing path → `not-found` |
+| A related target that is not indexed yet; A related answer missing notes is partial; A related target that does not exist is not found | same: stale stamp → `partial: true`; `notIndexed` > 0 → `partial`; not stored → `source-not-indexed`, no `load`/`embed`; unknown heading path → `not-found`; a `.txt` path and a missing path in scope → `not-found` |
 | An excluded target is never used | same: a rule saved after indexing → `excluded`, the note not read; a `pending` target → `excluded`; a missing path under an excluded folder → `excluded` |
 | Excluded or undecided notes are never returned (MODIFIED) | same: a hit excluded after indexing is not returned and not read; existing search tests unchanged |
 | A section is read as it is now; A section read returns the Markdown without frontmatter and comments; A section read needs no model | `retrieval-read-section.test.cjs` with the fake note reader: extent to the next same-or-higher heading (sub-headings included), a skipped level, the last heading to the end, the preamble, `headings: []` with no preamble → `not-found`, the whole body, a duplicate heading's second occurrence, frontmatter, `%%` inline and block comments and `<!-- -->` absent, embeds and links present, a `#` line in a code block not a boundary, CRLF → `\n`, the returned locator's lines; no embedder or store in its deps |
@@ -248,7 +248,7 @@ None (`SETTINGS_VERSION` stays 1, no format or chunker change, nothing stored). 
 | A section read reports when its lines moved; A section read reports when it changed since indexing | same with a `heldLines` fake: locator lines from search (own) and from a read (extent) both not stale; a line added above → stale with the new lines; keyword-held lines differ → stale; held without the section → stale; not held and no locator lines → false; `retrieval-keyword-index.test.cjs` (`heldLines`: held, not held, placeholder ignored) |
 | A missing section is not found | same: renamed heading → `not-found`, no fallback text; a `.txt` path, a missing file → `not-found` |
 | An excluded note is never read | same: excluded and `pending` → `excluded` for an existing and a non-existing heading, the reader not called; a rule saved during the read → `excluded` |
-| Related and section reads have stable codes; An invalid related or read request is refused; A related call can be stopped | `retrieval-request.test.cjs` (`validateRelated`, `validateReadSection`: two target kinds, empty and 10,001-character text, bad locator fields, `maxChars` 0 and 100,001, `level` default); `retrieval-related.test.cjs` (abort during embed → `aborted`; before `start()` → `not-ready` `starting`); `isSearchError` for the two new codes |
+| Related and section reads have stable codes; An invalid related or read request is refused; A related call can be stopped | `retrieval-read-section.test.cjs` (before `start()` → `not-ready` `starting`; `no-metadata` and `StaleMetadata` → `not-ready` `loading`); `retrieval-request.test.cjs` (`validateRelated`, `validateReadSection`: two target kinds, empty and 10,001-character text, bad locator fields, `maxChars` 0 and 100,001, `level` default); `retrieval-related.test.cjs` (abort during embed → `aborted`; before `start()` → `not-ready` `starting`); `isSearchError` for the two new codes |
 | The related list opens related notes | `related-modal.test.cjs` over the obsidian stub (one call on open, filtering without a second call, the partial line, each not-ready reason, excluded, empty and error texts, `openFile` with `eState.line`, abort on close); `plugin-load.test.cjs` (command `show-related-notes` registered, `checkCallback` false without a Markdown active file) |
 | Related calls log counts and times; Section reads log counts and times; Related and read refusals log at debug, failures at warn; Related and section read logs never carry paths or text | `retrieval-related.test.cjs` and `retrieval-read-section.test.cjs` with the recording log (each D10 line: source, level, text, details; a text target with private words and an excluded read with a private heading → none of them, no path, at debug) |
 | (vault-index, no requirement change) the split is unchanged | existing `vault-index-*` and sections tests green; a new test that `headingTree` gives the heading paths `splitSections` uses, and that `Cleanup.comments` ⊆ `removed` |

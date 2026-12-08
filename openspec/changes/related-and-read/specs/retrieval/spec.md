@@ -100,18 +100,23 @@ A related response SHALL say `partial: true` when its source's stored vectors ar
 - **THEN** it answers with `partial: true`
 
 ### Requirement: A related target that does not exist is not found
-A related call for a path that is not a Markdown note in the vault, or for a section whose heading path is not among the stored sections of its note, SHALL end with `not-found`.
+A related call for a path in scope (not out of scope or undecided) that is not a Markdown note in the vault, or for a section whose heading path is not among the stored sections of its note, SHALL end with `not-found`.
 
 #### Scenario: An unknown heading
 - **WHEN** a related call runs for the section `## Does not exist` of an indexed note
 - **THEN** it ends with the code `not-found`
 
 ### Requirement: An excluded target is never used
-Before anything else of its target is looked at, a related call for a note or section SHALL ask the index scope about the target's note; a note that is out of scope, or whose scope is not decided yet, SHALL end the call with `excluded`, also when its sections are still stored, and SHALL NOT be read nor its vectors used.
+Before anything else of its target is looked at, a related call for a note or section SHALL ask the index scope about the target's note; a note that is out of scope, or whose scope is not decided yet, SHALL end the call with `excluded`, also when its sections are still stored and also when no note exists at that path, and SHALL NOT be read nor its vectors used.
 
 #### Scenario: A note excluded after indexing
 - **GIVEN** `Privat/a.md` is in the index
 - **WHEN** the user saves the exclude rule `folder: Privat` and a related call runs for `Privat/a.md` before the index has removed it
+- **THEN** it ends with the code `excluded`
+
+#### Scenario: A missing note under an excluded folder
+- **GIVEN** the exclude rule `folder: Privat` and no note `Privat/neu.md`
+- **WHEN** a related call runs for `Privat/neu.md`
 - **THEN** it ends with the code `excluded`
 
 ### Requirement: A section is read as it is now
@@ -152,7 +157,7 @@ A section read SHALL accept `maxChars`, a whole number from 1 to 100,000, defaul
 - **THEN** the text has at most 1,000 characters, ends at a line's end, and the result says `truncated: true`
 
 ### Requirement: A section read reports when its lines moved
-A section read SHALL say `stale: true` when the locator it was given has a line range that equals neither the current lines of the section's own text nor those of the returned text.
+A section read SHALL say `stale: true` when the locator it was given has a line range that equals neither the lines the section has as the index splits it, up to the next heading of any level, nor those of the returned text.
 
 #### Scenario: A line added above
 - **GIVEN** a search hit for a section at lines 12 to 20, and a line added above it since
@@ -165,7 +170,7 @@ A section read SHALL say `stale: true` when the locator it was given has a line 
 - **THEN** `stale` is false
 
 ### Requirement: A section read reports when it changed since indexing
-When the keyword index holds the note, a section read SHALL also say `stale: true` when the lines the keyword index holds for the section differ from its current lines, counting a section present on one side only as changed. When the keyword index does not hold the note yet, only the locator's line range SHALL count, and without one `stale` SHALL be false.
+When the keyword index holds the note, a section read SHALL also say `stale: true` when the lines the keyword index holds for the section differ from its current lines as the index splits it, counting a section present on one side only as changed. When the keyword index does not hold the note yet, only the locator's line range SHALL count, and without one `stale` SHALL be false.
 
 #### Scenario: Read while the keyword index has an older copy
 - **GIVEN** the keyword index read a note before a line was added above a section, and has not read it again
@@ -173,7 +178,7 @@ When the keyword index holds the note, a section read SHALL also say `stale: tru
 - **THEN** `stale` is true
 
 ### Requirement: A missing section is not found
-A section read for a heading path that is not in the current note, or an empty heading path in a note with no text before its first heading, SHALL end with `not-found`; no other section SHALL be returned in its place. A section read for a path that is not a Markdown note in the vault SHALL end with `not-found`.
+A section read for a heading path that is not in the current note, or an empty heading path in a note with no text before its first heading, SHALL end with `not-found`; no other section SHALL be returned in its place. A section read for a path in scope (not out of scope or undecided) that is not a Markdown note in the vault SHALL end with `not-found`.
 
 #### Scenario: A renamed heading
 - **GIVEN** a locator for `## Alt`, whose heading was renamed to `## Neu` since
@@ -181,7 +186,7 @@ A section read for a heading path that is not in the current note, or an empty h
 - **THEN** it ends with the code `not-found`
 
 ### Requirement: An excluded note is never read
-A section read SHALL ask the index scope about the note before it reads it and again after; a note that is out of scope, or whose scope is not decided yet, SHALL end the read with `excluded`, never with `not-found` or a text, whether or not the heading path is in the note.
+A section read SHALL ask the index scope about the note before it reads it and again after; a note that is out of scope, or whose scope is not decided yet, SHALL end the read with `excluded`, never with `not-found` or a text, whether or not the heading path is in the note, and also when no note exists at that path.
 
 #### Scenario: Probing an excluded note
 - **GIVEN** the exclude rule `folder: Privat` and a note `Privat/a.md` with the heading `## Gehalt`
@@ -189,12 +194,17 @@ A section read SHALL ask the index scope about the note before it reads it and a
 - **THEN** both end with the code `excluded`, and the note is not read
 
 ### Requirement: Related and section reads have stable codes
-Every refusal and failure of a related call or a section read SHALL carry one of the codes `not-ready`, `invalid-argument`, `aborted`, `backend-failed`, `not-found`, `excluded` or `internal`, and a fixed message that never holds what the caller sent. A section read SHALL be refused with `not-ready` before Latent has started its index after Obsidian's layout is ready.
+Every refusal and failure of a related call or a section read SHALL carry one of the codes `not-ready`, `invalid-argument`, `aborted`, `backend-failed`, `not-found`, `excluded` or `internal`, and a fixed message that never holds what the caller sent. A section read SHALL be refused with `not-ready`, reason `starting`, before Latent has started its index after Obsidian's layout is ready, and reason `loading` while Obsidian has not read the note's headings or they no longer match its text.
 
 #### Scenario: A read right after start
 - **GIVEN** Obsidian's layout is not ready yet
 - **WHEN** a section is read
 - **THEN** it is refused with the code `not-ready`
+
+#### Scenario: A note Obsidian has not read yet
+- **GIVEN** a note whose headings Obsidian has not parsed yet
+- **WHEN** a section of it is read
+- **THEN** it is refused with the code `not-ready` and the reason `loading`
 
 ### Requirement: An invalid related or read request is refused
 A related call or section read SHALL be refused with `invalid-argument` when its target or locator, `limit`, `level`, filter or `maxChars` is not one the requirements allow, including a target with more or less than one kind, and free text that is empty or longer than 10,000 characters.
