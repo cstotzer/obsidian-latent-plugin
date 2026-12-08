@@ -1,6 +1,6 @@
 # 0007. The index follows the vault on its own, per device
 
-- Status: Accepted (Christoph, 2026-12-07, index-sync gate P: "go UPDATE-1, accept all"; proposed at index-sync PROPOSE)
+- Status: Accepted (Christoph, 2026-12-07, index-sync gate P: "go UPDATE-1, accept all"; proposed at index-sync PROPOSE); partly superseded by [ADR 0008](0008-keyword-search-follows-the-vault-on-every-device.md) (decision 2, first sentence)
 - Date: 2026-12-07
 - Capabilities: vault-index, plugin-settings, retrieval, public-api, mcp-endpoint, query-view
 
