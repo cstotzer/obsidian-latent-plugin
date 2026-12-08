@@ -115,7 +115,10 @@ function buildOptions(isProduction = production, workerCode = '') {
     minify: isProduction,
     // Licence notices of bundled code that carries no /*! comment for esbuild to keep.
     banner: {
-      js: '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */',
+      js: [
+        '/*! rotating-file-stream — MIT License — Copyright (c) 2015 Daniele Ricci — https://github.com/iccicci/rotating-file-stream/blob/master/LICENSE */',
+        '/*! minisearch — MIT License — Copyright 2022 Luca Ongaro */',
+      ].join('\n'),
     },
     define: { __LATENT_EMBEDDING_WORKER__: JSON.stringify(workerCode) },
     metafile: true,

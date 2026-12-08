@@ -1,0 +1,356 @@
+// The search service (retrieval spec; hybrid-search design D1, D6, D7, D8, D11, D12), over German and
+// English notes, a real keyword index and vector store, and a fake embedder.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { IDBFactory } = require('fake-indexeddb');
+const { searchSetup } = require('./helpers/search-setup.cjs');
+const { loadSource } = require('./helpers/load-source.cjs');
+
+const { isSearchError } = loadSource('core/retrieval/errors.ts');
+const { SearchService } = loadSource('core/retrieval/search.ts');
+
+test.beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+});
+
+const TICKETS = 'Notes/Tickets.md';
+const DE = 'Latent DE/Datenqualität.md';
+
+const code = (expected) => (error) => {
+  assert.equal(isSearchError(error) && error.code, expected, String(error));
+  return true;
+};
+const many = (count, text = 'zebra') => Object.fromEntries(Array.from({ length: count }, (_, i) => [`N/${String(i).padStart(2, '0')}.md`, `${text} ${i}`]));
+const warns = (run) => run.searchLog.filter((entry) => entry.level === 'warn');
+
+// --- the rankings -----------------------------------------------------------------------------------
+
+test('an exact code is found by keyword and ranks first in the default mode', async () => {
+  const run = await searchSetup();
+  const response = await run.search('DQ-4711');
+  assert.equal(response.mode, 'hybrid');
+  assert.equal(response.results[0].locator.path, TICKETS);
+  assert.match(response.results[0].snippet, /DQ-4711/);
+});
+
+test('a paraphrase is found by meaning', async () => {
+  const run = await searchSetup();
+  const query = 'how do I verify that records are correct';
+  assert.ok((await run.paths(query)).includes(DE));
+  assert.ok((await run.paths(query, { mode: 'semantic' })).slice(0, 1).includes(DE));
+  assert.ok(!(await run.paths(query, { mode: 'keyword' })).includes(DE));
+});
+
+test('a section found by both rankings ranks above one found by one', async () => {
+  const run = await searchSetup({ files: { 'a.md': 'zebra crossing', 'b.md': 'crossing only' } });
+  assert.deepEqual(await run.paths('zebra crossing'), ['a.md', 'b.md']);
+});
+
+test('keyword only never loads the model; semantic only says so', async () => {
+  const run = await searchSetup();
+  assert.equal((await run.search('lakehouse', { mode: 'keyword' })).mode, 'keyword');
+  assert.deepEqual([run.embedder.loads, run.embedder.batches], [0, []]);
+  assert.equal((await run.search('lakehouse', { mode: 'semantic' })).mode, 'semantic');
+});
+
+test('the model is loaded once, by the first search that needs it', async () => {
+  const run = await searchSetup();
+  assert.equal(run.embedder.loads, 0);
+  await run.search('lakehouse');
+  await run.search('warehouse');
+  assert.equal(run.embedder.loads, 1);
+  const lines = run.searchLog.filter((entry) => entry.message === 'Search');
+  assert.deepEqual(lines.map((entry) => entry.details[0].modelLoaded), [true, false]);
+});
+
+// --- without the model ------------------------------------------------------------------------------
+
+test('without the model: keyword results, semantic is not ready, nothing is loaded', async () => {
+  const run = await searchSetup();
+  run.model.change(false);
+  const response = await run.search('DQ-4711');
+  assert.equal(response.mode, 'keyword');
+  assert.equal(response.results[0].locator.path, TICKETS);
+  await assert.rejects(run.search('DQ-4711', { mode: 'semantic' }), code('not-ready'));
+  assert.equal(run.embedder.loads, 0);
+  assert.equal(run.service.keywordOnlyReason(), 'model-missing');
+});
+
+test('an index without vectors, or one still loading, answers by keyword', async () => {
+  const empty = await searchSetup({ build: false });
+  await empty.index.reconcile('load', false);
+  assert.equal((await empty.search('DQ-4711')).mode, 'keyword');
+  assert.equal(empty.service.keywordOnlyReason(), 'no-vectors');
+  await assert.rejects(empty.search('DQ-4711', { mode: 'semantic' }), code('not-ready'));
+
+  const run = await searchSetup();
+  const loading = new SearchService({ ...run.deps, vaultIndex: { status: () => ({ ...run.index.status(), state: 'loading' }) } });
+  loading.start();
+  assert.equal((await loading.search('DQ-4711')).mode, 'keyword');
+  assert.equal(run.embedder.loads, 0);
+});
+
+test('a model that cannot load is tried once; the default search answers by keyword', async () => {
+  const run = await searchSetup();
+  run.embedder.loadError = Object.assign(new Error('no memory for Gehalt'), { name: 'LoadError' });
+  assert.equal((await run.search('lakehouse')).mode, 'keyword');
+  assert.equal((await run.search('lakehouse')).mode, 'keyword');
+  assert.equal(run.embedder.loads, 1);
+  assert.deepEqual(warns(run).map((entry) => [entry.message, entry.details[0]]), [
+    ['Search failed', { code: 'backend-failed', modeAsked: 'hybrid', kind: 'LoadError' }],
+  ]);
+  assert.equal(run.service.keywordOnlyReason(), 'model-failed');
+  await assert.rejects(run.search('lakehouse', { mode: 'semantic' }), code('backend-failed'));
+  assert.equal(run.embedder.loads, 1);
+  run.service.modelChanged();
+  run.embedder.loadError = null;
+  assert.equal((await run.search('lakehouse')).mode, 'hybrid');
+  assert.equal(run.embedder.loads, 2);
+});
+
+test('a query that cannot be embedded: keyword in the default mode, and tried again next time', async () => {
+  const run = await searchSetup();
+  const embed = run.embedder.embed;
+  run.embedder.embed = async () => { throw Object.assign(new Error('crash'), { name: 'Crashed' }); };
+  assert.equal((await run.search('lakehouse')).mode, 'keyword');
+  await assert.rejects(run.search('lakehouse', { mode: 'semantic' }), code('backend-failed'));
+  assert.deepEqual(warns(run).map((entry) => entry.details[0].modeAsked), ['hybrid', 'semantic']);
+  run.embedder.embed = embed;
+  assert.equal((await run.search('lakehouse')).mode, 'hybrid');
+});
+
+// --- hits -------------------------------------------------------------------------------------------
+
+test('a section in three parts is one hit with the lines of the whole section', async () => {
+  const paragraph = (word) => Array.from({ length: 130 }, () => word).join(' ');
+  const files = { 'long.md': `# Lang\n\n${paragraph('zebra')}\n\n${paragraph('lakehouse')}\n\n${paragraph('zebra')}` };
+  const run = await searchSetup({ files });
+  assert.equal(run.store.sectionsOf('long.md').length, 3);
+  const { results } = await run.search('zebra');
+  assert.equal(results.length, 1);
+  assert.deepEqual(results[0].locator, { path: 'long.md', headings: ['Lang'], lines: [2, 6] });
+});
+
+test('a hit carries path, headings, lines, title, snippet and score, and nothing else', async () => {
+  const files = { 'Ordner/Zebra.md': '---\nsalary: 5\n---\nintro zebra\n\n# X\n\nzebra one\n\n# X\n\nzebra two' };
+  const run = await searchSetup({ files });
+  const { results, ...rest } = await run.search('zebra');
+  assert.deepEqual(Object.keys(rest).sort(), ['mode', 'partial']);
+  for (const hit of results) assert.deepEqual(Object.keys(hit).sort(), ['locator', 'score', 'snippet', 'title']);
+  assert.equal(results[0].title, 'Zebra');
+  const locators = results.map((hit) => hit.locator).sort((a, b) => a.lines[0] - b.lines[0]);
+  assert.deepEqual(locators, [
+    { path: 'Ordner/Zebra.md', headings: [], lines: [3, 3] },
+    { path: 'Ordner/Zebra.md', headings: ['X'], lines: [7, 7] },
+    { path: 'Ordner/Zebra.md', headings: ['X'], headingOrdinals: [2], lines: [11, 11] },
+  ]);
+  assert.doesNotMatch(JSON.stringify(results), /salary/);
+});
+
+test('at level note each note is one hit with only its path in the locator', async () => {
+  const files = { 'a.md': '# A\n\nzebra\n\n# B\n\nzebra zebra\n\n# C\n\nzebra', 'b.md': 'zebra' };
+  const run = await searchSetup({ files });
+  const { results } = await run.search('zebra', { level: 'note' });
+  assert.deepEqual(results.map((hit) => hit.locator).sort((a, b) => a.path.localeCompare(b.path)), [{ path: 'a.md' }, { path: 'b.md' }]);
+  for (const hit of results) assert.deepEqual(Object.keys(hit).sort(), ['locator', 'score', 'snippet', 'title']);
+  assert.match(results.find((hit) => hit.locator.path === 'a.md').snippet, /zebra/);
+});
+
+test('level note still fills the limit when a few notes hold most of the best sections', async () => {
+  const big = Array.from({ length: 80 }, (_, i) => `# H${i}\n\nzebra zebra`).join('\n\n');
+  const run = await searchSetup({ files: { 'big.md': big, ...many(5) } });
+  assert.equal((await run.search('zebra', { level: 'note', limit: 6, mode: 'keyword' })).results.length, 6);
+});
+
+test('ten hits by default, scores between 0 and 1 that do not rise', async () => {
+  const run = await searchSetup({ files: many(40) });
+  const { results } = await run.search('zebra');
+  assert.equal(results.length, 10);
+  results.forEach((hit, i) => {
+    assert.ok(hit.score > 0 && hit.score <= 1);
+    if (i > 0) assert.ok(hit.score <= results[i - 1].score);
+  });
+});
+
+// --- filters and scope ------------------------------------------------------------------------------
+
+test('a filter acts before the limit', async () => {
+  const files = many(30);
+  for (const path of Object.keys(files).slice(20, 25)) files[path] = `---\ntags: [project]\n---\n${files[path]}`;
+  const run = await searchSetup({ files });
+  const tagged = Object.keys(files).slice(20, 25);
+  for (const mode of ['hybrid', 'semantic', 'keyword']) {
+    const hits = await run.paths('zebra', { limit: 3, mode, where: { tag: 'project' } });
+    assert.equal(hits.length, 3, mode);
+    assert.ok(hits.every((path) => tagged.includes(path)), mode);
+  }
+});
+
+test('a rule saved after indexing: the note is not returned and not read', async () => {
+  const run = await searchSetup({ files: { 'Privat/a.md': 'zebra', 'b.md': 'zebra' } });
+  // The index has not removed the note yet.
+  run.index.dispose();
+  await run.exclude('folder: Privat');
+  assert.ok(run.store.hasNote('Privat/a.md'));
+  assert.deepEqual(await run.paths('zebra'), ['b.md']);
+  assert.deepEqual(run.reader.reads, ['b.md']);
+});
+
+test('a stored note whose scope is undecided is not returned', async () => {
+  const run = await searchSetup({ files: { 'a.md': 'zebra', 'b.md': 'zebra' }, excludeRules: 'tag: #hr' });
+  run.vault.notes.find((note) => note.path === 'a.md').unread = true;
+  assert.deepEqual(await run.paths('zebra'), ['b.md']);
+  assert.deepEqual(run.reader.reads, ['b.md']);
+});
+
+test('a note that left scope while it was read is not returned', async () => {
+  const run = await searchSetup({ files: { 'Privat/a.md': 'zebra' } });
+  run.index.dispose();
+  const read = run.reader.read;
+  run.reader.read = async (path) => {
+    const result = await read(path);
+    await run.exclude('folder: Privat');
+    return result;
+  };
+  assert.deepEqual(await run.paths('zebra'), []);
+});
+
+test('a note that is gone is left out and the next hit fills its place; one without metadata has no snippet', async () => {
+  const run = await searchSetup({ files: many(5) });
+  run.reader.missing.add('N/00.md');
+  run.reader.noMetadata.add('N/01.md');
+  run.reader.reject.add('N/02.md');
+  const { results } = await run.search('zebra', { limit: 4 });
+  assert.equal(results.length, 4);
+  assert.ok(!results.some((hit) => hit.locator.path === 'N/00.md'));
+  for (const path of ['N/01.md', 'N/02.md']) {
+    const hit = results.find((candidate) => candidate.locator.path === path);
+    assert.deepEqual([hit.snippet, hit.locator.lines], ['', [0, 0]]);
+  }
+});
+
+// --- partial ----------------------------------------------------------------------------------------
+
+test('a complete index answers partial: false', async () => {
+  const run = await searchSetup();
+  assert.equal((await run.search('lakehouse')).partial, false);
+});
+
+test('partial while the keyword index lacks notes, or has not counted yet', async () => {
+  const run = await searchSetup({ build: false });
+  assert.equal(run.index.status().keywordNotIndexed, null);
+  assert.equal((await run.search('lakehouse')).partial, true);
+  run.reader.noMetadata.add(TICKETS);
+  await run.index.reconcile('load', false);
+  assert.equal((await run.search('lakehouse', { mode: 'keyword' })).partial, true);
+});
+
+test('partial when the meaning ranking ran while notes are not in the saved index', async () => {
+  const run = await searchSetup();
+  run.reader.files['neu.md'] = 'lakehouse';
+  run.vault.notes.push({ path: 'neu.md' });
+  await run.index.reconcile('events', false);
+  assert.equal((await run.search('lakehouse')).partial, true);
+  assert.equal((await run.search('lakehouse', { mode: 'keyword' })).partial, false);
+});
+
+// --- not ready, stopping, failing -------------------------------------------------------------------
+
+test('a search before start is not ready', async () => {
+  const run = await searchSetup({ start: false });
+  await assert.rejects(run.search('lakehouse'), code('not-ready'));
+  run.service.start();
+  assert.ok((await run.search('lakehouse')).results.length > 0);
+});
+
+test('an invalid request is refused before anything is read', async () => {
+  const run = await searchSetup();
+  await assert.rejects(run.search('zebra', { where: { property: 'salary', op: 'exists' } }), code('invalid-argument'));
+  await assert.rejects(run.search('  '), code('invalid-argument'));
+  assert.deepEqual([run.reader.reads, run.embedder.loads], [[], 0]);
+});
+
+test('a returnable property filters', async () => {
+  const files = { 'a.md': '---\nstatus: done\n---\nzebra', 'b.md': '---\nstatus: open\n---\nzebra' };
+  const run = await searchSetup({ files });
+  const scope = { decide: (path) => run.scope.decide(path), isReturnable: (name) => name === 'status' };
+  const service = new SearchService({ ...run.deps, scope });
+  service.start();
+  const { results } = await service.search('zebra', { where: { property: 'status', op: 'eq', value: 'done' } });
+  assert.deepEqual(results.map((hit) => hit.locator.path), ['a.md']);
+});
+
+test('a search stopped while the query is embedded ends aborted', async () => {
+  const run = await searchSetup();
+  const controller = new AbortController();
+  const embed = run.embedder.embed;
+  run.embedder.embed = async (texts) => {
+    controller.abort();
+    return embed(texts);
+  };
+  await assert.rejects(run.search('lakehouse', { signal: controller.signal }), code('aborted'));
+  await assert.rejects(run.search('lakehouse', { signal: controller.signal, mode: 'keyword' }), code('aborted'));
+  assert.deepEqual(run.reader.reads, []);
+  assert.deepEqual(warns(run), []);
+  assert.equal(run.searchLog.filter((entry) => entry.message === 'Search refused').length, 2);
+});
+
+test('a search stopped between two snippet reads ends aborted', async () => {
+  const run = await searchSetup({ files: many(3) });
+  const controller = new AbortController();
+  const read = run.reader.read;
+  run.reader.read = async (path) => {
+    controller.abort();
+    return read(path);
+  };
+  await assert.rejects(run.search('zebra', { signal: controller.signal }), code('aborted'));
+  assert.equal(run.reader.reads.length, 1);
+});
+
+test('an unexpected error is internal, logged with its kind only', async () => {
+  const run = await searchSetup();
+  const service = new SearchService({ ...run.deps, vaultIndex: { status: () => { throw new TypeError('secret detail'); } } });
+  service.start();
+  await assert.rejects(service.search('lakehouse'), code('internal'));
+  assert.deepEqual(warns(run).map((entry) => entry.details), [[{ code: 'internal', modeAsked: 'hybrid', kind: 'TypeError' }]]);
+});
+
+// --- the log ----------------------------------------------------------------------------------------
+
+test('one debug line per search, with modes, counts and times', async () => {
+  const run = await searchSetup();
+  await run.search('lakehouse', { where: { folder: 'Notes' }, limit: 5 });
+  assert.equal(run.searchLog.length, 1);
+  const [{ level, message, details }] = run.searchLog;
+  assert.deepEqual([level, message], ['debug', 'Search']);
+  const { ms, keywordHits, vectorHits, fused, returned, ...rest } = details[0];
+  assert.deepEqual(rest, {
+    modeAsked: 'hybrid',
+    mode: 'hybrid',
+    level: 'section',
+    limit: 5,
+    filters: ['folder'],
+    terms: 1,
+    ignoredTerms: 0,
+    dropped: 0,
+    unread: 0,
+    partial: false,
+    modelLoaded: true,
+  });
+  assert.ok(keywordHits > 0 && vectorHits > 0 && fused >= returned && returned > 0);
+  assert.deepEqual(Object.keys(ms), ['keyword', 'embed', 'vector', 'fuse', 'snippets', 'total']);
+});
+
+test('no log line holds the query, a filter value, a snippet or a path, found or failed', async () => {
+  const files = { 'Privat/Gehalt.md': '# Runde\n\nGehaltsverhandlung mit Anneliese' };
+  const run = await searchSetup({ files });
+  await run.search('Gehaltsverhandlung Anneliese', { where: { folder: 'Privat' } });
+  run.embedder.embed = async () => { throw new Error('Gehaltsverhandlung Anneliese'); };
+  await run.search('Gehaltsverhandlung Anneliese', { where: { folder: 'Privat' } });
+  await assert.rejects(run.search('Gehaltsverhandlung Anneliese', { where: { folder: 'Privat' }, mode: 'semantic' }), code('backend-failed'));
+  await assert.rejects(run.search('Gehaltsverhandlung', { where: { property: 'Anneliese', op: 'exists' } }), code('invalid-argument'));
+  await assert.rejects(run.search('Anneliese', { mode: 'Gehaltsverhandlung' }), code('invalid-argument'));
+  assert.ok(run.searchLog.length >= 5);
+  const logged = JSON.stringify([run.searchLog, run.entries.filter((entry) => entry.level !== 'debug')]);
+  assert.doesNotMatch(logged, /Gehalt|Anneliese|Privat|Runde/i);
+});

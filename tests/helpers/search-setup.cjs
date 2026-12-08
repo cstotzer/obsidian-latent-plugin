@@ -1,0 +1,59 @@
+// A SearchService over a real vault index (index-setup.cjs) with a real KeywordIndex. The fake
+// embedder places a text by the concepts it speaks of, so "meaning" can be asserted; it counts
+// `load` and `embed`.
+const { loadSource } = require('./load-source.cjs');
+const { setup } = require('./index-setup.cjs');
+const { recordingLog } = require('./recording-log.cjs');
+const { retrievalFiles } = require('./retrieval-fixtures.cjs');
+
+const { KeywordIndex } = loadSource('core/retrieval/keyword-index.ts');
+const { SearchService } = loadSource('core/retrieval/search.ts');
+const { DEFAULT_MODEL } = loadSource('core/embedding/catalog.ts');
+
+/** One axis per concept; a text on none of them is on the last one. */
+const CONCEPTS = [/fehler|verify|correct|untersucht|zebra/i, /warehouse|lakehouse|platform|plattform/i];
+
+function conceptVector(text) {
+  const vector = new Float32Array(384);
+  CONCEPTS.forEach((concept, axis) => {
+    if (concept.test(text)) vector[axis] = 1;
+  });
+  if (!vector.some(Boolean)) vector[CONCEPTS.length] = 1;
+  const length = Math.hypot(...vector);
+  return vector.map((value) => value / length);
+}
+
+async function searchSetup({ files = retrievalFiles(), build = true, start = true, ...options } = {}) {
+  const keywordLog = recordingLog();
+  const keywords = new KeywordIndex({ log: keywordLog.log, now: () => 0, indexedProperties: () => new Set(['summary']) });
+  const run = setup({ files, keywords, ...options });
+  run.embedder.embed = async (texts) => {
+    run.embedder.batches.push(texts);
+    return { vectors: texts.map(conceptVector), tokens: texts.map(() => 10), ms: 1 };
+  };
+  if (build) await run.index.build();
+  run.embedder.loads = 0;
+  run.embedder.batches.length = 0;
+  run.reader.reads.length = 0;
+  const { log, entries } = recordingLog();
+  let ms = 0;
+  const deps = {
+    keywords,
+    store: run.store,
+    vaultIndex: run.index,
+    scope: run.scope,
+    vault: run.vault,
+    reader: run.reader,
+    embedder: run.embedder,
+    entry: DEFAULT_MODEL,
+    now: () => (ms += 1),
+    log,
+  };
+  const service = new SearchService(deps);
+  if (start) service.start();
+  const search = (query, searchOptions) => service.search(query, searchOptions);
+  const paths = async (query, searchOptions) => (await search(query, searchOptions)).results.map((hit) => hit.locator.path);
+  return { ...run, service, deps, search, paths, searchLog: entries, keywords };
+}
+
+module.exports = { searchSetup, conceptVector };

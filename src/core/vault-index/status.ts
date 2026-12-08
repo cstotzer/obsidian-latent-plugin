@@ -4,7 +4,16 @@ export type IndexState = 'idle' | 'loading' | 'indexing' | 'ready' | 'error';
 export type IndexErrorCode = 'model-load-failed' | 'embedding-failed' | 'internal' | 'load-failed';
 
 /** Why a run started: `user` is "Build index"; `events` is a sync of changed notes. */
-export type RunReason = 'user' | 'load' | 'model-ready' | 'device-on' | 'resume' | 'scope-change' | 'interval' | 'events';
+export type RunReason =
+  | 'user'
+  | 'load'
+  | 'model-ready'
+  | 'device-on'
+  | 'device-off'
+  | 'resume'
+  | 'scope-change'
+  | 'interval'
+  | 'events';
 /** `reconcile` walks every note; `sync` only the notes that changed (index-sync design D2). */
 export type RunKind = 'reconcile' | 'sync';
 
@@ -46,6 +55,8 @@ export interface IndexStatus {
   readonly counts: { readonly notes: number; readonly sections: number };
   /** Notes in scope that the index lacks; null until first counted. */
   readonly notIndexed: number | null;
+  /** Notes in scope that the keyword index lacks; null until first counted after a start. */
+  readonly keywordNotIndexed: number | null;
   /** ISO time of the last change of the index's contents. */
   readonly updatedAt?: string;
   readonly error?: { readonly code: IndexErrorCode; readonly message: string };

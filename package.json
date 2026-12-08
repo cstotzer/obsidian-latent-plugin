@@ -1,6 +1,6 @@
 {
   "name": "latent-plugin",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "Latent: a semantic index of the vault with a stable API for other plugins",
   "main": "main.js",
@@ -39,6 +39,7 @@
     "@huggingface/transformers": "4.3.2",
     "@noble/hashes": "2.4.0",
     "idb": "8.0.4",
+    "minisearch": "7.2.0",
     "picomatch": "4.0.7",
     "rotating-file-stream": "3.2.10"
   }

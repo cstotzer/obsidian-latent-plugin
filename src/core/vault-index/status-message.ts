@@ -14,10 +14,11 @@ export const DELETE_INDEX_CONFIRMATION = {
   confirmText: 'Delete',
 } as const;
 
-const MODEL_MISSING_SENTENCE = 'Semantic search is not available on this device until the embedding model is downloaded or imported.';
+const MODEL_MISSING_SENTENCE =
+  'Semantic search is not available on this device until the embedding model is downloaded or imported. Keyword search works.';
 const UNSAVED_SENTENCE = 'The latest changes are not saved on this device yet.';
 const PAUSED_SENTENCE = 'Paused until Obsidian restarts.';
-const DEVICE_OFF_SENTENCE = 'Not kept up to date on this device.';
+const DEVICE_OFF_SENTENCE = 'Semantic search is not kept up to date on this device; keyword search is.';
 
 const ERROR_MESSAGES: Record<IndexErrorCode, string> = {
   'model-load-failed': 'The embedding model could not be loaded. The log has the details.',

@@ -1,9 +1,10 @@
 // IndexSync (index-sync design D3, D6 to D8, D12; ADR 0007): keeps the index following the vault. Each
 // note waits 2 s after its last event (a map of deadlines and one timer, so a storm of 1,000 files
 // is one batch); a due batch is applied at once (removals and moves) and what has to be read is
-// synced. It also starts a reconcile on its own: after the load, when the model becomes ready, after
-// a scope change and every 30 minutes, whenever indexing is allowed. A failed run starts nothing.
-// "Allowed" means "Index on this device" is on, indexing is not paused and the model is there.
+// synced. It also starts a reconcile on its own: after the load, when the model becomes ready, when
+// "Index on this device" is switched, after a scope change and every 30 minutes. A failed run starts
+// nothing. Notes are read while indexing is not paused, for the keyword index on every device
+// (ADR 0008); a run embeds only while "Index on this device" is on and the model is there too.
 //
 // Logging (source `vault-index`): counts only; never a note path or note text.
 
@@ -73,7 +74,7 @@ export class IndexSync {
     }
     this.publish();
     this.updateInterval();
-    if (on) this.startOnItsOwn('device-on');
+    this.startOnItsOwn(on ? 'device-on' : 'device-off');
   }
 
   isPaused(): boolean {
@@ -129,8 +130,13 @@ export class IndexSync {
     this.renames.clear();
   }
 
-  /** Whether a run may start on its own. */
-  private allowed(): boolean {
+  /** Whether a run may start on its own and read notes. */
+  private readAllowed(): boolean {
+    return !this.paused;
+  }
+
+  /** Whether such a run may embed. */
+  private embedAllowed(): boolean {
     return this.deviceIndexing() && !this.paused && !this.deps.vaultIndex.status().modelMissing;
   }
 
@@ -140,14 +146,13 @@ export class IndexSync {
   }
 
   private startOnItsOwn(reason: RunReason): void {
-    if (this.disposed || !this.loaded || !this.allowed()) return;
-    void this.deps.vaultIndex.reconcile(reason);
+    if (this.disposed || !this.loaded || !this.readAllowed()) return;
+    void this.deps.vaultIndex.reconcile(reason, this.embedAllowed());
   }
 
   private onStatus(status: IndexStatus): void {
     if (status.modelMissing === this.modelMissing) return;
     this.modelMissing = status.modelMissing;
-    this.updateInterval();
     if (!status.modelMissing) this.startOnItsOwn('model-ready');
   }
 
@@ -170,7 +175,7 @@ export class IndexSync {
 
   /** The reconcile timer runs only while a run may start on its own. */
   private updateInterval(): void {
-    if (this.disposed || !this.loaded || !this.allowed()) this.clearInterval();
+    if (this.disposed || !this.loaded || !this.readAllowed()) this.clearInterval();
     else if (this.intervalTimer === null) this.armInterval();
   }
 
@@ -264,6 +269,6 @@ export class IndexSync {
     if (this.disposed) return;
     log.debug('Index sync due', { notes: paths.length, reads: applied.reads.length });
     // Not allowed to read now: nothing is queued, the next reconcile finds them by their stamps.
-    if (applied.reads.length > 0 && this.allowed()) await vaultIndex.sync(applied.reads, applied);
+    if (applied.reads.length > 0 && this.readAllowed()) await vaultIndex.sync(applied.reads, applied, this.embedAllowed());
   }
 }

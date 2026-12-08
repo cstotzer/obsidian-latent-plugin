@@ -12,7 +12,7 @@ const run = (over) => ({
   skipped: { pending: 0, noMetadata: 0, missing: 0 }, failed: 0, cut: 0, ms: 1, sectionsPerSecond: 0, ...over,
 });
 const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date('2026-12-07T11:42:00Z'));
-const MISSING = 'Semantic search is not available on this device until the embedding model is downloaded or imported.';
+const MISSING = 'Semantic search is not available on this device until the embedding model is downloaded or imported. Keyword search works.';
 const UNSAVED = 'The latest changes are not saved on this device yet.';
 
 test('bytes: whole KB below 1 MB, one decimal from 1 MB, decimal units', () => {
@@ -56,7 +56,7 @@ test('the finished notice gives what the index holds and the unchanged notes, ne
 
 const running = (reason) => ({ kind: 'reconcile', reason, notice: false });
 const PAUSED = 'Paused until Obsidian restarts.';
-const OFF = 'Not kept up to date on this device.';
+const OFF = 'Semantic search is not kept up to date on this device; keyword search is.';
 
 test('a run on its own is an update, a build by hand a build', () => {
   const during = { ...base, state: 'indexing', progress: { done: 3, total: 12 } };

@@ -198,7 +198,7 @@ test('renamed out of scope and into scope', async () => {
 
 // --- undecided notes (design D12) -------------------------------------------------------------------
 
-test('a note undecided at load is decided when the metadata resolves, without a read', async () => {
+test('a note undecided at load is decided when the metadata resolves; it is read for keywords only', async () => {
   const device = disk();
   const files = { 'a.md': 'a', 'b.md': 'b' };
   const first = await started({ files: { ...files }, device });
@@ -217,7 +217,7 @@ test('a note undecided at load is decided when the metadata resolves, without a 
   run.reader.resolve();
   await run.advance();
   assert.deepEqual(run.store.paths(), ['a.md']);
-  assert.deepEqual(run.reader.reads, []);
+  assert.deepEqual([run.reader.reads, run.embedder.batches], [['a.md'], []]);
 });
 
 test('dispose clears every timer and listener', async () => {
@@ -232,12 +232,13 @@ test('dispose clears every timer and listener', async () => {
 // --- automatic starts (spec: "The index starts on its own when it can") ----------------------------
 
 const reasons = (run) => run.all('Index build started').map((entry) => entry.details[0].reason);
+const embeds = (run) => run.all('Index build started').map((entry) => [entry.details[0].reason, entry.details[0].embed]);
 
 test('a reconcile waits 30 minutes', () => {
   assert.equal(RECONCILE_INTERVAL_MS, 1_800_000);
 });
 
-test('start with an unchanged index: one reconcile, no read, no model load', async () => {
+test('start with an unchanged index: one reconcile reads each note once for keywords, no model load', async () => {
   const device = disk();
   const files = notes(5);
   const first = await started({ files: { ...files }, device });
@@ -246,12 +247,12 @@ test('start with an unchanged index: one reconcile, no read, no model load', asy
   await run.sync.start();
   await settle();
   assert.deepEqual(reasons(run), ['load']);
-  assert.deepEqual([run.reader.reads, run.embedder.loads, run.embedder.batches], [[], 0, []]);
+  assert.deepEqual([run.reader.reads.sort(), run.embedder.loads, run.embedder.batches], [Object.keys(files), 0, []]);
   assert.equal(run.line('Index build started').level, 'info');
   assert.equal(run.line('Index build finished').level, 'debug');
 });
 
-test('model missing at start: the index is loaded, no run, no notice', async () => {
+test('model missing at start: the index is loaded, a keyword reconcile runs, no notice, the timer is armed', async () => {
   const device = disk();
   const files = notes(3);
   const first = await started({ files: { ...files }, device });
@@ -260,9 +261,10 @@ test('model missing at start: the index is loaded, no run, no notice', async () 
   await run.sync.start();
   await settle();
   assert.equal(run.store.counts().notes, 3);
-  assert.deepEqual(reasons(run), []);
+  assert.deepEqual(embeds(run), [['load', false]]);
+  assert.deepEqual([run.keywords.paths().length, run.embedder.loads], [3, 0]);
   assert.equal(run.statuses.some((status) => status.running?.notice), false);
-  assert.equal(run.timers.pendingCount, 0, 'no reconcile timer without the model');
+  assert.equal(run.timers.pendingCount, 1);
 });
 
 test('the model downloaded later starts one reconcile', async () => {
@@ -272,7 +274,7 @@ test('the model downloaded later starts one reconcile', async () => {
   run.entries.length = 0;
   run.model.change(true);
   await settle();
-  assert.deepEqual(reasons(run), ['model-ready']);
+  assert.deepEqual(embeds(run), [['model-ready', true]]);
   assert.equal(run.store.counts().notes, 3);
 });
 
@@ -306,7 +308,7 @@ test('a scope change during a build cancels it and starts a reconcile', async ()
 
 // --- the reconcile (spec: "A reconcile catches what events missed") --------------------------------
 
-test('a change made while closed is read at start, and nothing else', async () => {
+test('a change made while closed: start reads every note once and embeds only that one', async () => {
   const device = disk();
   const files = notes(3);
   const first = await started({ files: { ...files }, device });
@@ -315,7 +317,9 @@ test('a change made while closed is read at start, and nothing else', async () =
   const run = syncSetup({ files, device });
   await run.sync.start();
   await settle();
-  assert.deepEqual(run.reader.reads, ['N/01.md']);
+  assert.deepEqual([...run.reader.reads].sort(), Object.keys(files));
+  assert.equal(run.embedder.texts().length, 1);
+  assert.match(run.embedder.texts()[0], /Von der Synchronisierung/);
 });
 
 test('a missed event is caught at the next tick, and ticks repeat', async () => {
@@ -342,12 +346,30 @@ test('the timer is logged when set and cleared, and cleared on dispose', async (
   assert.equal(run.events.listenerCount(), 0);
 });
 
-test('without the model the timer is cleared, and armed again when it is back', async () => {
+test('the 30-minute reconcile also runs without the model, embedding nothing', async () => {
   const run = await started({ files: notes(1) });
   run.model.change(false);
-  assert.equal(run.timers.pendingCount, 0);
-  run.model.change(true);
   assert.equal(run.timers.pendingCount, 1);
+  await run.advance(RECONCILE_INTERVAL_MS);
+  assert.deepEqual(embeds(run), [['interval', false]]);
+  assert.equal(run.timers.pendingCount, 1);
+});
+
+test('the 30-minute reconcile runs with the device off, stops while paused and at unload', async () => {
+  const run = await started({ files: notes(1) });
+  run.sync.setDeviceIndexing(false);
+  await settle();
+  run.entries.length = 0;
+  await run.advance(RECONCILE_INTERVAL_MS);
+  assert.deepEqual(embeds(run), [['interval', false]]);
+  run.sync.setDeviceIndexing(true);
+  await settle();
+  run.sync.pause();
+  assert.equal(run.timers.pendingCount, 0);
+  run.sync.resume();
+  assert.equal(run.timers.pendingCount, 1);
+  run.sync.dispose();
+  assert.equal(run.timers.pendingCount, 0);
 });
 
 // --- failed runs (spec: "A failed automatic run is not retried at once") ---------------------------
@@ -409,21 +431,24 @@ test('a move into an excluded folder with indexing off removes it', async () => 
   run.sync.setDeviceIndexing(false);
   run.rename('Notes/a.md', 'Privat/a.md');
   await run.advance();
-  assert.deepEqual(run.store.paths(), []);
+  assert.deepEqual([run.store.paths(), run.keywords.paths()], [[], []]);
   assert.deepEqual(run.reader.reads, []);
 });
 
 // --- "Index on this device" (spec: "Indexing on this device can be switched off") ------------------
 
-test('on a phone the default is off: nothing starts and an edit is not synced', async () => {
+test('on a phone the default is off: nothing is embedded, notes and edits reach the keyword index', async () => {
   const run = syncSetup({ files: notes(2), mobileApp: true });
   await run.sync.start();
   await settle();
   assert.equal(run.sync.deviceIndexing(), false);
   assert.equal(run.index.status().deviceOff, true);
+  assert.deepEqual(embeds(run), [['load', false]]);
+  run.reader.reads.length = 0;
   run.edit('N/00.md', 'Ein anderer Satz.');
   await run.advance();
-  assert.deepEqual([reasons(run), run.reader.reads, run.timers.pendingCount], [[], [], 0]);
+  assert.deepEqual([run.reader.reads, run.embedder.loads, run.store.paths()], [['N/00.md'], 0, []]);
+  assert.equal(run.timers.pendingCount, 1);
 });
 
 test('on the desktop the default is on, and a stored value wins over the default', async () => {
@@ -434,18 +459,21 @@ test('on the desktop the default is on, and a stored value wins over the default
   assert.equal(untouched.toggle.stored, null, 'only the user sets it');
 });
 
-test('off on the desktop: no sync, the index kept, a build by hand works, still off after a restart', async () => {
+test('off on the desktop: edits reach keywords only, the index kept, a build by hand works, still off after a restart', async () => {
   const run = await started({ files: notes(2) });
   run.sync.setDeviceIndexing(false);
+  await settle();
   assert.equal(run.toggle.stored, false);
   assert.equal(run.index.status().deviceOff, true);
-  assert.equal(run.timers.pendingCount, 0);
+  assert.deepEqual(embeds(run), [['device-off', false]]);
+  assert.equal(run.line('Index build started').level, 'info');
+  assert.deepEqual(run.reader.reads, [], 'the keyword index is current');
   run.edit('N/00.md', 'Ein anderer Satz.');
   await run.advance();
-  assert.deepEqual(run.reader.reads, []);
+  assert.deepEqual([run.reader.reads, run.embedder.batches], [['N/00.md'], []]);
   assert.equal(run.store.counts().notes, 2);
   await run.index.build();
-  assert.deepEqual(run.reader.reads, ['N/00.md']);
+  assert.equal(run.embedder.texts().length, 1);
   const again = run.makeSync();
   assert.equal(again.deviceIndexing(), false);
 });
@@ -454,9 +482,10 @@ test('switched on a reconcile starts', async () => {
   const run = syncSetup({ files: notes(2), mobileApp: true });
   await run.sync.start();
   await settle();
+  run.entries.length = 0;
   run.sync.setDeviceIndexing(true);
   await settle();
-  assert.deepEqual(reasons(run), ['device-on']);
+  assert.deepEqual(embeds(run), [['device-on', true]]);
   assert.equal(run.index.status().deviceOff, false);
   assert.equal(run.store.counts().notes, 2);
   assert.equal(run.timers.pendingCount, 1);
@@ -566,4 +595,46 @@ test('at debug no line holds an excluded path, note text or a property name', as
   await run.advance();
   assert.ok(run.entries.some((e) => e.message === 'Index sync'));
   assert.doesNotMatch(JSON.stringify(run.entries), /Privat|Geheimtext|gehalt|Notes\/a/);
+});
+
+// --- keyword-only runs (hybrid-search design D4, D5, D12) -------------------------------------------
+
+test('a switch to on while a keyword reconcile runs queues a reconcile that embeds', async () => {
+  const run = syncSetup({ files: notes(3), mobileApp: true });
+  await run.sync.start();
+  run.sync.setDeviceIndexing(true);
+  await settle();
+  assert.deepEqual(embeds(run), [['load', false], ['device-on', true]]);
+  assert.equal(run.store.counts().notes, 3);
+});
+
+test('nothing is read while paused, and the status says a new note is not in the keyword index', async () => {
+  const run = await started({ files: notes(1) });
+  run.sync.pause();
+  run.create('neu.md', 'neu');
+  await run.advance();
+  await run.advance(RECONCILE_INTERVAL_MS);
+  assert.deepEqual(run.reader.reads, []);
+  assert.equal(run.index.status().keywordNotIndexed, 1);
+});
+
+test('the end of a reconcile: debug when only keywords changed, info when the saved index did', async () => {
+  const device = disk();
+  const files = notes(3);
+  const first = await started({ files: { ...files }, device });
+  first.index.dispose();
+  const run = syncSetup({ files, device });
+  await run.sync.start();
+  await settle();
+  assert.equal(run.keywords.puts.length, 3);
+  assert.equal(run.line('Index build finished').level, 'debug');
+  run.drop('N/00.md');
+  run.entries.length = 0;
+  await run.advance(RECONCILE_INTERVAL_MS);
+  assert.equal(run.line('Index build finished').level, 'info');
+  run.put('N/01.md', 'Ein ganz anderer Satz.');
+  run.entries.length = 0;
+  await run.advance(RECONCILE_INTERVAL_MS);
+  assert.equal(run.line('Index build finished').level, 'info');
+  assert.doesNotMatch(JSON.stringify(run.entries.filter((e) => e.level !== 'debug')), /N\//);
 });

@@ -27,7 +27,7 @@ export const vaultIndexGroup: SettingsGroup = {
     return [
       {
         name: 'Index on this device',
-        desc: 'Keeps the index up to date on its own on this device. Off on phones by default. Build index works either way.',
+        desc: 'Embeds new and changed notes on its own on this device. Off on phones by default. Keyword search follows the vault either way, and Build index works either way.',
         render: (setting) => {
           setting.addToggle((toggle) => {
             toggle.setValue(index.deviceIndexing()).onChange((on) => {

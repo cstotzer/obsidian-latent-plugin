@@ -319,11 +319,11 @@ test('a sync logs one debug line with counts and nothing at info', async () => {
   assert.deepEqual(details, { notes: 1, read: 1, sections: 1, reused: 2, removed: 0, moved: 0, failed: 0 });
 });
 
-test('a refused run on its own is a debug line only', async () => {
-  const { index, entries, line } = setup({ files: notes(2), ready: false });
-  assert.deepEqual(await index.reconcile('load'), { outcome: 'refused', reason: 'model-missing' });
-  assert.deepEqual(line('Automatic index run refused', 'debug').details, [{ reason: 'load', refusal: 'model-missing' }]);
-  assert.deepEqual(entries.filter((e) => e.level === 'info'), []);
+test('a run on its own without the model reads for keywords and embeds nothing', async () => {
+  const { index, embedder, reader, line } = setup({ files: notes(2), ready: false });
+  assert.deepEqual(await index.reconcile('load'), { outcome: 'finished' });
+  assert.deepEqual([reader.reads.length, embedder.loads, embedder.batches], [2, 0, []]);
+  assert.equal(line('Index build started').details[0].embed, false);
 });
 
 // --- removals and moves at once (design D4, D5) ---------------------------------------------------

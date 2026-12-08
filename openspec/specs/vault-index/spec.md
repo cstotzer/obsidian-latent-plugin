@@ -140,12 +140,12 @@ The index SHALL be built when the user selects "Build index" in the "Index" sett
 #### Scenario: Nothing at load
 - **GIVEN** "Index on this device" is off
 - **WHEN** Latent loads
-- **THEN** no note is read and nothing is embedded until the user starts a build
+- **THEN** the notes in scope are read for the keyword index only, and nothing is embedded until the user starts a build
 
 #### Scenario: Build from the command on a phone
 - **GIVEN** the model is downloaded on a phone and "Index on this device" is off
 - **WHEN** the user runs "Build the index"
-- **THEN** every note in scope is indexed as on desktop, and afterwards nothing is indexed on its own
+- **THEN** every note in scope is indexed as on desktop, and afterwards nothing is embedded on its own
 
 #### Scenario: Build twice
 - **GIVEN** a build by hand is running
@@ -158,7 +158,7 @@ The index SHALL be built when the user selects "Build index" in the "Index" sett
 - **THEN** no second run starts, and the running one shows its progress in a notice from then on
 
 ### Requirement: A build needs the downloaded model
-When the embedding model is not completely stored on the device, a build SHALL NOT start. Latent SHALL say that the model must first be downloaded or imported in the "Embedding model" group, and SHALL NOT download anything. The saved index SHALL be kept unchanged. A run that would start on its own SHALL NOT start either, and SHALL say nothing beyond the status line's "model missing" sentence.
+When the embedding model is not completely stored on the device, a build SHALL NOT start. Latent SHALL say that the model must first be downloaded or imported in the "Embedding model" group, and SHALL NOT download anything. The saved index SHALL be kept unchanged. A run that starts on its own SHALL embed nothing and SHALL only keep the keyword index current, and SHALL say nothing beyond the status line's "model missing" sentence.
 
 #### Scenario: Model missing
 - **GIVEN** the embedding model is not downloaded
@@ -168,7 +168,7 @@ When the embedding model is not completely stored on the device, a build SHALL N
 #### Scenario: Model missing at start
 - **GIVEN** "Index on this device" is on, an index is saved and the model is not on the device
 - **WHEN** Latent loads
-- **THEN** the index is loaded, no run starts, no notice opens, and the status line says semantic search is not available until the model is downloaded or imported
+- **THEN** the index is loaded, the notes in scope are read for the keyword index only, nothing is embedded, no notice opens, and the status line says semantic search is not available until the model is downloaded or imported
 
 ### Requirement: A build can be cancelled
 The user SHALL be able to cancel a running build with "Cancel" in the "Index" group; it SHALL stop after the batch in flight. Notes whose sections were all embedded SHALL stay in the index and be saved on the device; a note with only some sections embedded SHALL NOT be stored, and its version saved before, if any, SHALL stay as it was. A run that started on its own SHALL be cancelled the same way; the next event, 30-minute reconcile or user action SHALL start one again.
@@ -333,10 +333,10 @@ When the saved index was split with another chunker version (how notes are split
 - **THEN** every note in scope is read again, only the sections of notes that have a `summary` property are embedded again, and the other sections keep their vectors
 
 ### Requirement: An unchanged note is not read again
-A build SHALL decide the scope of every note first (ADR 0004). A note in scope whose modification time and size are the ones stored with it SHALL NOT be read or embedded again and SHALL be counted as unchanged, unless the chunker version or "Indexed properties" changed since it was stored.
+A build SHALL decide the scope of every note first (ADR 0004). A note in scope whose modification time and size are the ones stored with it SHALL NOT be read or embedded again and SHALL be counted as unchanged, unless the chunker version or "Indexed properties" changed since it was stored, or the keyword index lacks the note or holds an older stamp for it (after a start, once).
 
 #### Scenario: A second build
-- **GIVEN** the index was just built and no note changed
+- **GIVEN** the index was just built in this session and no note changed
 - **WHEN** the user builds the index again
 - **THEN** no note is read, nothing is embedded, and the build's result counts every stored note in scope as unchanged
 
@@ -354,7 +354,7 @@ When a stored note in scope has another modification time or size than stored, a
 - **THEN** exactly that section is embedded, the other four keep their vectors, and the build's result counts four reused sections
 
 ### Requirement: The index can be deleted on this device
-The user SHALL be able to delete the index on the device with "Delete index on this device" in the "Index" group (always shown, in the warning style), after confirming in a dialog, and with the command "Delete the index on this device". Delete SHALL cancel a running build, remove everything of the index from the device and from memory, and set the status to not built. It SHALL NOT touch the model files, the settings or any note. A full rebuild is Delete followed by Build.
+The user SHALL be able to delete the index on the device with "Delete index on this device" in the "Index" group (always shown, in the warning style), after confirming in a dialog, and with the command "Delete the index on this device". Delete SHALL cancel a running build, remove everything of the index from the device and from memory, and set the status to not built. It SHALL NOT touch the model files, the settings, any note or the keyword index. A full rebuild is Delete followed by Build.
 
 #### Scenario: Delete from the group
 - **GIVEN** the index holds 226 notes
@@ -370,13 +370,18 @@ The user SHALL be able to delete the index on the device with "Delete index on t
 - **WHEN** the user runs "Delete the index on this device"
 - **THEN** the build is cancelled and the index is empty
 
+#### Scenario: Keyword search after a Delete
+- **GIVEN** the index holds 226 notes
+- **WHEN** the user deletes the index on this device and searches for a word one note contains
+- **THEN** that note is found by keyword
+
 ### Requirement: Without the model the index is kept and the status says so
-When the embedding model is not completely stored on the device, Latent SHALL still load and keep the saved index, and its status line SHALL say that semantic search is not available on this device until the model is downloaded or imported. Removing the model SHALL NOT change the saved index.
+When the embedding model is not completely stored on the device, Latent SHALL still load and keep the saved index, and its status line SHALL say that semantic search is not available on this device until the model is downloaded or imported, and that keyword search works. Removing the model SHALL NOT change the saved index.
 
 #### Scenario: Model removed after a build
 - **GIVEN** an index was built and saved on the device
 - **WHEN** the user removes the model in the "Embedding model" group and restarts Obsidian
-- **THEN** the index is loaded with its notes and sections, and the status line says that semantic search is not available until the model is downloaded or imported
+- **THEN** the index is loaded with its notes and sections, and the status line says that semantic search is not available until the model is downloaded or imported and that keyword search works
 
 ### Requirement: A failed save keeps the index in memory
 When the index cannot be saved on the device (for example the device's storage is full), Latent SHALL keep the index in memory, a running build SHALL go on, the status SHALL say that the index is not saved on this device, and the next save SHALL write every change not saved yet.
@@ -463,10 +468,10 @@ The info line from `vault-index` at the end of a build SHALL also give the uncha
 - **THEN** its info line from `vault-index` also gives the unchanged notes, the reused sections and the bytes in memory, and no note path
 
 ### Requirement: The index follows vault changes
-When "Index on this device" is on, indexing is not paused and the model is ready, Latent SHALL sync a Markdown note after it is created, edited, renamed or its metadata changes: decide its scope first, then read and embed it only when its file changed, embedding only sections whose text is new. Events from before Obsidian's layout is ready SHALL be ignored.
+When indexing is not paused, Latent SHALL sync a Markdown note after it is created, edited, renamed or its metadata changes: decide its scope first, then read it only when its file changed, and keep the keyword index current with it. When "Index on this device" is also on and the model is ready, the sync SHALL also embed the note, only the sections whose text is new. Events from before Obsidian's layout is ready SHALL be ignored.
 
 #### Scenario: An edited paragraph
-- **GIVEN** an indexed note with five sections
+- **GIVEN** "Index on this device" is on and an indexed note has five sections
 - **WHEN** the user edits a paragraph in one section and stops typing
 - **THEN** exactly that section is embedded, the other four keep their vectors, and no other note is read
 
@@ -478,6 +483,11 @@ When "Index on this device" is on, indexing is not paused and the model is ready
 - **GIVEN** a sync skipped a note because Obsidian's metadata for it was not current
 - **WHEN** Obsidian finishes the note's metadata
 - **THEN** the note is read and indexed
+
+#### Scenario: An edit with indexing off
+- **GIVEN** "Index on this device" is off
+- **WHEN** the user adds the word `Zebrastreifen` to a note in scope and stops typing
+- **THEN** a few seconds later a keyword search for `Zebrastreifen` finds the note, and nothing is embedded
 
 ### Requirement: Changes are synced two seconds after the last change of a note
 A note SHALL be synced 2 s after the last event for that note. Each note SHALL have its own wait: an event for one note SHALL NOT delay the sync of another. Notes whose wait ends together SHALL be synced in one run. An event that arrives while a run is running SHALL be synced after it.
@@ -522,30 +532,30 @@ When a note is renamed or moved and its new path is in scope, its stored section
 - **THEN** the index holds neither path
 
 ### Requirement: The index starts on its own when it can
-When "Index on this device" is on, indexing is not paused and the model is completely stored on the device, a reconcile SHALL start on its own: after the saved index is loaded at start, when the model becomes ready (download or import finished), when "Index on this device" is switched on, on Resume, and after a scope change. Nothing SHALL start on its own while the model is missing, "Index on this device" is off or indexing is paused.
+When indexing is not paused, a reconcile SHALL start on its own after the saved index is loaded at start, when the model becomes ready (download or import finished), when "Index on this device" is switched on or off, on Resume, and after a scope change. It SHALL embed only when "Index on this device" is on and the model is completely stored on the device; otherwise it SHALL only keep the keyword index current. Nothing SHALL start on its own while indexing is paused.
 
 #### Scenario: Start with an index
 - **GIVEN** "Index on this device" is on and an index of 219 notes is saved
 - **WHEN** Obsidian starts and no note changed since the index was saved
-- **THEN** a reconcile runs on its own, reads no note, embeds nothing and does not load the model
+- **THEN** a reconcile runs on its own, reads each note in scope once for the keyword index, embeds nothing and does not load the model
 
 #### Scenario: The model is downloaded
 - **GIVEN** "Index on this device" is on and the model is missing
 - **WHEN** the user downloads the model in the "Embedding model" group
-- **THEN** a reconcile starts on its own when the download is complete
+- **THEN** a reconcile that embeds starts on its own when the download is complete
 
 #### Scenario: Switched on
 - **GIVEN** "Index on this device" is off on a phone with the model
 - **WHEN** the user switches it on
-- **THEN** a reconcile starts on its own
+- **THEN** a reconcile that embeds starts on its own
 
 ### Requirement: A reconcile catches what events missed
-While "Index on this device" is on and indexing is not paused, Latent SHALL run a reconcile every 30 minutes: it SHALL decide the scope of every note, read only notes whose modification time or size changed since they were stored, add new notes, and remove notes that are gone or out of scope. The timer SHALL stop when the plugin unloads.
+While indexing is not paused, Latent SHALL run a reconcile every 30 minutes: it SHALL decide the scope of every note, read only notes whose modification time or size changed since they were stored or that the keyword index lacks, add new notes, and remove notes that are gone or out of scope. It SHALL embed only while "Index on this device" is on and the model is on the device. The timer SHALL stop when the plugin unloads.
 
 #### Scenario: A change made while Obsidian was closed
-- **GIVEN** "Index on this device" is on, and a sync tool changed one note while Obsidian was closed
+- **GIVEN** "Index on this device" is on, an index is saved, and a sync tool changed one note while Obsidian was closed
 - **WHEN** Obsidian starts
-- **THEN** the start reconcile reads and embeds that note, and no other note is read
+- **THEN** the start reconcile reads every note in scope once for the keyword index, embeds only the changed note, and loads the model only for it
 
 #### Scenario: A missed event
 - **GIVEN** a note changed without an event reaching Latent
@@ -553,12 +563,12 @@ While "Index on this device" is on and indexing is not paused, Latent SHALL run 
 - **THEN** the reconcile reads and indexes that note
 
 ### Requirement: Indexing on this device can be switched off
-The "Index" group SHALL have the toggle "Index on this device" (on or off). Its default SHALL be on in the desktop app and off in the mobile app. It SHALL be kept on this device for this vault only, never in the plugin's data file, so syncing the vault does not carry it. Off SHALL stop every run that starts on its own, including a running one after its batch in flight, and SHALL keep the stored index, which still loads at start. Switching it on SHALL start a reconcile.
+The "Index" group SHALL have the toggle "Index on this device" (on or off). Its default SHALL be on in the desktop app and off in the mobile app. It SHALL be kept on this device for this vault only, never in the plugin's data file, so syncing the vault does not carry it. Off SHALL stop embedding on its own, also in a running automatic run after its batch in flight, and SHALL keep the stored index, which still loads at start. Switching it on SHALL start a reconcile.
 
 #### Scenario: A phone by default
 - **GIVEN** Latent was never set up on a phone
 - **WHEN** Latent loads on the phone
-- **THEN** "Index on this device" is off, no run starts on its own, and an edit is not synced
+- **THEN** "Index on this device" is off, nothing is embedded on its own, and an edit reaches only the keyword index
 
 #### Scenario: Not carried by sync
 - **GIVEN** "Index on this device" is switched off on a laptop
@@ -568,7 +578,7 @@ The "Index" group SHALL have the toggle "Index on this device" (on or off). Its 
 #### Scenario: Off on desktop
 - **GIVEN** "Index on this device" is on and an index is built
 - **WHEN** the user switches it off and edits a note
-- **THEN** the edit is not synced, the index keeps its notes, "Build index" still updates it, and the setting is still off after a restart
+- **THEN** the edit is not embedded, the keyword index follows it, the index keeps its notes, "Build index" still updates it, and the setting is still off after a restart
 
 ### Requirement: Indexing can be paused until restart
 The user SHALL be able to pause indexing with "Pause" in the "Index" group or the command "Pause indexing", and to resume it with "Resume" or "Resume indexing". Each command SHALL be offered only when it applies. Pause SHALL stop a running run after the batch in flight; edits while paused SHALL NOT be read; Resume SHALL start a reconcile. A pause SHALL last until Resume or a restart and SHALL NOT be stored.
@@ -599,7 +609,7 @@ The user SHALL be able to pause indexing with "Pause" in the "Index" group or th
 - **THEN** one reconcile runs, and indexing is still paused afterwards
 
 ### Requirement: Automatic runs open no notice
-A run that started on its own SHALL open no notice; the status line SHALL show its progress. The one exception SHALL be a run that starts on its own into an empty index while notes are in scope: it SHALL show the build notice, at most once until Obsidian restarts, so the user sees why the device is busy.
+A run that started on its own SHALL open no notice; the status line SHALL show its progress. The one exception SHALL be a run that starts on its own into an empty index while notes are in scope and that embeds: it SHALL show the build notice, at most once until Obsidian restarts, so the user sees why the device is busy. A run that only keeps the keyword index current SHALL never open a notice.
 
 #### Scenario: An edit synced on its own
 - **WHEN** the user edits a note and its sync runs
@@ -609,6 +619,11 @@ A run that started on its own SHALL open no notice; the status line SHALL show i
 - **GIVEN** "Index on this device" is on and the user deleted the index on this device
 - **WHEN** Obsidian is restarted and the start reconcile builds the index
 - **THEN** one notice shows its progress and outcome, and later automatic runs open none
+
+#### Scenario: A phone without the model
+- **GIVEN** a phone with "Index on this device" off, no model and no saved index
+- **WHEN** Latent loads and reads the notes in scope for the keyword index
+- **THEN** no notice opens
 
 ### Requirement: A failed automatic run is not retried at once
 When a run that started on its own fails (the model cannot be loaded, batches cannot be embedded, or an unexpected error), Latent SHALL set the status to failed with the message and log it, SHALL open no notice (the one notice of the first automatic build into an empty index MAY end with the failure), and SHALL NOT start another run because of the failure. The next run SHALL start only on the next event, the next 30-minute reconcile or the user's action.
@@ -632,12 +647,12 @@ A run SHALL load the embedding model only when it has a text to embed. A run in 
 - **THEN** the index follows the move and the model is not loaded
 
 ### Requirement: The status shows when the index is paused or not kept up to date
-The status SHALL also give whether indexing is paused, whether "Index on this device" is off, and, while a run is running, whether it was started by hand or on its own. The status line SHALL say that indexing is paused until Obsidian restarts while paused, that the index is not kept up to date on this device while "Index on this device" is off, and that the index is being updated rather than built during a run that started on its own.
+The status SHALL also give whether indexing is paused, whether "Index on this device" is off, and, while a run is running, whether it was started by hand or on its own. The status line SHALL say that indexing is paused until Obsidian restarts while paused, that semantic search is not kept up to date on this device but keyword search is while "Index on this device" is off, and that the index is being updated rather than built during a run that started on its own.
 
 #### Scenario: Off on this device
 - **GIVEN** "Index on this device" is off and the index holds 219 notes
 - **WHEN** the user opens the "Index" group
-- **THEN** the status line says the index holds 219 notes and is not kept up to date on this device
+- **THEN** the status line says the index holds 219 notes, that semantic search is not kept up to date on this device and that keyword search is
 
 #### Scenario: An automatic run in the status line
 - **GIVEN** the settings tab is open
@@ -645,11 +660,11 @@ The status SHALL also give whether indexing is paused, whether "Index on this de
 - **THEN** the status line says the index is being updated, not built, with the notes done of the notes to index
 
 ### Requirement: The index logs its automatic runs
-Latent SHALL log with the source `vault-index` at info: each run that starts on its own with its reason (load, model ready, device on, resume, scope change, interval), the end of a reconcile that changed something (notes read, sections embedded, removed, moved, duration), pause, resume and each switch of "Index on this device"; and at error a failed automatic run with its reason. No info or error line SHALL hold a note path.
+Latent SHALL log from `vault-index` at info: each run that starts on its own with its reason (load, model ready, device on or off, resume, scope change, interval), the end of a reconcile that changed the saved index (notes read, sections embedded, removed, moved, time), pause, resume and each switch of "Index on this device"; at error a failed automatic run with its reason. A run that only kept the keyword index current SHALL end at debug. No info or error line SHALL hold a note path.
 
 #### Scenario: A start reconcile that finds nothing
 - **GIVEN** the log level is info and no note changed since the index was saved
-- **WHEN** Obsidian starts
+- **WHEN** Obsidian starts and the start reconcile reads every note in scope for the keyword index
 - **THEN** the log has one info line from `vault-index` that a run started with the reason load, no info line for its end, and no note path
 
 #### Scenario: Pause at level info
@@ -664,3 +679,33 @@ Latent SHALL log with the source `vault-index` at debug: each sync of event chan
 - **GIVEN** the log level is debug
 - **WHEN** the user edits one note and its sync runs
 - **THEN** the log has one debug line from `vault-index` with the counts of the sync and its duration, and no note path or text
+
+### Requirement: A keyword index follows the vault on every device
+Latent SHALL keep a keyword index of the sections of every note in scope, on desktop and on mobile, with or without the model and whatever "Index on this device" says. After a start it SHALL read each note in scope once for it, without embedding. A run that embeds SHALL first put the notes the keyword index lacks into it, before it embeds. Edits, renames, moves, removals and scope changes SHALL reach it as they reach the stored index; while indexing is paused, no note SHALL be read for it.
+
+#### Scenario: A note leaves scope
+- **GIVEN** a note `Notes/a.md` in the keyword index
+- **WHEN** the user moves it to `Privat/a.md` while "Exclude rules" holds `folder: Privat`
+- **THEN** a keyword search finds it under neither path
+
+#### Scenario: A folder moved
+- **GIVEN** the folder `Projekte/` holds 12 notes in the keyword index
+- **WHEN** the user moves it into `Archiv/`
+- **THEN** keyword hits for those notes carry paths under `Archiv/Projekte/`, and nothing is read for the move
+
+#### Scenario: Paused
+- **GIVEN** indexing is paused
+- **WHEN** the user adds a new word to a note
+- **THEN** a keyword search does not find the note by it until indexing is resumed
+
+#### Scenario: Keyword search during the first build
+- **GIVEN** an empty saved index, the model on the device and "Index on this device" on
+- **WHEN** Obsidian starts and the start reconcile embeds
+- **THEN** a keyword search finds every note in scope before the embedding ends, and the response is no longer `partial`
+
+### Requirement: The keyword index is never stored on the device
+The keyword index SHALL be held in memory only: nothing of it and no note text SHALL be written to the device's storage, the vault or the plugin's folder. It SHALL be built again after each start.
+
+#### Scenario: Nothing stored
+- **WHEN** the keyword index has read every note in scope
+- **THEN** no keyword data and no note text is written to the vault, `.obsidian/`, the plugin folder or the device's storage, and the index saved in the device's storage holds no keyword data or note text
