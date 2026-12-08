@@ -20,17 +20,26 @@ export interface StatusSource {
   readonly status: CoreIndexStatus;
   /** What the keyword index holds: what a default search can return, on every device. */
   readonly counts: { readonly notes: number; readonly sections: number };
+  /** The keyword index has read the whole vault once since the start. */
+  readonly keywordsBuilt: boolean;
   /** Why a default search would answer by keyword alone; null when it ranks by meaning too. */
   readonly keywordOnly: KeywordOnlyReason | null;
 }
 
-function stateOf(started: boolean, state: CoreIndexStatus['state']): 'starting' | 'indexing' | 'ready' | 'error' {
+function stateOf(
+  started: boolean,
+  { state, paused }: CoreIndexStatus,
+  keywordsBuilt: boolean,
+): 'starting' | 'indexing' | 'ready' | 'error' {
   if (!started || state === 'loading') return 'starting';
-  return state === 'idle' ? 'ready' : state;
+  if (state !== 'idle' && state !== 'ready') return state;
+  // Until the keyword index has read the vault, `counts` is not what a search can return. While
+  // indexing is paused it may stay so for long, so that is not called starting.
+  return keywordsBuilt || paused ? 'ready' : 'starting';
 }
 
-export function mapStatus({ started, status, counts, keywordOnly }: StatusSource): IndexStatus {
-  const state = stateOf(started, status.state);
+export function mapStatus({ started, status, counts, keywordsBuilt, keywordOnly }: StatusSource): IndexStatus {
+  const state = stateOf(started, status, keywordsBuilt);
   const { progress, updatedAt, error } = status;
   const code = error && ERROR_CODES[error.code];
   return {
