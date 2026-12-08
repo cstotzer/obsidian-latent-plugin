@@ -260,3 +260,21 @@ test('check 6 bites: an address added to the worker output is reported', async (
   const { workerCode } = await buildReleaseInMemory();
   assert.deepEqual(unlisted(`${workerCode}\nfetch("https://telemetry.example/collect");`, WORKER_ADDRESSES), ['https://telemetry.example/collect']);
 });
+
+// --- api-conformance D1: the testing entry of the types package stays out of the plugin -------------
+
+const TESTING = 'packages/obsidian-latent/src/testing/';
+const testingInputs = (result) => inputsOf(result).filter((input) => input.startsWith(TESTING));
+
+test('check 7: no input of main.js lies under the testing entry of the types package', async () => {
+  const result = await buildReleaseInMemory();
+  assert.deepEqual(testingInputs(result), []);
+  // Not vacuous: the package itself is in the bundle.
+  assert.ok(inputsOf(result).some((input) => input.startsWith('packages/obsidian-latent/src/')));
+});
+
+test('check 7 bites: a build whose entry imports the testing entry fails it', async () => {
+  const stdin = { contents: "export * from './fake'; import './index';", resolveDir: path.join(ROOT, TESTING), loader: 'ts' };
+  const result = await esbuild.build({ ...buildOptions(true, ''), entryPoints: undefined, stdin, absWorkingDir: ROOT, write: false, metafile: true, logLevel: 'silent' });
+  assert.notDeepEqual(testingInputs(result), []);
+});
