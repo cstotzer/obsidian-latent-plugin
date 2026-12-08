@@ -12,6 +12,10 @@ export interface HeadingStep {
   readonly ordinal: number;
 }
 
+/** Same heading texts and ordinals: the same section of a note (ADR 0005). */
+export const sameHeadings = (a: readonly HeadingStep[], b: readonly HeadingStep[]): boolean =>
+  a.length === b.length && a.every((step, i) => step.text === b[i].text && step.ordinal === b[i].ordinal);
+
 export interface SectionBlock {
   /** The cleaned text; empty for a block that holds only comments or embeds. */
   readonly text: string;

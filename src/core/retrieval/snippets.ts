@@ -4,7 +4,7 @@
 
 import type { NoteContent } from '../ports/note-reader';
 import { cleanBody } from '../vault-index/embedded-text';
-import { splitSections, type Section } from '../vault-index/sections';
+import { sameHeadings, splitSections, type Section } from '../vault-index/sections';
 import type { RankedSection } from './keyword-index';
 import { foldTerm } from './text';
 
@@ -42,9 +42,6 @@ function sectionsOf(note: NoteContent): Section[] | null {
     return null;
   }
 }
-
-const sameHeadings = (a: Section['headings'], b: Section['headings']): boolean =>
-  a.length === b.length && a.every((step, i) => step.text === b[i].text && step.ordinal === b[i].ordinal);
 
 /** Where the first word that is a query word, or starts with the last one, begins; -1 without one. */
 function firstMatch(text: string, terms: readonly string[]): number {
