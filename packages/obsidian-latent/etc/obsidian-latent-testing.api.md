@@ -5,6 +5,37 @@
 ```ts
 
 // @public
+export interface ConformanceBackend {
+    readonly control?: ConformanceControl;
+    dispose?(): void | Promise<void>;
+    readonly v1: LatentV1;
+}
+
+// @public
+export interface ConformanceControl {
+    setNote?(path: string, markdown: string | null): void | Promise<void>;
+    unload?(): void | Promise<void>;
+}
+
+// @public
+export interface ConformanceFixture {
+    readonly excluded: readonly string[];
+    readonly excludedFolder: string;
+    readonly notes: Readonly<Record<string, string>>;
+    readonly returnableProperties: readonly string[];
+}
+
+// @public
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section';
+
+// @public
+export interface ConformanceOptions {
+    skip?(name: string, reason: string): unknown;
+    test(name: string, fn: () => Promise<void>): unknown;
+    readonly unsupported?: readonly ConformanceGap[];
+}
+
+// @public
 export function createFakeLatent(options: FakeLatentOptions): FakeLatent;
 
 // @public
@@ -155,6 +186,9 @@ export type RelatedTarget = {
 } | {
     readonly text: string;
 };
+
+// @public
+export function runConformance(name: string, createBackend: (fixture: ConformanceFixture) => ConformanceBackend | Promise<ConformanceBackend>, options: ConformanceOptions): void;
 
 // @public
 export type SearchLevel = 'section' | 'note';

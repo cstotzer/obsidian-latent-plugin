@@ -1,0 +1,486 @@
+// The conformance suite (api-conformance design D3, D4): what the contract of `api.v1` promises, run
+// against any backend in any test runner. Ranking, scores across calls, snippet text, the exact link
+// text and timing are each backend's own and are not checked. No timer, no I/O, and it never logs.
+
+import type { Filter, Hit, IndexChange, LatentV1, Locator, RelatedTarget, SearchLevel, SearchMode, SearchResponse } from '../v1';
+import { checksFor, show, type Checks } from './checks';
+import { conformanceFixture, GERMAN, LAKEHOUSE, PIPELINE, PLAIN, PLAN, SECRET, SECRET_WORD, type ConformanceFixture } from './fixture';
+
+/** What a backend lets the suite do to it. */
+export interface ConformanceControl {
+  /** Adds or changes a note, or removes it with null; resolves once the index listeners have heard of it. */
+  setNote?(path: string, markdown: string | null): void | Promise<void>;
+  /** As when the plugin is disabled. */
+  unload?(): void | Promise<void>;
+}
+
+/** A backend under test. */
+export interface ConformanceBackend {
+  /** Over the fixture's notes, ready, with its excluded notes excluded. */
+  readonly v1: LatentV1;
+  /** Without it the events and unload cases cannot run. */
+  readonly control?: ConformanceControl;
+  /** Called after each case group. */
+  dispose?(): void | Promise<void>;
+}
+
+/** Something a backend cannot do, so that the cases which need it are skipped. */
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section';
+
+/** How `runConformance` reaches the test runner. */
+export interface ConformanceOptions {
+  /** The runner's `test`; those of `node:test`, Vitest and Jest fit. */
+  test(name: string, fn: () => Promise<void>): unknown;
+  /** Reports a skipped case; without it a skipped case is a passing test named as skipped. */
+  skip?(name: string, reason: string): unknown;
+  /** What the backend cannot do, declared up front. */
+  readonly unsupported?: readonly ConformanceGap[];
+}
+
+const FEATURES = ['search', 'related', 'read-section', 'events', 'link'];
+const MEMBERS = ['supports', 'status', 'search', 'related', 'readSection', 'onStatusChange', 'onIndexChange'] as const;
+const STATUS_KEYS = ['state', 'progress', 'counts', 'updatedAt', 'error', 'semantic'];
+const RESPONSE_KEYS = ['results', 'partial', 'mode'];
+const HIT_KEYS = ['locator', 'title', 'link', 'snippet', 'score'];
+const LOCATOR_KEYS = ['path', 'headings', 'headingOrdinals', 'lines'];
+const SECTION_KEYS = ['locator', 'link', 'text', 'stale', 'truncated'];
+const MODES: readonly string[] = ['hybrid', 'semantic', 'keyword'];
+const LEVELS: readonly SearchLevel[] = ['section', 'note'];
+
+interface Context {
+  readonly v1: LatentV1;
+  readonly control: ConformanceControl | undefined;
+  readonly fixture: ConformanceFixture;
+  readonly check: Checks;
+  /** False when the gap is listed; fails when it is not listed and the backend lacks it. */
+  readonly has: (gap: ConformanceGap) => boolean;
+}
+
+interface Group {
+  readonly name: string;
+  /** The group is skipped when one of these is listed as unsupported. */
+  readonly needs: readonly ConformanceGap[];
+  run(context: Context): void | Promise<void>;
+}
+
+const isExcludedPath = ({ excluded, excludedFolder }: ConformanceFixture, path: string): boolean =>
+  excluded.includes(path) || path.startsWith(`${excludedFolder}/`);
+
+function checkLocator(check: Checks, name: string, locator: Locator): void {
+  check.keysOnly(name, locator, LOCATOR_KEYS);
+  check.ok(name, typeof locator.path === 'string' && locator.path !== '', `no path in ${show(locator)}`);
+}
+
+/** The envelope, the keys, the scores and plain JSON of one answer. */
+function checkResponse({ check }: Context, name: string, response: SearchResponse, level: SearchLevel, limit: number): void {
+  check.plain(`answer of ${name}`, response);
+  check.keysOnly(`envelope of ${name}`, response, RESPONSE_KEYS);
+  check.ok(`envelope of ${name}`, typeof response.partial === 'boolean', `partial is ${show(response.partial)}`);
+  check.ok(`mode of ${name}`, MODES.includes(response.mode), `mode is ${show(response.mode)}`);
+  check.ok(`limit of ${name}`, response.results.length <= limit, `${response.results.length} hits for a limit of ${limit}`);
+  let before = 1;
+  for (const hit of response.results) {
+    check.keysOnly(`hit of ${name}`, hit, HIT_KEYS);
+    checkLocator(check, `locator of ${name}`, hit.locator);
+    if (level === 'note') check.keysOnly(`note-level locator of ${name}`, hit.locator, ['path']);
+    for (const key of ['title', 'link', 'snippet'] as const) {
+      check.ok(`hit of ${name}`, typeof hit[key] === 'string', `${key} is ${show(hit[key])}`);
+    }
+    check.ok(`score of ${name}`, hit.score > 0 && hit.score <= 1, `${show(hit.score)} is not in (0, 1]`);
+    check.ok(`score order of ${name}`, hit.score <= before, `${show(hit.score)} after ${show(before)}`);
+    before = hit.score;
+  }
+}
+
+/** Searches that must find something in the fixture. */
+async function found({ v1, check }: Context, query: string, level: SearchLevel = 'section'): Promise<readonly Hit[]> {
+  const { results } = await v1.search(query, { level });
+  check.ok(`search '${query}'`, results.length > 0, 'no hit for words of the fixture');
+  return results;
+}
+
+const surface: Group = {
+  name: 'surface',
+  needs: [],
+  run({ v1, check, has }) {
+    check.ok('apiVersion', /^1\.\d+\.\d+$/.test(v1.apiVersion), `${show(v1.apiVersion)} is not a 1.x.y version`);
+    for (const member of MEMBERS) check.ok('members', typeof v1[member] === 'function', `${member} is no function`);
+    for (const feature of FEATURES) {
+      if ((feature === 'related' || feature === 'read-section' || feature === 'events') && !has(feature)) continue;
+      check.equal(`supports '${feature}'`, v1.supports(feature), true);
+    }
+    for (const unknown of ['', 'conformance-unknown-feature']) check.equal(`supports '${unknown}'`, v1.supports(unknown), false);
+  },
+};
+
+const status: Group = {
+  name: 'status',
+  needs: [],
+  run({ v1, check, fixture }) {
+    const answer = v1.status();
+    check.plain('answer', answer);
+    check.keysOnly('keys', answer, STATUS_KEYS);
+    check.keysOnly('counts', answer.counts, ['notes', 'sections']);
+    check.ok('state', typeof answer.state === 'string' && answer.state !== '', `state is ${show(answer.state)}`);
+    check.ok('semantic', typeof answer.semantic === 'boolean', `semantic is ${show(answer.semantic)}`);
+    for (const count of [answer.counts.notes, answer.counts.sections]) {
+      check.ok('counts', Number.isInteger(count) && count >= 0, `${show(count)} is no count`);
+    }
+    const inScope = Object.keys(fixture.notes).filter((path) => !isExcludedPath(fixture, path)).length;
+    check.ok('counts', answer.counts.notes <= inScope, `${answer.counts.notes} notes, but only ${inScope} are not excluded`);
+    const kept: unknown = JSON.parse(JSON.stringify(answer));
+    const changed = answer as { state: string; counts: { notes: number } };
+    changed.counts.notes = -1;
+    changed.state = 'changed';
+    check.equal('a changed answer', v1.status(), kept);
+  },
+};
+
+const searchShape: Group = {
+  name: 'search shape',
+  needs: [],
+  async run(context) {
+    const { v1, check } = context;
+    const { semantic } = v1.status();
+    const modes: readonly SearchMode[] = ['hybrid', 'keyword', 'semantic'];
+    for (const query of ['lakehouse', 'pipeline notes', 'Datenqualität Prüfungen']) {
+      await found(context, query);
+      for (const level of LEVELS) {
+        for (const mode of modes) {
+          const name = `search '${query}' (${level}, ${mode})`;
+          if (mode === 'semantic' && !semantic) {
+            await check.rejects(name, () => v1.search(query, { level, mode }), 'not-ready', [query]);
+            continue;
+          }
+          const response = await v1.search(query, { level, mode });
+          checkResponse(context, name, response, level, 10);
+          if (mode === 'hybrid' && !semantic) check.equal(`mode of ${name}`, response.mode, 'keyword');
+        }
+      }
+    }
+    for (const limit of [1, 2]) {
+      checkResponse(context, `search with limit ${limit}`, await v1.search('pipeline notes', { limit }), 'section', limit);
+    }
+    const first = (await v1.search('lakehouse')).results;
+    const changed = first[0] as unknown as { title: string; locator: { path: string } };
+    changed.title = 'changed';
+    changed.locator.path = 'changed.md';
+    (first as Hit[]).length = 0;
+    const next = (await v1.search('lakehouse')).results;
+    check.ok('a changed answer', next.length > 0, 'the next answer is empty');
+    check.ok(
+      'a changed answer',
+      next.every((hit) => hit.title !== 'changed' && hit.locator.path !== 'changed.md'),
+      'the next answer holds the change',
+    );
+  },
+};
+
+const links: Group = {
+  name: 'links',
+  needs: [],
+  async run(context) {
+    const { check } = context;
+    for (const [query, level] of [
+      ['lakehouse advantages', 'section'],
+      ['pipeline notes', 'section'],
+      ['lakehouse', 'note'],
+      ['Prüfungen', 'section'],
+    ] as const) {
+      for (const { link, locator } of await found(context, query, level)) {
+        const name = `link of '${query}'`;
+        check.ok(name, link !== '', `empty for ${show(locator)}`);
+        check.ok(name, !/\.md|\[\[|\]\]|\|/i.test(link), `${show(link)} holds '.md', brackets or '|'`);
+        if (locator.headings?.length) check.ok(name, link.includes('#'), `${show(link)} names no heading of ${show(locator)}`);
+      }
+    }
+  },
+};
+
+const roundTrip: Group = {
+  name: 'round trip',
+  needs: ['read-section'],
+  async run(context) {
+    const { v1, check, has } = context;
+    if (!has('read-section')) return;
+    for (const [query, level] of [
+      ['lakehouse advantages', 'section'],
+      ['pipeline', 'note'],
+      ['Datenqualität Prüfungen', 'section'],
+    ] as const) {
+      for (const hit of await found(context, query, level)) {
+        const name = `readSection of a hit of '${query}'`;
+        const section = await v1.readSection(hit.locator);
+        check.plain(name, section);
+        check.keysOnly(name, section, SECTION_KEYS);
+        checkLocator(check, name, section.locator);
+        for (const key of ['path', 'headings', 'headingOrdinals'] as const) {
+          check.equal(`${key} of ${name}`, section.locator[key], hit.locator[key]);
+        }
+        check.equal(`link of ${name}`, section.link, hit.link);
+        check.equal(`stale of ${name}`, section.stale, false);
+        const heading = hit.locator.headings?.[hit.locator.headings.length - 1];
+        if (heading !== undefined) {
+          const line = section.text.split('\n', 1)[0];
+          check.ok(`text of ${name}`, line.startsWith('#') && line.includes(heading), `starts with ${show(line)}, not the heading`);
+        }
+      }
+    }
+    const advantages: Locator = { path: LAKEHOUSE, headings: ['Lakehouse', 'Advantages'] };
+    const cut = await v1.readSection(advantages, { maxChars: 20 });
+    check.equal('truncated with maxChars 20', cut.truncated, true);
+    check.ok('text with maxChars 20', cut.text.length <= 20, `${cut.text.length} characters`);
+    const notes: Locator = { path: PIPELINE, headings: ['Week 2', 'Notes'] };
+    const second = await v1.readSection({ ...notes, headingOrdinals: [1, 2] });
+    check.ok('a repeated heading', second.text.includes('evening') && !second.text.includes('morning'), `ordinal 2 read ${show(second.text)}`);
+    const one = await v1.readSection(notes);
+    check.ok('a repeated heading', one.text.includes('morning') && !one.text.includes('evening'), `ordinal 1 read ${show(one.text)}`);
+  },
+};
+
+const related: Group = {
+  name: 'related',
+  needs: ['related'],
+  async run(context) {
+    const { v1, check, has } = context;
+    if (!has('related')) return;
+    const text: RelatedTarget = { text: 'lakehouse platform' };
+    const note: RelatedTarget = { path: LAKEHOUSE };
+    const headings = ['Lakehouse', 'Advantages'];
+    const section: RelatedTarget = { locator: { path: LAKEHOUSE, headings } };
+    if (!v1.status().semantic) {
+      await check.rejects('related to a text without meaning', () => v1.related(text), 'not-ready', ['lakehouse']);
+      return;
+    }
+    for (const level of LEVELS) {
+      for (const [kind, target] of [
+        ['note', note],
+        ['section', section],
+        ['text', text],
+      ] as const) {
+        const name = `related to a ${kind} (${level})`;
+        const response = await v1.related(target, { level });
+        checkResponse(context, name, response, level, 10);
+        const paths = response.results.map((hit) => hit.locator.path);
+        if (kind === 'note' && level === 'note') {
+          check.ok(name, !paths.includes(LAKEHOUSE), `returned the target note ${show(LAKEHOUSE)}`);
+        }
+        if (kind === 'section' && level === 'section') {
+          const itself = response.results.some(
+            ({ locator }) => locator.path === LAKEHOUSE && show(locator.headings) === show(headings),
+          );
+          check.ok(name, !itself, `returned the target section ${show(headings)}`);
+        }
+      }
+    }
+  },
+};
+
+const filters: Group = {
+  name: 'filters',
+  needs: [],
+  async run({ v1, check }) {
+    const query = 'platform pipeline';
+    const paths = async (name: string, where: Filter): Promise<string[]> => {
+      const { results } = await v1.search(query, { where, level: 'note', limit: 100 });
+      check.ok(name, results.length > 0, 'no hit');
+      return results.map((hit) => hit.locator.path).sort();
+    };
+    const only = async (name: string, where: Filter, allowed: (path: string) => boolean): Promise<void> => {
+      const other = (await paths(name, where)).filter((path) => !allowed(path));
+      check.ok(name, other.length === 0, `also returned ${show(other)}`);
+    };
+    await only('folder', { folder: 'Notes' }, (path) => path.startsWith('Notes/'));
+    await only('tag', { tag: 'data' }, (path) => path === LAKEHOUSE);
+    await only('property', { property: 'owner', op: 'eq', value: 'team-a' }, (path) => path === LAKEHOUSE);
+    await only('not', { not: { folder: 'Notes' } }, (path) => !path.startsWith('Notes/'));
+    await only('all', { all: [{ folder: 'Notes' }, { tag: 'data' }] }, (path) => path === LAKEHOUSE);
+    check.equal('any', await paths('any', { any: [{ tag: 'data' }, { folder: 'Projects' }] }), [LAKEHOUSE, PLAN]);
+    await check.rejects(
+      'a property that is not returnable',
+      () => v1.search(query, { where: { property: 'status', op: 'eq', value: 'done' } }),
+      'invalid-argument',
+      [query, 'status', 'done'],
+    );
+  },
+};
+
+const errors: Group = {
+  name: 'errors',
+  needs: [],
+  async run({ v1, check, has }) {
+    const query = 'lakehouse';
+    const long = 'q'.repeat(1001);
+    const invalid = (name: string, call: () => Promise<unknown>, inputs: readonly string[]): Promise<void> =>
+      check.rejects(name, call, 'invalid-argument', inputs);
+    await invalid('an empty query', () => v1.search(''), []);
+    await invalid('a query of 1,001 characters', () => v1.search(long), [long.slice(0, 20)]);
+    await invalid('limit 0', () => v1.search(query, { limit: 0 }), [query]);
+    await invalid('limit 101', () => v1.search(query, { limit: 101 }), [query]);
+    const unknown = { colour: 'quokka' } as unknown as Filter;
+    await invalid('an unknown filter kind', () => v1.search(query, { where: unknown }), [query, 'quokka']);
+    if (has('related')) {
+      const two = { path: LAKEHOUSE, text: 'quokka' } as unknown as RelatedTarget;
+      await invalid('a related target of two kinds', () => v1.related(two), [LAKEHOUSE, 'quokka']);
+    }
+    if (has('read-section')) {
+      await check.rejects(
+        'a missing heading',
+        () => v1.readSection({ path: LAKEHOUSE, headings: ['Quokka'] }),
+        'not-found',
+        [LAKEHOUSE, 'Quokka'],
+      );
+      await check.rejects('a missing note', () => v1.readSection({ path: 'Notes/Quokka.md' }), 'not-found', ['Quokka']);
+    }
+    const stopped = new AbortController();
+    stopped.abort();
+    await check.rejects('an aborted signal', () => v1.search(query, { signal: stopped.signal }), 'aborted', [query]);
+  },
+};
+
+const privacy: Group = {
+  name: 'privacy',
+  needs: [],
+  async run({ v1, check, has, fixture }) {
+    const { semantic } = v1.status();
+    const inputs = [SECRET, 'Secret', SECRET_WORD];
+    const noneOfIt = (name: string, { results }: SearchResponse): void => {
+      for (const { locator, title, link, snippet } of results) {
+        check.ok(name, !isExcludedPath(fixture, locator.path), `returned ${locator.path}`);
+        const named = inputs.filter((input) => [title, link, snippet].some((held) => held.includes(input)));
+        check.ok(name, named.length === 0, `the hit of ${locator.path} names ${show(named)}`);
+      }
+    };
+    const modes: readonly SearchMode[] = semantic ? ['hybrid', 'keyword', 'semantic'] : ['hybrid', 'keyword'];
+    for (const mode of modes) {
+      for (const level of LEVELS) {
+        const name = `search '${SECRET_WORD}' (${level}, ${mode})`;
+        noneOfIt(name, await v1.search(SECRET_WORD, { mode, level }));
+        noneOfIt(`${name} in its folder`, await v1.search(SECRET_WORD, { mode, level, where: { folder: fixture.excludedFolder } }));
+      }
+    }
+    if (has('related')) {
+      if (semantic) noneOfIt(`related to the text '${SECRET_WORD}'`, await v1.related({ text: SECRET_WORD }, { limit: 100 }));
+      const targets: readonly RelatedTarget[] = [{ path: SECRET }, { locator: { path: SECRET, headings: ['Secret'] } }];
+      for (const target of targets) {
+        await check.rejects('related to the excluded note', () => v1.related(target), 'excluded', inputs);
+      }
+    }
+    if (has('read-section')) {
+      await check.rejects('readSection of the excluded note', () => v1.readSection({ path: SECRET }), 'excluded', inputs);
+    }
+  },
+};
+
+const events: Group = {
+  name: 'events',
+  needs: ['events', 'set-note'],
+  async run({ v1, control, check, has, fixture }) {
+    if (!has('events') || !has('set-note')) return;
+    const heard: IndexChange[] = [];
+    const stop = v1.onIndexChange((change) => heard.push(change));
+    await control?.setNote?.(PLAIN, 'A changed note about the platform.\n');
+    check.ok('a changed note', heard.some((change) => change.paths.includes(PLAIN)), `heard ${show(heard)}`);
+    await control?.setNote?.(SECRET, `# Secret\n\nA changed ${SECRET_WORD}.\n`);
+    const named = heard.flatMap((change) => change.paths).filter((path) => isExcludedPath(fixture, path));
+    check.ok('an excluded note', named.length === 0, `named ${show(named)}`);
+    for (const change of heard) {
+      check.plain('a change', change);
+      check.keysOnly('a change', change, ['paths']);
+    }
+    stop();
+    const before = heard.length;
+    await control?.setNote?.(PLAIN, 'Changed again.\n');
+    check.equal('after unsubscribing', heard.length, before);
+  },
+};
+
+const unload: Group = {
+  name: 'unload',
+  needs: ['unload'],
+  async run({ v1, control, check, has }) {
+    if (!has('unload')) return;
+    let calls = 0;
+    if (has('events')) {
+      v1.onStatusChange(() => calls++);
+      v1.onIndexChange(() => calls++);
+    }
+    await control?.unload?.();
+    const before = calls;
+    const refused = (name: string, call: () => Promise<unknown>): Promise<void> =>
+      check.rejects(name, call, 'not-ready', [], 'unloaded');
+    await refused('search', () => v1.search('lakehouse'));
+    if (has('related')) await refused('related', () => v1.related({ path: GERMAN }));
+    if (has('read-section')) await refused('readSection', () => v1.readSection({ path: GERMAN }));
+    check.equal('status', v1.status().state, 'starting');
+    // A change after the unload, when the backend can still make one.
+    await control?.setNote?.(PLAIN, 'Changed after the unload.\n');
+    check.equal('listeners', calls, before);
+  },
+};
+
+const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, events, unload];
+
+function contextFor(
+  group: string,
+  backend: ConformanceBackend,
+  fixture: ConformanceFixture,
+  unsupported: readonly ConformanceGap[],
+): Context {
+  const { v1, control } = backend;
+  const check = checksFor(group);
+  const missing: Record<ConformanceGap, () => string | null> = {
+    'set-note': () => (control?.setNote ? null : 'control.setNote'),
+    unload: () => (control?.unload ? null : 'control.unload'),
+    events: () => (v1.supports('events') ? null : "supports('events')"),
+    related: () => (v1.supports('related') ? null : "supports('related')"),
+    'read-section': () => (v1.supports('read-section') ? null : "supports('read-section')"),
+  };
+  return {
+    v1,
+    control,
+    fixture,
+    check,
+    has(gap) {
+      if (unsupported.includes(gap)) return false;
+      const lacking = missing[gap]();
+      if (lacking !== null) check.fail('needs', `${lacking} is missing; list '${gap}' in unsupported`);
+      return true;
+    },
+  };
+}
+
+/**
+ * Checks a backend of `api.v1` against the contract, on its own vault. Registers one test per group
+ * of cases at once, each with a new backend.
+ *
+ * @param name - the backend's name, which starts each test's name.
+ * @param createBackend - a backend over the fixture's notes, with its excluded notes excluded.
+ * @param options - see `ConformanceOptions`.
+ */
+export function runConformance(
+  name: string,
+  createBackend: (fixture: ConformanceFixture) => ConformanceBackend | Promise<ConformanceBackend>,
+  options: ConformanceOptions,
+): void {
+  const unsupported = options.unsupported ?? [];
+  for (const group of GROUPS) {
+    const title = `${name}: ${group.name}`;
+    const gap = group.needs.find((need) => unsupported.includes(need));
+    if (gap !== undefined) {
+      const reason = `'${gap}' is listed in unsupported`;
+      if (options.skip) options.skip(title, reason);
+      else options.test(`skipped: ${title} (${reason})`, async () => {});
+      continue;
+    }
+    options.test(title, async () => {
+      const fixture = conformanceFixture();
+      const backend = await createBackend(fixture);
+      try {
+        await group.run(contextFor(group.name, backend, fixture, unsupported));
+      } finally {
+        await backend.dispose?.();
+      }
+    });
+  }
+}
