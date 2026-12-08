@@ -68,7 +68,7 @@ function restrict(...kinds) {
 const coreMessage = 'src/core/ must not depend on outside systems, not even for types (ADR 0001). Define a port instead.';
 
 export default defineConfig([
-  globalIgnores(['dist/', 'main.js', 'node_modules/', 'tests/fixtures/']),
+  globalIgnores(['dist/', 'main.js', 'node_modules/', 'tests/fixtures/', 'packages/obsidian-latent/dist-types/']),
   ...obsidianmd.configs.recommended,
   {
     languageOptions: {

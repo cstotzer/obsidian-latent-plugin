@@ -1,3 +1,26 @@
-// The contract types, getAPI, whenReady, isLatentError, the fake and the
-// conformance suite arrive with the public-api-v1 change. Nothing is exported yet.
-export {};
+// The public surface of `obsidian-latent`: the types of `api.v1` and the helpers to reach it. Every
+// name here is part of the contract and shows in etc/obsidian-latent.api.md.
+
+export { getAPI, whenReady, LATENT_API_READY_EVENT, type AppLike } from './access';
+export { isLatentError, type LatentError, type LatentErrorCode, type NotReadyReason } from './errors';
+export type {
+  Feature,
+  Filter,
+  Hit,
+  IndexChange,
+  IndexState,
+  IndexStatus,
+  LatentApi,
+  LatentV1,
+  Locator,
+  PropertyOperator,
+  ReadSectionOptions,
+  RelatedOptions,
+  RelatedTarget,
+  SearchLevel,
+  SearchMode,
+  SearchOptions,
+  SearchResponse,
+  SectionText,
+  Unsubscribe,
+} from './v1';
