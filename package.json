@@ -1,6 +1,6 @@
 {
   "name": "latent-plugin",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "description": "Latent: a semantic index of the vault with a stable API for other plugins",
   "main": "main.js",
@@ -42,5 +42,10 @@
     "minisearch": "7.2.0",
     "picomatch": "4.0.7",
     "rotating-file-stream": "3.2.10"
+  },
+  "overrides": {
+    "@microsoft/eslint-plugin-sdl": {
+      "eslint-plugin-n": "17.24.0"
+    }
   }
 }
