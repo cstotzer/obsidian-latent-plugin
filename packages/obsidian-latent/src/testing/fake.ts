@@ -1,8 +1,30 @@
 // A fake of `api.v1` for callers' tests (api-conformance design D2). In memory, no timer, no I/O,
 // no dependency, and it never logs.
 
-import type { LatentErrorCode, NotReadyReason } from '../errors';
-import type { IndexStatus, LatentApi, LatentV1 } from '../v1';
+import { createLatentError, type LatentError, type LatentErrorCode, type NotReadyReason } from '../errors';
+import type {
+  Hit,
+  IndexChange,
+  IndexStatus,
+  LatentApi,
+  LatentV1,
+  Locator,
+  SearchResponse,
+  SectionText,
+  Unsubscribe,
+} from '../v1';
+import { filled, parseNote, tokenize, type HeadingStep, type Lines, type ParsedNote, type Section } from './markdown';
+import {
+  checkReadSection,
+  checkRelated,
+  checkSearch,
+  compileFilter,
+  throwIfAborted,
+  type RankedRequest,
+  type ReadRequest,
+  type RelatedRequest,
+  type SearchRequest,
+} from './requests';
 
 /** A note of the fake: its Markdown, or the Markdown with the time it was last modified. */
 export type FakeNote =
@@ -48,4 +70,265 @@ export interface FakeLatent {
   readonly v1: LatentV1;
   /** Drives the fake. */
   readonly control: FakeControl;
+}
+
+const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link'];
+const SNIPPET_LENGTH = 160;
+
+interface HeldNote {
+  readonly parsed: ParsedNote;
+  readonly modified: number | null;
+}
+
+const isMarkdown = (path: string): boolean => path.toLowerCase().endsWith('.md');
+const titleOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+
+const sameHeadings = (a: readonly HeadingStep[], b: readonly HeadingStep[]): boolean =>
+  a.length === b.length && a.every((step, i) => step.text === b[i].text && step.ordinal === b[i].ordinal);
+
+const sameLines = (a: Lines, b: Lines | null): boolean => b !== null && a[0] === b[0] && a[1] === b[1];
+
+function locatorOf(path: string, headings: readonly HeadingStep[] | null, lines?: Lines): Locator {
+  return {
+    path,
+    ...(headings ? { headings: headings.map((step) => step.text) } : {}),
+    ...(headings?.some((step) => step.ordinal > 1) ? { headingOrdinals: headings.map((step) => step.ordinal) } : {}),
+    ...(lines ? { lines: [lines[0], lines[1]] as const } : {}),
+  };
+}
+
+/** The path without `.md`, and the last heading. Latent uses Obsidian's shortest unique name instead. */
+function linkOf(path: string, headings: readonly HeadingStep[] | null): string {
+  const note = path.replace(/\.md$/i, '');
+  const heading = headings?.[headings.length - 1]?.text.replace(/[#|^:[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return heading ? `${note}#${heading}` : note;
+}
+
+/** The words of a section: its heading path, the note's name and its text. */
+const wordsOf = (path: string, section: Section): string[] =>
+  tokenize([titleOf(path), ...section.headings.map((step) => step.text), section.text].join('\n'));
+
+/** Whole lines while they fit; a longer first line is cut, never through a surrogate pair. */
+function cutAt(text: string, maxChars: number): string {
+  const lineBreak = text.lastIndexOf('\n', maxChars);
+  if (lineBreak > 0) return text.slice(0, lineBreak).trimEnd();
+  const code = text.charCodeAt(maxChars - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? maxChars - 1 : maxChars);
+}
+
+/** Without the keys set to undefined, so that the status stays plain data. */
+const defined = <T extends object>(value: T): T =>
+  Object.fromEntries(Object.entries(value).filter(([, held]) => held !== undefined)) as T;
+
+/** Listeners of one event; one that throws does not stop the next. */
+function listenerSet<E>(): { add(listener: (event: E) => void): Unsubscribe; emit(event: () => E): void; clear(): void } {
+  const listeners = new Set<(event: E) => void>();
+  return {
+    add(listener) {
+      const held = (event: E): void => listener(event);
+      listeners.add(held);
+      return () => {
+        listeners.delete(held);
+      };
+    },
+    emit(event) {
+      for (const listener of [...listeners]) {
+        try {
+          listener(event());
+        } catch {
+          // The fake has no logger, and a caller's test must see its own assertions only.
+        }
+      }
+    },
+    clear: () => listeners.clear(),
+  };
+}
+
+/**
+ * A fake of Latent's API over a few Markdown notes, for the tests of a caller's plugin. It ranks by
+ * the query's words in every mode, deterministically; it does not imitate Latent's ranking, snippets
+ * or Obsidian's link names.
+ *
+ * @param options - see `FakeLatentOptions`.
+ */
+export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
+  const { excluded = [], semantic = true } = options;
+  const returnable = new Set((options.returnableProperties ?? []).map((name) => name.toLowerCase()));
+  const isReturnable = (name: string): boolean => returnable.has(name.toLowerCase());
+  const isExcluded = (path: string): boolean => excluded.some((entry) => (entry.endsWith('/') ? path.startsWith(entry) : path === entry));
+
+  const notes = new Map<string, HeldNote>();
+  const hold = (path: string, note: FakeNote): void => {
+    const { markdown, modified } = typeof note === 'string' ? { markdown: note, modified: undefined } : note;
+    const time = modified === undefined ? Number.NaN : Date.parse(modified);
+    notes.set(path, { parsed: parseNote(markdown), modified: Number.isNaN(time) ? null : time });
+  };
+  for (const [path, note] of Object.entries(options.notes)) {
+    if (isMarkdown(path)) hold(path, note);
+  }
+  /** What a search can return, in path order. */
+  const inScope = (): [string, HeldNote][] =>
+    [...notes].filter(([path]) => !isExcluded(path)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+  let unloaded = false;
+  let overrides: Partial<IndexStatus> = { ...options.status };
+  let failure: LatentError | null = null;
+  const statusListeners = listenerSet<IndexStatus>();
+  const indexListeners = listenerSet<IndexChange>();
+
+  const status = (): IndexStatus => {
+    if (unloaded) return { state: 'starting', counts: { notes: 0, sections: 0 }, semantic: false };
+    const held = inScope();
+    const counts = { notes: held.length, sections: held.reduce((sum, [, note]) => sum + note.parsed.sections.length, 0) };
+    return structuredClone(defined<IndexStatus>({ state: 'ready', counts, semantic, ...overrides }));
+  };
+
+  /** The sections that hold any of the words, best first, then by path and line. */
+  function rank(
+    terms: readonly string[],
+    { level, limit, where }: RankedRequest,
+    skip: (path: string, section: Section) => boolean = () => false,
+  ): Hit[] {
+    const wanted = [...new Set(terms)];
+    const matches = where ? compileFilter(where) : null;
+    const scored: { path: string; section: Section; score: number }[] = [];
+    for (const [path, { parsed, modified }] of inScope()) {
+      if (matches && !matches({ path, tags: parsed.tags, properties: parsed.properties, modified })) continue;
+      for (const section of parsed.sections) {
+        if (skip(path, section)) continue;
+        const words = new Set(wordsOf(path, section));
+        const found = wanted.filter((term) => words.has(term)).length;
+        if (found > 0) scored.push({ path, section, score: found / wanted.length });
+      }
+    }
+    // The sort keeps the order of path and line among equal scores.
+    scored.sort((a, b) => b.score - a.score);
+    const seen = new Set<string>();
+    const hits = level === 'note' ? scored.filter(({ path }) => !seen.has(path) && seen.add(path)) : scored;
+    return hits.slice(0, limit).map(({ path, section, score }) => {
+      const headings = level === 'note' ? null : section.headings;
+      return {
+        locator: locatorOf(path, headings, level === 'note' ? undefined : section.lines),
+        title: titleOf(path),
+        link: linkOf(path, headings),
+        snippet: section.text.slice(0, SNIPPET_LENGTH),
+        score,
+      };
+    });
+  }
+
+  const partial = (): boolean => status().state !== 'ready';
+
+  function search(request: SearchRequest): SearchResponse {
+    const { mode } = request;
+    if (mode === 'semantic' && !semantic) throw createLatentError('not-ready', 'model-missing');
+    return { results: rank(tokenize(request.query), request), partial: partial(), mode: semantic ? mode : 'keyword' };
+  }
+
+  /** The note, after the exclusion was asked: an excluded one is never looked at. */
+  function noteAt(path: string): HeldNote {
+    if (!isMarkdown(path)) throw createLatentError('not-found');
+    if (isExcluded(path)) throw createLatentError('excluded');
+    const note = notes.get(path);
+    if (!note) throw createLatentError('not-found');
+    return note;
+  }
+
+  function related(request: RelatedRequest): SearchResponse {
+    const { target, level } = request;
+    if (target.kind === 'text') {
+      if (!semantic) throw createLatentError('not-ready', 'model-missing');
+      return { results: rank(tokenize(target.text), request), partial: partial(), mode: 'semantic' };
+    }
+    const { parsed } = noteAt(target.path);
+    if (!semantic) throw createLatentError('not-ready', 'no-vectors');
+    const sources =
+      target.kind === 'path' ? parsed.sections : parsed.sections.filter((section) => sameHeadings(section.headings, target.headings));
+    if (target.kind === 'section' && sources.length === 0) throw createLatentError('not-found');
+    const results = rank(
+      sources.flatMap((section) => wordsOf(target.path, section)),
+      request,
+      (path, section) =>
+        path === target.path && (level === 'note' || target.kind === 'path' || sameHeadings(section.headings, target.headings)),
+    );
+    return { results, partial: partial(), mode: 'semantic' };
+  }
+
+  function readSection({ path, headings, lines: given, maxChars }: ReadRequest): SectionText {
+    const { parsed } = noteAt(path);
+    const { lines, bodyStart } = parsed;
+    let extent: Lines;
+    let own: Lines | null = null;
+    if (!headings) {
+      const start = Math.min(bodyStart, lines.length - 1);
+      extent = filled(lines, bodyStart, lines.length) ?? [start, start];
+    } else if (headings.length === 0) {
+      const preamble = parsed.sections.find((section) => section.headings.length === 0);
+      if (!preamble) throw createLatentError('not-found');
+      extent = preamble.lines;
+    } else {
+      const heading = parsed.headings.find((candidate) => sameHeadings(candidate.path, headings));
+      if (!heading) throw createLatentError('not-found');
+      ({ extent, own } = heading);
+    }
+    const markdown = lines.slice(extent[0], extent[1] + 1).join('\n').trimEnd();
+    const truncated = markdown.length > maxChars;
+    return {
+      locator: locatorOf(path, headings, extent),
+      link: linkOf(path, headings),
+      text: truncated ? cutAt(markdown, maxChars) : markdown,
+      // A hit holds the section's own lines, a read the lines of everything under the heading.
+      stale: given !== null && !sameLines(given, extent) && !sameLines(given, own),
+      ...(truncated ? { truncated: true as const } : {}),
+    };
+  }
+
+  const checkLoaded = (): void => {
+    if (unloaded) throw createLatentError('not-ready', 'unloaded');
+  };
+
+  /** One call, in the order Latent refuses in: unloaded, a failure asked for, the request, the signal. */
+  async function answer<R extends { readonly signal: AbortSignal | undefined }, T>(check: () => R, work: (request: R) => T): Promise<T> {
+    checkLoaded();
+    const asked = failure;
+    failure = null;
+    if (asked) throw asked;
+    const request = check();
+    throwIfAborted(request.signal);
+    return work(request);
+  }
+
+  const v1: LatentV1 = {
+    apiVersion: '1.0.0',
+    supports: (feature) => FEATURES.includes(feature),
+    status,
+    search: (query, searchOptions) => answer(() => checkSearch(query, searchOptions, isReturnable), search),
+    related: (target, relatedOptions) => answer(() => checkRelated(target, relatedOptions, isReturnable), related),
+    readSection: (locator, readOptions) => answer(() => checkReadSection(locator, readOptions), readSection),
+    onStatusChange: (listener) => (unloaded ? () => {} : statusListeners.add(listener)),
+    onIndexChange: (listener) => (unloaded ? () => {} : indexListeners.add(listener)),
+  };
+
+  const control: FakeControl = {
+    setStatus(next) {
+      overrides = { ...overrides, ...next };
+      statusListeners.emit(status);
+    },
+    setNote(path, note) {
+      if (!isMarkdown(path)) return;
+      if (note !== null) hold(path, note);
+      else if (!notes.delete(path)) return;
+      if (!isExcluded(path)) indexListeners.emit(() => ({ paths: [path] }));
+    },
+    failNext(code, reason) {
+      failure = createLatentError(code, reason);
+    },
+    unload() {
+      unloaded = true;
+      statusListeners.clear();
+      indexListeners.clear();
+    },
+  };
+
+  return { api: { versions: [1], v1 }, v1, control };
 }

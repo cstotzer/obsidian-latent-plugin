@@ -5,6 +5,9 @@
 ```ts
 
 // @public
+export function createFakeLatent(options: FakeLatentOptions): FakeLatent;
+
+// @public
 export interface FakeControl {
     failNext(code: LatentErrorCode, reason?: NotReadyReason): void;
     setNote(path: string, note: FakeNote | null): void;
