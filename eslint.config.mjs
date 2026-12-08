@@ -68,7 +68,7 @@ function restrict(...kinds) {
 const coreMessage = 'src/core/ must not depend on outside systems, not even for types (ADR 0001). Define a port instead.';
 
 export default defineConfig([
-  globalIgnores(['dist/', 'main.js', 'node_modules/', 'tests/fixtures/']),
+  globalIgnores(['dist/', 'main.js', 'node_modules/', 'tests/fixtures/', 'packages/obsidian-latent/dist-types/']),
   ...obsidianmd.configs.recommended,
   {
     languageOptions: {
@@ -182,7 +182,12 @@ export default defineConfig([
     // statically (the desktop adapter is loaded lazily behind Platform.isDesktopApp), and never the
     // embedding runtime (it reaches main.js only as the worker's source text, ADR 0003).
     files: ['src/main.ts'],
-    rules: { '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'onnxruntime') },
+    plugins: { architecture },
+    rules: {
+      // For the one folder rule of the entry point: it reaches the types package only through src/api/.
+      'architecture/folder-boundaries': 'error',
+      '@typescript-eslint/no-restricted-imports': restrict('node', 'electron', 'transformers', 'onnxruntime'),
+    },
   },
   {
     // The only .ts file that may sit directly in src/ is main.ts; the folder-boundaries rule

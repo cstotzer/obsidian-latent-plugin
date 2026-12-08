@@ -41,3 +41,10 @@ test('facts: null while the metadata is not read, for a folder and for an unknow
   assert.equal(notes.facts('F'), null, 'a folder is no note');
   assert.equal(notes.facts('missing.md'), null);
 });
+
+test('exists: a file at the path, not a folder and not a path without a file', () => {
+  const notes = new ObsidianVaultNotes(app({ files: ['a.md'], folders: ['F.md'] }));
+  assert.equal(notes.exists('a.md'), true, 'also while its metadata is not read');
+  assert.equal(notes.exists('F.md'), false);
+  assert.equal(notes.exists('gone.md'), false);
+});

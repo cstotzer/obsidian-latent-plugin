@@ -7,7 +7,7 @@ import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';
 import type { ExcludedFiles } from '../ports/excluded-files';
 import type { VaultNotes } from '../ports/vault-notes';
-import { compileScope, decide, type CompiledScope, type Decision, type NoteFacts } from './decide';
+import { compileScope, decide, decideGone, type CompiledScope, type Decision, type NoteFacts } from './decide';
 import { issuesOfStored, type RuleLineIssue, type StoredRuleLine } from './rules';
 import type { IndexScopeSettings } from './settings';
 
@@ -85,6 +85,12 @@ export class IndexScope {
   decide(path: string): Decision {
     const facts = this.compiled.usesMetadata ? this.deps.vault.facts(path) : null;
     return decide(path, facts, this.compiled, this.askObsidian(path));
+  }
+
+  /** As `decide` for a note in the vault; a note that is gone is decided by its path alone. */
+  decideGone(path: string): Decision {
+    if (this.deps.vault.exists(path)) return this.decide(path);
+    return decideGone(path, this.compiled, this.askObsidian(path));
   }
 
   /** The same decision for a caller that already holds the note's facts. */

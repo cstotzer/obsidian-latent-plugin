@@ -2,7 +2,7 @@
 
 How Latent is built. Parts marked **exists** are in the repo; the rest is the **target**, and each change that builds a part replaces "target" with what exists and updates this file in the same change. Why it is built this way is in `adr/`.
 
-Today (`scaffold`, `settings-and-logging`, `embedding-runtime`, `embedding-threads`, `model-download`, `model-sources`, `index-scope`, `section-index`, `index-store`, `index-sync`, `hybrid-search` and `related-and-read`): the build, the lint rules, the tests and the CI setup, the settings store and tab (`plugin-settings`), the diagnostic log (`diagnostics-logging`) and the embedding runtime (`embedding-model`: pinned model files, a download that resumes and retries with a settings group and a progress notice, company mirror endpoints, an import of the files from the device, the cache, the embedding worker, the self-test command) and the index scope (`index-scope`: which notes Latent may index, decided in one place, [ADR 0004](adr/0004-index-scope-is-decided-in-one-place.md)) and the index (`vault-index`: the notes in scope split into sections and embedded, kept on the device, loaded at start and following the vault on its own per device, [ADR 0006](adr/0006-the-index-stays-on-the-device.md), [ADR 0007](adr/0007-the-index-follows-the-vault-on-its-own-per-device.md)), and search over it by meaning and keywords with the command "Search notes" (`retrieval`, [ADR 0008](adr/0008-keyword-search-follows-the-vault-on-every-device.md)), related notes with the command "Show related notes" and reading one section.
+Today (`scaffold`, `settings-and-logging`, `embedding-runtime`, `embedding-threads`, `model-download`, `model-sources`, `index-scope`, `section-index`, `index-store`, `index-sync`, `hybrid-search`, `related-and-read` and `public-api-v1`): the build, the lint rules, the tests and the CI setup, the settings store and tab (`plugin-settings`), the diagnostic log (`diagnostics-logging`) and the embedding runtime (`embedding-model`: pinned model files, a download that resumes and retries with a settings group and a progress notice, company mirror endpoints, an import of the files from the device, the cache, the embedding worker, the self-test command) and the index scope (`index-scope`: which notes Latent may index, decided in one place, [ADR 0004](adr/0004-index-scope-is-decided-in-one-place.md)) and the index (`vault-index`: the notes in scope split into sections and embedded, kept on the device, loaded at start and following the vault on its own per device, [ADR 0006](adr/0006-the-index-stays-on-the-device.md), [ADR 0007](adr/0007-the-index-follows-the-vault-on-its-own-per-device.md)), and search over it by meaning and keywords with the command "Search notes" (`retrieval`, [ADR 0008](adr/0008-keyword-search-follows-the-vault-on-every-device.md)), related notes with the command "Show related notes" and reading one section, and the public API `api.v1` for other plugins (`public-api`, [ADR 0010](adr/0010-the-public-api-grows-by-version-namespace.md)).
 
 ## Runtime model
 
@@ -33,16 +33,16 @@ Hexagonal, like Copilot Agents (its ADR 0011). **Exists:** ESLint enforces the i
 | Folder | Holds | May import |
 |---|---|---|
 | `src/core/` | Domain: scope rules, chunking, ranking and fusion, filters, index model, sync logic, settings sections, ports. **Exists:** `events/`, `settings/`, `diagnostics/`, `ports/`, `embedding/`, `index-scope/`, `vault-index/`, `retrieval/` | nothing outside `src/core/` (no Obsidian, no Node, no transformers.js, no ONNX Runtime) |
-| `src/adapters/obsidian/` | Vault, metadata cache, `requestUrl`, plugin data, events. **Exists:** `settings-storage.ts`, `vault-log-sink.ts`, `copy-log.ts`, `request-url-fetcher.ts`, `vault-notes.ts`, `excluded-files.ts`, `note-reader.ts`, `index-id.ts` | `obsidian`, `src/core/` |
+| `src/adapters/obsidian/` | Vault, metadata cache, `requestUrl`, plugin data, events. **Exists:** `settings-storage.ts`, `vault-log-sink.ts`, `copy-log.ts`, `request-url-fetcher.ts`, `vault-notes.ts`, `excluded-files.ts`, `note-reader.ts`, `index-id.ts`, `link-text.ts` | `obsidian`, `src/core/` |
 | `src/adapters/embedding/` | **Exists:** the worker host (`worker-host.ts`, `protocol.ts`), the model cache (`idb-model-store.ts`), the cross-window lock (`download-lock.ts`), the incremental SHA-256 (`sha256.ts`) and, in `worker/`, the worker itself (`index.ts`, `setup.ts`). Main thread and worker; **no `obsidian`** ([ADR 0003](adr/0003-model-files-come-only-through-requesturl.md)) | `idb`, `@noble/hashes`, `src/core/`; `@huggingface/transformers` and `onnxruntime-web` **only in `worker/`** ([ADR 0003](adr/0003-model-files-come-only-through-requesturl.md), narrowing [ADR 0001](adr/0001-layers-and-node-only-in-the-desktop-adapter.md)) |
 | `src/adapters/index-db/` | **Exists:** the saved index in IndexedDB (`idb-index-database.ts`); **no `obsidian`** ([ADR 0006](adr/0006-the-index-stays-on-the-device.md)) | `idb`, `src/core/` |
 | `src/adapters/desktop/` | MCP HTTP server, file log sink, other Node/Electron code; loaded only behind `Platform.isDesktopApp`; does not import `obsidian` ([ADR 0002](adr/0002-settings-and-logging-follow-copilot-agents.md)). **Exists:** `index.ts` (the one module `main.ts` loads), `file-log-sink.ts`, `log-paths.ts`, `shell.ts` | Node built-ins, `electron`, `rotating-file-stream`, `@modelcontextprotocol/sdk`, `src/core/` |
-| `src/api/` | The public API object (`api.v1`), envelopes, errors, events; maps core results to the contract types | `src/core/`, `packages/obsidian-latent` types |
+| `src/api/` | The public API object (`api.v1`), errors, events; maps core results to the contract types. **Exists:** `latent-v1.ts`, `mapping.ts`, `status.ts`, `errors.ts`, `events.ts`, `registration.ts` | `src/core/`, `packages/obsidian-latent` (the only folder that may) |
 | `src/ui/` | Settings tab, query view, status bar. **Exists:** `settings/` (`settings-tab.ts`, `context.ts`, `diagnostics-group.ts`, `embedding-group.ts`, `index-scope-group.ts`, `vault-index-group.ts`, `confirm-modal.ts`), `vault-index/` (`build-notice.ts`), `search/` (`search-modal.ts`, `open-hit.ts`) and `embedding/` (`download-notice.ts`, `file-picker.ts`) | `obsidian`, `src/api/` (the query view uses only the public API), `src/core/` |
-| `src/main.ts` | Wiring. **Exists:** logger, store, diagnostics service, settings tab, the embedding model's ports, host and command, the index scope's two adapters and its one service, the vault index (note reader, index database, index id, persistent store, service), its load after layout ready, its two commands and its build notice, the keyword index, the search service and the command "Search notes" | everything, except static imports of Node built-ins, `electron`, `@huggingface/transformers` and `onnxruntime-web` (the desktop adapter is loaded lazily; the runtime reaches `main.js` only as the worker's source text) |
-| `packages/obsidian-latent/` | The npm types package: contract types, `getAPI`, `whenReady`, `isLatentError`, the fake (`createFakeLatent`) and the conformance suite | nothing from `src/` |
+| `src/main.ts` | Wiring. **Exists:** logger, store, diagnostics service, settings tab, the embedding model's ports, host and command, the index scope's two adapters and its one service, the vault index (note reader, index database, index id, persistent store, service), its load after layout ready, its two commands and its build notice, the keyword index, the search service and the command "Search notes", and the public API (registered on the plugin instance, removed first on unload) | everything, except static imports of Node built-ins, `electron`, `@huggingface/transformers` and `onnxruntime-web` (the desktop adapter is loaded lazily; the runtime reaches `main.js` only as the worker's source text) |
+| `packages/obsidian-latent/` | The npm types package. **Exists:** `src/v1.ts` (contract types), `access.ts` (`getAPI`, `whenReady`), `errors.ts` (`isLatentError`), `index.ts` (the public surface) and the API report `etc/obsidian-latent.api.md`. Target: the fake (`createFakeLatent`) and the conformance suite | nothing from `src/` |
 
-Which folders exist today: `src/core/`, `src/adapters/obsidian/`, `src/adapters/desktop/`, `src/adapters/embedding/` (with `worker/`), `src/adapters/index-db/`, `src/ui/settings/`, `src/ui/embedding/`, `src/ui/vault-index/`, `src/ui/search/`, `src/main.ts` and `packages/obsidian-latent/src/index.ts` (private skeleton, no exports; an npm workspace, so one `package-lock.json` covers both). The other `src/` folder (`src/api/`) gets no placeholder: the lint blocks match by glob and apply as soon as a file appears.
+Which folders exist today: `src/core/`, `src/adapters/obsidian/`, `src/adapters/desktop/`, `src/adapters/embedding/` (with `worker/`), `src/adapters/index-db/`, `src/ui/settings/`, `src/ui/embedding/`, `src/ui/vault-index/`, `src/ui/search/`, `src/api/`, `src/main.ts` and `packages/obsidian-latent/src/` (private, not published yet; an npm workspace, so one `package-lock.json` covers both).
 
 `@huggingface/transformers` and `onnxruntime-web` (also `onnxruntime-common`, `onnxruntime-node`, and their subpaths) are banned everywhere except `src/adapters/embedding/worker/` (ESLint kinds `transformers` and `onnxruntime`); `src/adapters/embedding/` bans `obsidian` (message naming ADR 0003), `src/adapters/index-db/` too (message naming ADR 0006). Node built-ins (every name in `node:module`'s `builtinModules`, with and without `node:`) and `electron` are loaded only in `src/adapters/desktop/`, lazily behind `Platform.isDesktopApp` (the Electron app; `Platform.isDesktop` is the UI mode, not the runtime). `no-console` is an error in `src/` and `packages/`, except in `src/core/diagnostics/console-sink.ts`. `no-restricted-globals` bans the Node globals `process`, `Buffer`, `global`, `__dirname`, `__filename` and `setImmediate` in `src/` outside `src/adapters/desktop/`.
 
@@ -139,7 +139,7 @@ The **tab** (`src/ui/settings/settings-tab.ts`) uses Obsidian's declarative API 
 
 ## Retrieval
 
-**Exists** (`retrieval`, the `hybrid-search` and `related-and-read` changes). Search over note sections by meaning and by keywords, for the command "Search notes"; related notes by meaning, for the command "Show related notes"; and reading one section (no UI yet). The public API (target) will serve the same services.
+**Exists** (`retrieval`, the `hybrid-search` and `related-and-read` changes). Search over note sections by meaning and by keywords, for the command "Search notes"; related notes by meaning, for the command "Show related notes"; and reading one section (no UI yet). The public API serves the same services.
 
 | Where | What |
 |---|---|
@@ -147,7 +147,7 @@ The **tab** (`src/ui/settings/settings-tab.ts`) uses Obsidian's declarative API 
 | `src/core/retrieval/keyword-index.ts` | `KeywordIndex`, the `KeywordSink` the run engine feeds: BM25 over sections (`minisearch`, the only file that imports it), prefix and one-edit matches, swapped neighbouring letters in words of 5 or more; in memory only, never saved |
 | `src/core/retrieval/vector-search.ts` | cosine over the store's normalized vectors, flat; the mean vector of a related note or section |
 | `src/core/retrieval/fusion.ts` | the best entry per section or note, and reciprocal rank fusion (k = 60) of the two rankings |
-| `src/core/retrieval/request.ts`, `filters.ts` | validation of the options and the filters (folder, tag, property, date, `and`/`or`/`not`); a property filter only on a returnable property; a note without metadata matches no tag or property condition, also under `not` |
+| `src/core/retrieval/request.ts`, `filters.ts` | validation of the options and the filters (folder, tag, property, date, `all`/`any`/`not`); a property filter only on a returnable property; a note without metadata matches no tag or property condition, also under `not` |
 | `src/core/retrieval/snippets.ts` | the snippet (200 characters) and line range, from the note as it is now |
 | `src/core/retrieval/search.ts`, `errors.ts` | `SearchService`: validate, rank, fuse, ask `IndexScope` again for every hit, read and snip; `partial` and the mode that really ran; errors with a stable `code` (`invalid-argument`, `not-ready`, `aborted`, `backend-failed`, `internal`, `not-found`, `excluded`) |
 | `src/core/retrieval/query-embedder.ts` | `QueryEmbedder`: the model as queries use it (one shared load, a failed load not retried until the model files change), one instance for search and related |
@@ -163,6 +163,21 @@ The **tab** (`src/ui/settings/settings-tab.ts`) uses Obsidian's declarative API 
 - **Related:** a note or section target is compared by the mean of its stored vectors and never loads the model; a free text does. The target is checked in this order: scope (`excluded`), the file (`not-found`), the index (`not-ready` `loading` or `no-vectors`), its stored rows (`source-not-indexed`, or `not-found` for an unknown heading). The answer is partial when the target's vectors are older than its file or notes in scope are not in the saved index.
 - **Reading a section:** the heading with everything under it up to the next heading of the same or a higher level, without frontmatter and comments, and `excluded` before `not-found` ([ADR 0009](adr/0009-a-section-read-returns-the-heading-with-everything-under-it.md)). `stale` compares line numbers with the caller's and the keyword index's.
 - **Logging** (source `retrieval`): counts, kinds and timings; never the query or target text, a term, a snippet, a heading, a filter value or a path.
+
+## Public API
+
+**Exists** (`public-api`, the `public-api-v1` change). `api.v1` on the plugin instance, for other plugins; the consumer guide is [api.md](api.md), the evolution rules are [ADR 0010](adr/0010-the-public-api-grows-by-version-namespace.md).
+
+| Where | What |
+|---|---|
+| `packages/obsidian-latent/src/` | the contract (`v1.ts`), `getAPI` and `whenReady` (`access.ts`), `LatentError` and `isLatentError` (`errors.ts`); no dependency, `app` typed structurally |
+| `src/api/latent-v1.ts`, `mapping.ts`, `status.ts`, `errors.ts` | the arguments go to core as given; answers are mapped field by field into new plain objects; core errors keep their code and reason, anything else is `internal`; after unload every call rejects `unloaded` |
+| `src/api/events.ts` | `onStatusChange` (at most one a second) and `onIndexChange`; every path is checked with `IndexScope` right before it is told (`decideGone` for a note that is gone) |
+| `src/api/registration.ts` | sets `plugin.api`, then fires the workspace event `latent:api-ready`; unload removes it first |
+| `src/core/ports/link-text.ts`, `src/adapters/obsidian/link-text.ts` | `LinkText`: the wikilink target of a note and heading, from Obsidian's `fileToLinktext` and `stripHeadingForLink` |
+| `VaultIndex.subscribeChanges` | the "notes changed" event of core: the paths whose search results changed, after a run, an intermediate save, a removal or move, a scope change, a load or a delete |
+
+- **Logging** (source `public-api`): registration, and per call its name, time and result count or error code; never a query, target, path, heading, link, snippet or note text, and no caller.
 
 ## Tests
 
@@ -213,12 +228,17 @@ Chosen in `hybrid-search` (runtime dependency, exact version):
 | Vector search | none: flat `Float32Array`, cosine on normalized vectors | Built; fast enough for tens of thousands of sections, no WASM index needed in v1 |
 | Fusion | none: reciprocal rank fusion in core | Built; a few lines |
 
+Chosen in `public-api-v1` (development dependency):
+
+| Need | Library | Why |
+|---|---|---|
+| API report | `@microsoft/api-extractor` `7.60.2` (exact) | `npm run api:check` fails on an unplanned change of the API; never in the bundle |
+
 Proposed for later changes:
 
 | Need | Library | Why |
 |---|---|---|
 | MCP endpoint | `@modelcontextprotocol/sdk` (Streamable HTTP server transport) on Node `http` | Official TypeScript SDK |
-| API report | `@microsoft/api-extractor` | Fails CI on unplanned API changes |
 
 ## Data identity
 

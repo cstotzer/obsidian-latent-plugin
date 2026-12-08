@@ -1,0 +1,228 @@
+// The contract of `api.v1` (public-api design D1, D3, D5 to D7; ADR 0010). Within version 1 it only
+// grows: calls, optional options, optional result fields, features and values of open enums. Results
+// are plain JSON data.
+//
+// Open enums are written `'a' | 'b' | (string & {})`: a later 1.x may add values.
+
+import type { LatentErrorCode } from './errors';
+
+/**
+ * A feature of the API, for `supports`. An open enum: ask `supports` before using a feature that is
+ * newer than 1.0.
+ */
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | (string & {});
+
+/** What a hit stands for: one section of a note, or a whole note. */
+export type SearchLevel = 'section' | 'note';
+
+/** How a search ranks: by meaning and keywords, by meaning alone, or by keywords alone. */
+export type SearchMode = 'hybrid' | 'semantic' | 'keyword';
+
+/** How a property filter compares. */
+export type PropertyOperator = 'exists' | 'eq' | 'ne' | 'contains' | 'lt' | 'lte' | 'gt' | 'gte';
+
+/**
+ * Which notes may be returned; one kind per object, at most 8 deep and 64 filters in all. A property
+ * filter may name only properties the user listed as returnable. `exists` takes no `value`; `lt`,
+ * `lte`, `gt` and `gte` compare numbers or ISO dates. `modified` takes ISO dates or date-times.
+ */
+export type Filter =
+  | { readonly all: readonly Filter[] }
+  | { readonly any: readonly Filter[] }
+  | { readonly not: Filter }
+  | { readonly tag: string }
+  | { readonly folder: string }
+  | { readonly property: string; readonly op: PropertyOperator; readonly value?: string | number | boolean }
+  | { readonly modified: { readonly after?: string; readonly before?: string } };
+
+/** The options of `search`. */
+export interface SearchOptions {
+  /** How many hits at most: 10 by default, 1 to 100. */
+  readonly limit?: number;
+  /** `section` by default. */
+  readonly level?: SearchLevel;
+  /** `hybrid` by default; it answers by keyword when search by meaning cannot run. */
+  readonly mode?: SearchMode;
+  /** Only notes that match. */
+  readonly where?: Filter;
+  /** Stops the call, which then rejects with `aborted`. */
+  readonly signal?: AbortSignal;
+}
+
+/** The options of `related`. */
+export interface RelatedOptions {
+  /** How many hits at most: 10 by default, 1 to 100. */
+  readonly limit?: number;
+  /** `note` by default. */
+  readonly level?: SearchLevel;
+  /** Only notes that match. */
+  readonly where?: Filter;
+  /** Stops the call, which then rejects with `aborted`. */
+  readonly signal?: AbortSignal;
+}
+
+/** The options of `readSection`. */
+export interface ReadSectionOptions {
+  /** How long the text may be: 20,000 by default, 1 to 100,000. */
+  readonly maxChars?: number;
+  /** Stops the call, which then rejects with `aborted`. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * What `related` compares with: a note (by vault path), a section (by locator) or a free text of at
+ * most 10,000 characters. Exactly one of the three.
+ */
+export type RelatedTarget = { readonly path: string } | { readonly locator: Locator } | { readonly text: string };
+
+/** Where a note or a section is. */
+export interface Locator {
+  /** The vault path of the note. */
+  readonly path: string;
+  /** The heading path of the section; absent for a whole note, empty for the text before the first heading. */
+  readonly headings?: readonly string[];
+  /** Which occurrence each heading is, from 1; present only when some heading is not the first of its name. */
+  readonly headingOrdinals?: readonly number[];
+  /** First and last line, from 0; absent for a whole note. */
+  readonly lines?: readonly [number, number];
+}
+
+/** One result of a search or a related call. */
+export interface Hit {
+  /** Where it is. */
+  readonly locator: Locator;
+  /** The note's name without `.md`. */
+  readonly title: string;
+  /**
+   * Link text that opens the note, and the section if there is one, written as `[[link]]` in any note
+   * of the vault.
+   */
+  readonly link: string;
+  /** A piece of the text; may be empty. */
+  readonly snippet: string;
+  /** In (0, 1]. Scores rank the hits within one response only; do not compare them across responses. */
+  readonly score: number;
+}
+
+/** The answer of `search` and `related`. */
+export interface SearchResponse {
+  /** Best first. */
+  readonly results: readonly Hit[];
+  /** True when the index does not yet hold every note it should. */
+  readonly partial: boolean;
+  /** What ran, which may differ from what was asked. */
+  readonly mode: SearchMode;
+}
+
+/** The answer of `readSection`: a heading with everything under it, as the note is now. */
+export interface SectionText {
+  /** With the current lines of the whole section. */
+  readonly locator: Locator;
+  /** The same link as a hit of this section has. */
+  readonly link: string;
+  /** The Markdown as written, without frontmatter and comments. */
+  readonly text: string;
+  /** The lines moved since the caller or the index saw them. */
+  readonly stale: boolean;
+  /** Present only when the text was cut at `maxChars`. */
+  readonly truncated?: true;
+}
+
+/**
+ * What the index is doing. An open enum: a caller treats a value it does not know as not ready.
+ * `starting`: Latent has not started yet or is loading its saved index (calls may answer by keyword
+ * then).
+ */
+export type IndexState = 'starting' | 'indexing' | 'ready' | 'error' | (string & {});
+
+/** The answer of `status`. */
+export interface IndexStatus {
+  /** What the index is doing. */
+  readonly state: IndexState;
+  /** While indexing, in notes. */
+  readonly progress?: { readonly done: number; readonly total: number };
+  /** What a search can return on this device. */
+  readonly counts: { readonly notes: number; readonly sections: number };
+  /** ISO time of the last change of the index. */
+  readonly updatedAt?: string;
+  /** After a failed load or run. */
+  readonly error?: { readonly code: LatentErrorCode; readonly message: string };
+  /** Whether a search by meaning can run now. */
+  readonly semantic: boolean;
+}
+
+/** What `onIndexChange` reports. */
+export interface IndexChange {
+  /** Notes whose search results changed: added, edited, removed or moved (both paths). */
+  readonly paths: readonly string[];
+}
+
+/** Removes a listener. Pass it to your plugin's `register`. */
+export type Unsubscribe = () => void;
+
+/**
+ * Version 1 of Latent's API. Every rejection is a `LatentError`. When Latent is disabled or reloaded,
+ * a kept object rejects every call with `not-ready`, reason `unloaded`, and calls no listener again.
+ */
+export interface LatentV1 {
+  /** The version of this contract (semver), independent of the plugin's version. */
+  readonly apiVersion: string;
+
+  /**
+   * Whether a feature is there; false for any name this version does not know.
+   *
+   * @param feature - the feature's name.
+   */
+  supports(feature: Feature): boolean;
+
+  /** What works on this device now. */
+  status(): IndexStatus;
+
+  /**
+   * Searches the index.
+   *
+   * @param query - 1 to 1,000 characters.
+   * @param options - see `SearchOptions`.
+   */
+  search(query: string, options?: SearchOptions): Promise<SearchResponse>;
+
+  /**
+   * Notes or sections close in meaning to a target.
+   *
+   * @param target - a note, a section or a text.
+   * @param options - see `RelatedOptions`.
+   */
+  related(target: RelatedTarget, options?: RelatedOptions): Promise<SearchResponse>;
+
+  /**
+   * Reads one section, or a whole note when the locator has no headings.
+   *
+   * @param locator - found by heading texts and ordinals, never by lines.
+   * @param options - see `ReadSectionOptions`.
+   */
+  readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
+
+  /**
+   * Calls `listener` when the status changes, at most once a second, always with the latest at the end.
+   *
+   * @param listener - gets the new status.
+   * @returns removes the listener.
+   */
+  onStatusChange(listener: (status: IndexStatus) => void): Unsubscribe;
+
+  /**
+   * Calls `listener` after notes changed in the index. Notes outside the user's rules are never named.
+   *
+   * @param listener - gets the paths.
+   * @returns removes the listener.
+   */
+  onIndexChange(listener: (change: IndexChange) => void): Unsubscribe;
+}
+
+/** The `api` field of the Latent plugin instance; use `getAPI` to reach it. */
+export interface LatentApi {
+  /** The major versions served. */
+  readonly versions: readonly number[];
+  /** Version 1. */
+  readonly v1: LatentV1;
+}

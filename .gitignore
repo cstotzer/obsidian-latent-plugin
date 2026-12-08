@@ -54,3 +54,6 @@ copy-to-obsidian.sh
 
 # Downloaded models in development
 .models/
+
+# Declarations built for the API report
+dist-types/

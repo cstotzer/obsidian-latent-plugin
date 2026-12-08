@@ -8,6 +8,8 @@ import type { Section } from './sections';
 export interface KeywordSink {
   /** The stamp of the note as held; null when it has to be read (not held, or held out of date). */
   stampOf(path: string): NoteStamp | null;
+  /** Whether anything is held of the note, current or not. */
+  has(path: string): boolean;
   /** Replaces what is held of one note. */
   put(note: NoteContent, sections: readonly Section[]): void;
   remove(path: string): void;

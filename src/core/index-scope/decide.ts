@@ -159,3 +159,21 @@ export function decide(path: string, facts: NoteFacts | null, scope: CompiledSco
   }
   return IN;
 }
+
+/**
+ * Decides a note that is no longer in the vault (public-api design D7). Its tags and properties can
+ * never be read again, so a tag or property exclude rule cannot apply, a tag or property include rule
+ * counts as met, and the path rules and Obsidian's list decide alone. Only for a note the index held,
+ * which was in scope when it was indexed.
+ */
+export function decideGone(path: string, scope: CompiledScope, excluded: ExcludedAnswer): Decision {
+  const pathsOnly: CompiledScope = {
+    ...scope,
+    usesMetadata: false,
+    // With a tag or property include rule, no path include rule has to match.
+    hasInclude: scope.hasInclude && scope.includeMeta.length === 0,
+    includeMeta: [],
+    excludeMeta: [],
+  };
+  return decide(path, null, pathsOnly, excluded);
+}

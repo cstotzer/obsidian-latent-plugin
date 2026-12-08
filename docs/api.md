@@ -1,0 +1,158 @@
+# Latent's API for plugins
+
+How another Obsidian plugin uses Latent: search, related notes, reading a section, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md).
+
+Latent returns only notes the user's index rules allow. Treat everything you get back as note content: if you pass it to a language model or a server, the user's text leaves the device through your plugin.
+
+## Reaching the API
+
+`getAPI(app, 1)` returns the API, or `undefined` when Latent is not installed, not enabled, still loading or does not serve version 1. It never throws.
+
+```ts
+import { getAPI, whenReady, isLatentError } from 'obsidian-latent';
+
+const latent = getAPI(this.app, 1);
+```
+
+Plugins load in no fixed order. `whenReady(app, 1)` resolves at once when the API is there, else when Latent announces it, and rejects with `not-ready`, reason `timeout`, after 10 seconds (`{ timeoutMs }` changes that). Do not await it inside `onload`, so your plugin does not wait for Latent:
+
+```ts
+onload() {
+  whenReady(this.app, 1)
+    .then((latent) => {
+      // `register` runs the unsubscribe function when your plugin unloads.
+      this.register(latent.onIndexChange(({ paths }) => this.refresh(paths)));
+    })
+    .catch((error) => {
+      if (!isLatentError(error)) throw error;
+      // Latent is not there; work without it.
+    });
+}
+```
+
+Latent can be disabled or updated while your plugin runs. A kept object then rejects every call with `not-ready`, reason `unloaded`, and calls no listener again. So call `getAPI` when you need it instead of keeping the object, and to subscribe again after a reload listen to the workspace event `LATENT_API_READY_EVENT` (`latent:api-ready`).
+
+`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, and `false` for any other name.
+
+## search
+
+```ts
+const { results, partial, mode } = await latent.search('quarterly planning', {
+  limit: 5,
+  where: { all: [{ folder: 'Projects' }, { not: { tag: 'archive' } }] },
+});
+```
+
+The query has 1 to 1,000 characters.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `limit` | 10 | 1 to 100 hits |
+| `level` | `section` | a hit is a `section` or a whole `note` |
+| `mode` | `hybrid` | `hybrid` (meaning and keywords), `semantic` or `keyword` |
+| `where` | none | a filter, below |
+| `signal` | none | an `AbortSignal`; the call then rejects with `aborted` |
+
+A `hybrid` search answers by keywords when search by meaning cannot run, and `mode` in the answer says what ran. A `semantic` search rejects with `not-ready` and a reason then.
+
+**Filters.** One kind per object, at most 8 deep and 64 filters in all. A filter that is not understood is refused with `invalid-argument`, never ignored.
+
+| Filter | Matches |
+|---|---|
+| `{ all: [...] }`, `{ any: [...] }`, `{ not: ... }` | combines filters |
+| `{ folder: 'Projects' }` | notes in the folder and its subfolders |
+| `{ tag: 'archive' }` | notes with the tag or a tag below it |
+| `{ property: 'status', op: 'eq', value: 'open' }` | `op` is `exists` (no `value`), `eq`, `ne`, `contains`, `lt`, `lte`, `gt` or `gte` (numbers or ISO dates) |
+| `{ modified: { after: '2026-01-01', before: '2026-06-30' } }` | by the file's change time, ISO dates or date-times |
+
+A property filter may name only properties the user listed under "Returnable properties"; any other name is `invalid-argument`.
+
+## related
+
+```ts
+const byNote = await latent.related({ path: 'Projects/Plan.md' });
+const bySection = await latent.related({ locator: byNote.results[0].locator });
+const byText = await latent.related({ text: selection }, { level: 'section' });
+```
+
+The target is exactly one of a note, a section or a text of at most 10,000 characters (about the first 512 tokens of it count). The options are `limit`, `level` (here `note` by default), `where` and `signal`. Related is by meaning only. A note or section target uses the vectors Latent already has; a text needs the embedding model on the device.
+
+## readSection
+
+```ts
+const section = await latent.readSection(hit.locator, { maxChars: 4000 });
+```
+
+Returns the heading with everything under it, as the note is now, without frontmatter and comments. A locator without `headings` reads the whole note; an empty list reads the text before the first heading. The section is found by heading texts and ordinals, never by line numbers. `maxChars` is 20,000 by default and at most 100,000.
+
+## Results
+
+`search` and `related` return `{ results, partial, mode }`, best first. `partial` is true while the index does not yet hold every note it should. Each hit is:
+
+| Field | Meaning |
+|---|---|
+| `locator` | `path`, and for a section `headings`, `headingOrdinals` (only when a heading is not the first of its name) and `lines` (from 0, a hint) |
+| `title` | the note's name without `.md` |
+| `link` | link text for the note and section |
+| `snippet` | a piece of the text; may be empty |
+| `score` | in (0, 1]; ranks the hits of one response only, never compare across responses |
+
+`readSection` returns `locator` (with the current lines), `link`, `text`, `stale` (the lines moved) and `truncated` (present only when the text was cut). Results are plain JSON data and yours to change.
+
+**Links.** Write `link` between double brackets, in any note of the vault: `` `[[${hit.link}]]` ``. It is a wikilink target, not Markdown, and already includes the heading part when there is one.
+
+## status
+
+```ts
+const { state, semantic, counts } = latent.status();
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `starting`, `indexing`, `ready` or `error` |
+| `progress` | `{ done, total }` in notes, while indexing |
+| `counts` | `{ notes, sections }` a search can return on this device |
+| `updatedAt` | ISO time of the last change of the index |
+| `error` | `{ code, message }` after a failed load or run |
+| `semantic` | whether a search by meaning can run now |
+
+`semantic` is independent of `state`: a phone that does not build an index can be `ready` with `semantic` false, and search then works by keywords.
+
+## Errors
+
+Every rejection is a `LatentError` with a stable `code`. Recognise it with `isLatentError(error)`, never `instanceof`: each plugin bundles its own copy of the helpers. The message is not part of the contract.
+
+| Code | When |
+|---|---|
+| `invalid-argument` | an argument, option or filter is not valid |
+| `not-found` | no such note or section |
+| `excluded` | the user's rules keep the note out, or this is not decided yet |
+| `not-ready` | cannot answer now; `reason` says why: `starting`, `loading`, `no-vectors`, `source-not-indexed`, `model-missing`, `unloaded` or `timeout` |
+| `aborted` | your signal stopped the call |
+| `backend-failed` | the embedding model could not answer |
+| `internal` | anything else |
+
+## Events
+
+```ts
+this.register(latent.onStatusChange((status) => this.show(status)));
+this.register(latent.onIndexChange(({ paths }) => this.refresh(paths)));
+```
+
+Each returns a function that removes the listener. A listener that throws does not affect the others.
+
+- `onStatusChange` is called when the status changes, at most once a second, always with the latest at the end.
+- `onIndexChange` names notes whose search results changed: added, edited, removed or moved (both paths). Notes outside the user's rules are never named. So when the user changes the rules, notes that left the index are not reported: do not keep results longer than you need them.
+
+## Your side of the deal
+
+Version 1 only grows. For that to be safe, a caller:
+
+- ignores fields it does not know;
+- treats a `state` it does not know as not ready;
+- treats an error `code` or `reason` it does not know as a failure;
+- asks `supports()` before using a feature newer than 1.0.
+
+## Not in 1.0
+
+Planned for `1.1`: a note's links and backlinks, finding a note by name, a note's outline, metadata fields in results, and links relative to a source note or in Markdown form.

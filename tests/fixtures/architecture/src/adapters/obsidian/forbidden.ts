@@ -14,3 +14,4 @@ export * from '../../ui';
 const lazy = import('../embedding/allowed');
 type E = import('../embedding/allowed').Other;
 import { main } from '../../main';
+import { own } from '../../../packages/obsidian-latent/src/allowed';

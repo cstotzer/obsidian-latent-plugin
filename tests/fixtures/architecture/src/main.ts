@@ -4,6 +4,7 @@ import { createServer } from 'http';
 import { BrowserWindow } from 'electron';
 import { pipeline } from '@huggingface/transformers';
 import * as ort from 'onnxruntime-web';
+import { own } from '../packages/obsidian-latent/src/allowed';
 import { Plugin } from 'obsidian';
 import { value } from './core/allowed';
 import { handle } from './api/allowed';

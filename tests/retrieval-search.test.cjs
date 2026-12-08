@@ -354,3 +354,26 @@ test('no log line holds the query, a filter value, a snippet or a path, found or
   const logged = JSON.stringify([run.searchLog, run.entries.filter((entry) => entry.level !== 'debug')]);
   assert.doesNotMatch(logged, /Gehalt|Anneliese|Privat|Runde/i);
 });
+
+// The API promises a reason with every not-ready (public-api).
+test('a not-ready search says why', async () => {
+  const why = (reason) => ({ code: 'not-ready', reason });
+  const early = await searchSetup({ start: false });
+  assert.equal(early.service.isStarted(), false);
+  await assert.rejects(early.search('lakehouse'), why('starting'));
+  early.service.start();
+  assert.equal(early.service.isStarted(), true);
+
+  const run = await searchSetup();
+  run.model.change(false);
+  await assert.rejects(run.search('DQ-4711', { mode: 'semantic' }), why('model-missing'));
+
+  const empty = await searchSetup({ build: false });
+  await empty.index.reconcile('load', false);
+  await assert.rejects(empty.search('DQ-4711', { mode: 'semantic' }), why('no-vectors'));
+
+  const full = await searchSetup();
+  const loading = new SearchService({ ...full.deps, vaultIndex: { status: () => ({ ...full.index.status(), state: 'loading' }) } });
+  loading.start();
+  await assert.rejects(loading.search('DQ-4711', { mode: 'semantic' }), why('loading'));
+});

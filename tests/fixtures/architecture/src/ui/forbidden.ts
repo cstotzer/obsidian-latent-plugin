@@ -10,3 +10,4 @@ export * from '../adapters/embedding/allowed';
 type T = import('../adapters/obsidian/allowed').Thing;
 console.log('not through the logger');
 import { main } from '../main';
+import { own } from '../../packages/obsidian-latent/src/allowed';

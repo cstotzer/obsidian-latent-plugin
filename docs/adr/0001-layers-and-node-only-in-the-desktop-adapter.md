@@ -17,12 +17,12 @@ The layers of `docs/architecture.md` are enforced by ESLint from the `scaffold` 
 | From | May import | Must not import |
 |---|---|---|
 | `src/core/` | `src/core/` | `src/api/`, `src/ui/`, `src/adapters/`, `packages/obsidian-latent/`, `obsidian`, Node built-ins, `electron`, `@huggingface/transformers`, `@modelcontextprotocol/sdk`, `@codemirror/*`; no `import()` types, dynamic `import()` or `require()` |
-| `src/adapters/obsidian/` | `obsidian`, `src/core/` | other adapters, `src/api/`, `src/ui/`, Node built-ins, `electron` |
-| `src/adapters/embedding/` | `@huggingface/transformers`, `src/core/` | other adapters, `src/api/`, `src/ui/`, Node built-ins, `electron` |
-| `src/adapters/desktop/` | Node built-ins, `electron`, `@modelcontextprotocol/sdk`, `src/core/` | other adapters, `src/api/`, `src/ui/` |
-| `src/api/` | `src/core/`, `packages/obsidian-latent/` types | `src/adapters/`, `src/ui/`, `obsidian`, Node built-ins, `electron` |
-| `src/ui/` | `obsidian`, `src/api/`, `src/core/` | `src/adapters/`, Node built-ins, `electron` |
-| `src/main.ts` | everything, except static imports of Node built-ins and `electron` | — |
+| `src/adapters/obsidian/` | `obsidian`, `src/core/` | other adapters, `src/api/`, `src/ui/`, `packages/obsidian-latent/`, Node built-ins, `electron` |
+| `src/adapters/embedding/` | `@huggingface/transformers`, `src/core/` | other adapters, `src/api/`, `src/ui/`, `packages/obsidian-latent/`, Node built-ins, `electron` |
+| `src/adapters/desktop/` | Node built-ins, `electron`, `@modelcontextprotocol/sdk`, `src/core/` | other adapters, `src/api/`, `src/ui/`, `packages/obsidian-latent/` |
+| `src/api/` | `src/core/`, `packages/obsidian-latent/` (the only layer that may) | `src/adapters/`, `src/ui/`, `obsidian`, Node built-ins, `electron` |
+| `src/ui/` | `obsidian`, `src/api/`, `src/core/` | `src/adapters/`, `packages/obsidian-latent/` (reaches the API through `src/api/`), Node built-ins, `electron` |
+| `src/main.ts` | everything, except static imports of Node built-ins and `electron`, and `packages/obsidian-latent/` | — |
 | `packages/obsidian-latent/` | its own files | anything under `src/`, `obsidian`, Node built-ins, `electron` |
 
 Also:
@@ -51,3 +51,15 @@ A new folder under `src/` gets a lint block and a case in the architecture tests
 - Desktop-only features need a port in core and an adapter in `src/adapters/desktop/` loaded lazily; L11 relaxes the bundle test for that adapter only.
 - Every change that adds a folder or an outside library updates `eslint.config.mjs` and `tests/architecture-rules.test.cjs`.
 - `src/api/` cannot use `obsidian` directly; if `public-api-v1` needs Obsidian types in the contract, that is a new ADR.
+
+## Amendment (Accepted, 2026-12-08, public-api-v1)
+
+- Status: Accepted (2026-12-08, Christoph at public-api-v1 gate P: "go UPDATE-1, all accepted", 19:46:58Z). The decision table above holds its rule since then (the `packages/obsidian-latent/` entries of the rows `src/adapters/*`, `src/api/`, `src/ui/` and `src/main.ts`); this section stays as the record.
+
+The table names `packages/obsidian-latent/` types as allowed for `src/api/` and forbidden for `src/core/`, and says nothing for `src/ui/`, `src/adapters/` and `src/main.ts`, so the folder rule allows them (known gap L-4, the package half). With `public-api-v1` the package holds the contract and its helpers, and only the API layer maps core to it.
+
+- Only `src/api/` imports `packages/obsidian-latent/`.
+- `src/core/`, `src/ui/`, `src/adapters/` (every system) and `src/main.ts` must not import it. `src/ui/` and `src/main.ts` reach the API through `src/api/`.
+- `eslint-rules/folder-boundaries.mjs` reports those imports, naming this amendment; fixture lines under `tests/fixtures/architecture/` and cases in `tests/architecture-rules.test.cjs` prove that the rule fires for `src/ui/`, `src/adapters/obsidian/` and `src/main.ts` and that `src/api/` may still import the package.
+
+Folded into the table on acceptance; the rows read: `src/ui/` must not import `packages/obsidian-latent/`; `src/adapters/*` must not import it; `src/main.ts` may import everything except static Node built-ins, `electron` and `packages/obsidian-latent/`.

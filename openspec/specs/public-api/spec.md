@@ -1,0 +1,249 @@
+# public-api Specification
+
+## Purpose
+
+Lets other Obsidian plugins use Latent's index through a stable, versioned API (`api.v1`) and the `obsidian-latent` package's types and helpers: search, related notes, section reads, status and change events, as plain data that only grows within a major version.
+
+## Requirements
+
+### Requirement: Other plugins get the API by version
+Latent SHALL offer its API on its plugin instance as `api` with `versions` (the major versions it serves, `[1]`) and `v1`. The `obsidian-latent` package's `getAPI(app, 1)` SHALL return the v1 object, and SHALL return undefined when Latent is not installed, not enabled, still loading, or serves no v1, without throwing.
+
+#### Scenario: Latent is enabled
+- **GIVEN** Latent is enabled and has finished loading
+- **WHEN** another plugin calls `getAPI(app, 1)`
+- **THEN** it gets an object whose `apiVersion` is `1.0.0`
+
+#### Scenario: Latent is missing or disabled
+- **GIVEN** Latent is not installed, or is installed and disabled
+- **WHEN** another plugin calls `getAPI(app, 1)`
+- **THEN** it gets undefined and no error
+
+#### Scenario: A version Latent does not serve
+- **WHEN** another plugin calls `getAPI(app, 2)`
+- **THEN** it gets undefined
+
+### Requirement: A caller can wait until the API is there
+`whenReady(app, 1, { timeoutMs })` SHALL resolve with the v1 object at once when it exists, else when Latent fires the workspace event `latent:api-ready`, whatever order the plugins load in. It SHALL reject with a Latent error `not-ready`, reason `timeout`, after `timeoutMs` (default 10,000 ms), and SHALL leave no listener behind either way. It SHALL NOT poll.
+
+#### Scenario: Latent loads after the caller
+- **GIVEN** a plugin calls `whenReady(app, 1)` before Latent has loaded
+- **WHEN** Latent finishes loading
+- **THEN** the promise resolves with the v1 object
+
+#### Scenario: Latent never comes
+- **GIVEN** Latent is disabled
+- **WHEN** a plugin calls `whenReady(app, 1, { timeoutMs: 500 })`
+- **THEN** after 500 ms the promise rejects with an error that `isLatentError` recognises, code `not-ready`, reason `timeout`
+
+### Requirement: An unloaded API answers not ready
+When Latent is disabled or reloaded, it SHALL remove `api` from its instance. A v1 object a caller kept from before SHALL reject every call with `not-ready`, reason `unloaded`, SHALL report the state `starting`, and SHALL never call its listeners again. After a reload `latent:api-ready` SHALL fire again with a new v1 object.
+
+#### Scenario: A kept object after a reload
+- **GIVEN** a plugin kept the v1 object and subscribed to status changes
+- **WHEN** Latent is reloaded and the plugin calls `search` on the kept object
+- **THEN** the call rejects with `not-ready`, reason `unloaded`, the old listener is not called, and `getAPI(app, 1)` returns the new object
+
+### Requirement: Search answers through the API as in core
+`v1.search(query, options)` SHALL answer as Latent's own search does, with the same options, defaults and limits (`limit` 10 by default, at most 100; `level` `section`; `mode` `hybrid`; filters with `where`; `signal`), in an envelope `{ results, partial, mode }`. Each hit SHALL be `{ locator, title, link, snippet, score }`, and each locator `{ path, headings?, headingOrdinals?, lines? }`. The API SHALL add no rule of its own to what is valid.
+
+#### Scenario: The same hits as the search modal
+- **GIVEN** an index of the dev vault
+- **WHEN** a plugin calls `v1.search('Lakehouse', { limit: 5 })`
+- **THEN** it gets the same hits in the same order as Latent's own search for `Lakehouse` with limit 5, each with `locator`, `title`, `link`, `snippet` and `score`
+
+#### Scenario: A keyword answer on a phone without the model
+- **GIVEN** a phone with no embedding model
+- **WHEN** a plugin calls `v1.search('Lakehouse')`
+- **THEN** it gets the sections that contain `Lakehouse`, and `mode` is `keyword`
+
+### Requirement: Related notes answer through the API as in core
+`v1.related(target, options)` SHALL accept a note (`{ path }`), a section (`{ locator }`) or free text (`{ text }`) and SHALL answer as Latent's related notes do, with the same options and defaults (`level` `note`, `limit` 10), in the same envelope as a search.
+
+#### Scenario: Related to a note
+- **GIVEN** an index with vectors
+- **WHEN** a plugin calls `v1.related({ path: 'Concepts/Data Pipeline.md' })`
+- **THEN** it gets up to 10 note-level hits, none from `Concepts/Data Pipeline.md`
+
+#### Scenario: Related to free text without the model
+- **GIVEN** the embedding model is not on the device
+- **WHEN** a plugin calls `v1.related({ text: 'data quality checks' })`
+- **THEN** the call rejects with `not-ready`, reason `model-missing`
+
+### Requirement: A section is read through the API as in core
+`v1.readSection(locator, options)` SHALL return the section as Latent reads it now: `{ locator, link, text, stale, truncated? }`, with `maxChars` 20,000 by default and at most 100,000.
+
+#### Scenario: Reading a hit's section
+- **GIVEN** a search hit for a section of `Latent DE/Lakehouse Fixture.md`
+- **WHEN** a plugin calls `v1.readSection(hit.locator)`
+- **THEN** it gets the section's heading with everything under it, its current lines in `locator.lines`, `stale` false, and the same `link` as the hit
+
+### Requirement: Every hit and section carries a link Obsidian resolves
+Each hit and each read section SHALL carry `link`: link text that opens that note, and that section when there is one, when written as `[[link]]` in any note of the vault. The note part SHALL be Obsidian's shortest name that is unique in the whole vault, without `.md`. A note-level hit and the text before the first heading SHALL link to the note only.
+
+#### Scenario: A unique note name
+- **GIVEN** the vault holds one note named `Datenqualität`, at `Latent DE/Datenqualität.md`
+- **WHEN** a note-level hit for it is returned
+- **THEN** its `link` is `Datenqualität`
+
+#### Scenario: A name used by several notes
+- **GIVEN** the vault holds `Plan.md`, `Projects/Plan.md` and `VT/Plan.md`
+- **WHEN** hits for `Projects/Plan.md` and `Plan.md` are returned at level `note`
+- **THEN** their links are `Projects/Plan` and `Plan`, and each opens its own note from any folder
+
+#### Scenario: A section link
+- **GIVEN** a section with the heading path `Konzepte` › `Vorteile` in `Latent DE/Lakehouse Fixture.md`, where `Vorteile` appears once in the note
+- **WHEN** a hit for it is returned
+- **THEN** its `link` is `Lakehouse Fixture#Vorteile`
+
+### Requirement: A section link names the heading path when the heading repeats
+When the last heading's text appears more than once in the note, the link SHALL name every heading of the section's path, each joined with `#`. Characters Obsidian does not allow in a link's heading part SHALL be removed as Obsidian removes them. A heading repeated under the same parent SHALL link to its first occurrence; its locator still names the exact one.
+
+#### Scenario: The same heading under two parents
+- **GIVEN** `Latent DE/Projektwoche.md` has `Notizen` under `Woche 1` and under `Woche 2`
+- **WHEN** a hit for `Woche 2` › `Notizen` is returned
+- **THEN** its `link` ends with `#Woche 2#Notizen`, and the link opens that section
+
+#### Scenario: A heading with characters a link cannot hold
+- **GIVEN** a section whose only heading is `C# | F#`
+- **WHEN** a hit for it is returned
+- **THEN** the heading part of its `link` has no `#` or `|` of the heading, and the link opens that section
+
+### Requirement: The status says what works on this device
+`v1.status()` SHALL return `{ state, progress?, counts, updatedAt?, error?, semantic }`. `state` SHALL be `starting` before Latent has started and while it loads its saved index (calls may answer by keyword then), `indexing` during a run, `error` after a failed load or run, else `ready`. `progress` SHALL be `{ done, total }` in notes; `counts` `{ notes, sections }` that search can return here; `error` `{ code, message }`. `semantic` SHALL be true only when a search by meaning can run now.
+
+#### Scenario: Before the layout is ready
+- **WHEN** a plugin calls `v1.status()` while Latent is still starting
+- **THEN** `state` is `starting` and `semantic` is false
+
+#### Scenario: A phone that indexes by keyword only
+- **GIVEN** "Index on this device" is off and there is no model
+- **WHEN** the keyword index has read the vault and a plugin calls `v1.status()`
+- **THEN** `state` is `ready`, `semantic` is false and `counts` holds the notes and sections in the keyword index
+
+#### Scenario: Indexing on desktop
+- **GIVEN** a build runs over 200 notes
+- **WHEN** a plugin calls `v1.status()` after 50 notes
+- **THEN** `state` is `indexing` and `progress` is 50 of 200
+
+### Requirement: Callers treat unknown values as not usable
+`state`, the error `code`, the `not-ready` `reason` and the status error's `code` SHALL be open enums: a later 1.x MAY add values, and the package's types and documentation SHALL say that a caller treats an unknown `state` as not ready and an unknown code as a failure.
+
+#### Scenario: The types allow a new value
+- **WHEN** a caller's code switches over `status().state`
+- **THEN** the package's type of `state` admits any other string besides `starting`, `indexing`, `ready` and `error`
+
+### Requirement: Errors are recognised by code
+Every rejected call SHALL reject with an error whose `name` is `LatentError`, with a `code`, a fixed message that never holds what the caller sent, and with `not-ready` a `reason`. `isLatentError(e)` SHALL recognise such an error from any copy of the package, and SHALL NOT need `instanceof`.
+
+#### Scenario: Each code
+- **WHEN** calls are made for an excluded note, a missing heading, a `limit` of 500, an aborted signal and a `semantic` search without the model
+- **THEN** they reject with `excluded`, `not-found`, `invalid-argument`, `aborted` and `not-ready` respectively, each recognised by `isLatentError`
+
+#### Scenario: Another copy of the helpers
+- **GIVEN** an error made by Latent's own copy of the package
+- **WHEN** a plugin that bundles its own copy calls `isLatentError` on it
+- **THEN** it returns true, and it returns false for a plain `Error` and for `{ code: 'not-found' }`
+
+### Requirement: An unexpected failure is internal
+A failure that is none of the known cases SHALL reject with `internal` and its fixed message, never with the original error, its message or its stack.
+
+#### Scenario: A core service throws
+- **GIVEN** a core service throws a `TypeError` with a message holding a path
+- **WHEN** the API call that used it rejects
+- **THEN** the error's code is `internal`, its message is the fixed one, and it holds no path
+
+### Requirement: Callers hear about status changes
+`v1.onStatusChange(listener)` SHALL call the listener with the new status whenever it changes, at most once a second while indexing and always with the latest status at the end, and SHALL return a function that removes the listener.
+
+#### Scenario: A build of many notes
+- **GIVEN** a listener is subscribed
+- **WHEN** a build runs for 10 seconds
+- **THEN** the listener is called at most about 11 times, and its last call has `state` `ready`
+
+#### Scenario: Unsubscribed
+- **GIVEN** a listener was subscribed and the returned function was called
+- **WHEN** the status changes
+- **THEN** the listener is not called
+
+### Requirement: Callers hear about changed notes
+`v1.onIndexChange(listener)` SHALL call the listener with `{ paths }` after the index changed what a search can return: once per run or sync, at each intermediate save of a long run, and once per batch of removals and moves (a move with both paths). It SHALL return a function that removes the listener.
+
+#### Scenario: A note is edited
+- **GIVEN** a listener is subscribed and `Concepts/Data Pipeline.md` is in scope
+- **WHEN** the note is edited and the sync has run
+- **THEN** the listener is called once with `paths` holding `Concepts/Data Pipeline.md`
+
+#### Scenario: A note is renamed
+- **WHEN** `Notes/a.md` is renamed to `Notes/b.md`
+- **THEN** the listener is called with `paths` holding both
+
+### Requirement: A failing listener never breaks the index
+A listener that throws SHALL NOT stop other listeners, the index, or the call that changed the status. The error SHALL be logged at warn with its kind only.
+
+#### Scenario: One listener throws
+- **GIVEN** two status listeners, the first of which throws
+- **WHEN** the status changes
+- **THEN** the second listener is called, the index goes on, and the log has one warn line from `public-api` with the error kind and no message text
+
+### Requirement: Excluded notes never reach a caller
+No result, section, link or event SHALL name or come from a note that is excluded or not yet decided by the index scope. An event's paths SHALL be checked against the scope again right before the listener is called; a path out of scope SHALL be left out, also for a removal. A path no longer in the vault SHALL be decided by the path rules and Obsidian's excluded files only, as tag and property rules cannot read a note that is gone.
+
+#### Scenario: A folder is excluded
+- **GIVEN** a listener is subscribed and the exclude rule `folder: Latent DE` is saved
+- **WHEN** the index removes those notes
+- **THEN** no event names a path under `Latent DE/`, and no search or related call returns one
+
+#### Scenario: A note is deleted while a tag rule is saved
+- **GIVEN** a listener is subscribed, the exclude rule `tag: privat` is saved, and the indexed note `Notes/a.md` does not have that tag
+- **WHEN** `Notes/a.md` is deleted
+- **THEN** the listener is called with `paths` holding `Notes/a.md`
+
+#### Scenario: A note a new tag rule excludes stays hidden
+- **GIVEN** a listener is subscribed and the indexed note `Notes/c.md` has the tag `privat`
+- **WHEN** the exclude rule `tag: privat` is saved and the index removes `Notes/c.md`
+- **THEN** no event names `Notes/c.md`
+
+#### Scenario: Reading an excluded note
+- **GIVEN** `Latent DE/Datenqualität.md` is excluded
+- **WHEN** a plugin calls `v1.readSection({ path: 'Latent DE/Datenqualität.md' })`
+- **THEN** the call rejects with `excluded`
+
+### Requirement: The API answers only with plain data
+Every value the API returns or passes to a listener SHALL be plain JSON data: objects, arrays, strings, numbers, booleans; no class instances, typed arrays, functions or Obsidian objects. It SHALL carry no chunk ids, part numbers, vectors, storage keys or model details. Changing a returned value SHALL NOT change Latent's state.
+
+#### Scenario: A round trip through JSON
+- **WHEN** a search, a related call, a section read and a status call return
+- **THEN** each value equals `JSON.parse(JSON.stringify(value))`, and each object holds only the fields this spec names
+
+#### Scenario: A caller changes a result
+- **GIVEN** a caller removed every heading from a returned locator
+- **WHEN** the same search runs again
+- **THEN** its hits carry their headings
+
+### Requirement: The API says what it supports
+`v1.apiVersion` SHALL be the version of the v1 contract (`1.0.0` in this release), independent of the plugin version. `v1.supports(feature)` SHALL be true for `search`, `related`, `read-section`, `events` and `link`, and false for any other value.
+
+#### Scenario: A feature of a later version
+- **WHEN** a plugin calls `v1.supports('links')`
+- **THEN** it gets false
+
+### Requirement: The contract only grows within v1
+Within major version 1 the API SHALL only add calls, optional options, optional result fields, `supports()` features and values of open enums. It SHALL NOT rename, remove or retype a name, change a meaning or a default, or make an optional input required. A breaking change SHALL ship as `v2` next to `v1`.
+
+#### Scenario: An unplanned change to the contract
+- **GIVEN** a change renames a field of a hit in the package's types
+- **WHEN** the API check runs in CI
+- **THEN** it fails until the API report is updated on purpose, and the change shows in the report's diff
+
+### Requirement: API calls are logged without content
+Latent SHALL log with the source `public-api`: at info when the API registers and unregisters; at debug per call its name, its time and its result count or error code; at warn an `internal` or `backend-failed` answer. Query text, target text, paths, headings, links, snippets and note text SHALL NOT be logged at any level, nor any caller id.
+
+#### Scenario: A search at debug
+- **GIVEN** the log level is debug
+- **WHEN** a plugin searches for `Lakehouse` and gets 5 hits
+- **THEN** the log has a `public-api` line with `search`, a time and the count 5, and no line holds `Lakehouse`, a path, a heading or a link
+
+#### Scenario: A refusal is not a fault
+- **WHEN** a call rejects with `invalid-argument`
+- **THEN** the `public-api` line for it is at debug, not warn
