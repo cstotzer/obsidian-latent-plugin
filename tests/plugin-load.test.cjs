@@ -247,6 +247,7 @@ for (const desktop of [true, false]) {
         ['pause-indexing', 'Pause indexing'],
         ['resume-indexing', 'Resume indexing'],
         ['search-notes', 'Search notes'],
+        ['show-related-notes', 'Show related notes'],
       ]);
       assert.equal(typeof commands[0].callback, 'function');
       assert.deepEqual(created, [], 'no worker at load');
@@ -647,10 +648,10 @@ test('search: it starts only after layout ready; the command opens the search di
   }
 });
 
-test('search is told when the model becomes ready or stops being ready, and only then', async () => {
+test('the query embedder is told when the model becomes ready or stops being ready, and only then', async () => {
   const { plugin } = await loadPlugin({});
   let told = 0;
-  plugin.searchService.modelChanged = () => { told++; };
+  plugin.queryEmbedder.modelChanged = () => { told++; };
   const to = (kind) => plugin.downloads.set({ kind });
   to('missing');
   to('downloading');
@@ -663,4 +664,41 @@ test('search is told when the model becomes ready or stops being ready, and only
   assert.equal(told, 2);
   plugin.onunload();
   await plugin.diagnostics.close();
+});
+
+// --- related-and-read -------------------------------------------------------------------------------
+
+test('related: offered only on a Markdown note; the services start with the layout; no worker starts', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  const created = countWorkers();
+  try {
+    const { app, plugin, commands, ready } = await loadPlugin({});
+    const command = commands.find((c) => c.id === 'show-related-notes');
+    const reason = (expected) => (error) => error.reason === expected;
+    await assert.rejects(plugin.relatedService.related({ path: 'a.md' }), reason('starting'));
+    await assert.rejects(plugin.sectionReader.readSection({ path: 'a.md' }), reason('starting'));
+    obsidianStub.SuggestModal.opened.length = 0;
+    for (const file of [null, { path: 'a.canvas', extension: 'canvas' }]) {
+      app.workspace.getActiveFile = () => file;
+      assert.equal(command.checkCallback(true), false);
+      assert.equal(command.checkCallback(false), false);
+    }
+    app.workspace.getActiveFile = () => ({ path: 'a.md', extension: 'md' });
+    assert.equal(command.checkCallback(true), true);
+    assert.equal(obsidianStub.SuggestModal.opened.length, 0);
+    command.checkCallback(false);
+    assert.equal(obsidianStub.SuggestModal.opened[0].placeholder, 'Filter related notes');
+    ready();
+    for (let i = 0; i < 20; i++) await settle();
+    // Started: this fake app cannot say what Obsidian excludes, so every note is out (ADR 0004).
+    await assert.rejects(plugin.sectionReader.readSection({ path: 'a.md' }), (error) => error.code === 'excluded');
+    assert.deepEqual(created, []);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.Worker;
+    delete globalThis.indexedDB;
+  }
 });

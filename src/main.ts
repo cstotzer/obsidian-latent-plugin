@@ -32,6 +32,8 @@ import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import { KeywordIndex } from './core/retrieval/keyword-index';
 import { QueryEmbedder } from './core/retrieval/query-embedder';
+import { SectionReader } from './core/retrieval/read-section';
+import { RelatedService } from './core/retrieval/related';
 import { SearchService } from './core/retrieval/search';
 import { IndexScope } from './core/index-scope/scope';
 import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
@@ -49,6 +51,7 @@ import { VaultIndex } from './core/vault-index/vault-index';
 import type { DesktopLogging } from './adapters/desktop';
 import { DownloadNotice } from './ui/embedding/download-notice';
 import { pickFiles } from './ui/embedding/file-picker';
+import { RelatedModal } from './ui/search/related-modal';
 import { SearchModal } from './ui/search/search-modal';
 import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, IndexActions, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
@@ -115,6 +118,11 @@ export default class LatentPlugin extends Plugin {
   private buildNotice: BuildNotice | null = null;
   /** Search (retrieval); kept as a field so the manual checks can call it from the developer console. */
   private searchService: SearchService | null = null;
+  /** The model as search and related use it. */
+  private queryEmbedder: QueryEmbedder | null = null;
+  /** Related notes and section reads (retrieval); fields for the manual checks, like `searchService`. */
+  private relatedService: RelatedService | null = null;
+  private sectionReader: SectionReader | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -236,10 +244,13 @@ export default class LatentPlugin extends Plugin {
     this.registerDeleteIndex(vaultIndex);
     this.registerPauseIndexing(indexSync);
     this.registerSearch(searchService);
+    this.registerRelated();
     // Once the layout is ready (before that, Obsidian reports every file as created): watch the
     // vault, load the saved index in the background and bring it up to date.
     this.app.workspace.onLayoutReady(() => {
       searchService.start();
+      this.relatedService?.start();
+      this.sectionReader?.start();
       void indexSync.start();
     });
 
@@ -330,10 +341,16 @@ export default class LatentPlugin extends Plugin {
     return { vaultIndex, sections: store };
   }
 
-  /** The one search service (retrieval), over both indexes and the embedding worker; starts when the layout is ready. */
+  /**
+   * The retrieval services, over both indexes and the embedding worker; they start when the layout is
+   * ready. Returns the search service; related and section reads are kept as fields.
+   */
   private createSearch(
     logger: Logger,
-    index: Pick<ConstructorParameters<typeof SearchService>[0], 'keywords' | 'store' | 'vaultIndex' | 'scope' | 'vault' | 'reader'>,
+    index: Pick<ConstructorParameters<typeof SearchService>[0], 'vaultIndex' | 'scope' | 'vault' | 'reader'> & {
+      readonly keywords: KeywordIndex;
+      readonly store: PersistentSectionStore;
+    },
     downloads: ModelDownloads,
   ): SearchService {
     const embedder = this.embedder;
@@ -343,20 +360,19 @@ export default class LatentPlugin extends Plugin {
       entry: DEFAULT_MODEL,
       modelMissing: () => index.vaultIndex.status().modelMissing,
     });
-    const searchService = new SearchService({
-      ...index,
-      queryEmbedder,
-      now: () => performance.now(),
-      log: logger.forSource('retrieval'),
-    });
+    this.queryEmbedder = queryEmbedder;
+    const shared = { ...index, queryEmbedder, now: (): number => performance.now(), log: logger.forSource('retrieval') };
+    const searchService = new SearchService(shared);
     this.searchService = searchService;
+    this.relatedService = new RelatedService(shared);
+    this.sectionReader = new SectionReader(shared);
     // A model that failed to load is tried again once it was downloaded, imported or removed.
     let ready = downloads.state().kind === 'ready';
     // The download service drops its listeners when it is disposed on unload.
     downloads.subscribe((state) => {
       if ((state.kind === 'ready') === ready) return;
       ready = !ready;
-      searchService.modelChanged();
+      queryEmbedder.modelChanged();
     });
     return searchService;
   }
@@ -368,6 +384,21 @@ export default class LatentPlugin extends Plugin {
       name: 'Search notes',
       callback: () => {
         new SearchModal(this.app, { service: searchService, timers }).open();
+      },
+    });
+  }
+
+  /** The command "Show related notes" (retrieval), offered while a Markdown note is the active file. */
+  private registerRelated(): void {
+    this.addCommand({
+      id: 'show-related-notes',
+      name: 'Show related notes',
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        const service = this.relatedService;
+        if (file?.extension !== 'md' || !service) return false;
+        if (!checking) new RelatedModal(this.app, { service, path: file.path }).open();
+        return true;
       },
     });
   }
