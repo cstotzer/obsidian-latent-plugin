@@ -149,6 +149,7 @@ function setup({
   unread = [],
   excludeRules = '',
   indexedProperties = [],
+  returnableProperties = [],
   ready = true,
   device = disk(),
   entry = DEFAULT_MODEL,
@@ -158,15 +159,17 @@ function setup({
   const data = {};
   if (excludeRules) data.excludeRules = parseRuleLines(excludeRules).lines;
   if (indexedProperties.length > 0) data.indexedProperties = indexedProperties;
+  if (returnableProperties.length > 0) data.returnableProperties = returnableProperties;
   const settings = storeWith(Object.keys(data).length > 0 ? data : null);
   const vault = fakeVaultNotes(
     Object.keys(files).map((path) => (unread.includes(path) ? { path, unread: true } : { path, ...noteContent(path, files[path]) })),
   );
+  const scopeLog = recordingLog();
   const scope = new IndexScope({
     settings: { get: () => settings.get('indexScope'), subscribe: (listener) => settings.subscribe('indexScope', listener) },
     vault,
     excluded: fakeExcludedFiles(),
-    log: recordingLog().log,
+    log: scopeLog.log,
     now: () => 0,
   });
   const reader = fakeNoteReader(files);
@@ -217,7 +220,7 @@ function setup({
   };
   return {
     index, reader, vault, scope, embedder, store, memory, timers, model, entries, statuses, device, clock,
-    exclude, indexProperties, lines, line, all, contents, files, keywords,
+    exclude, indexProperties, lines, line, all, contents, files, keywords, scopeEntries: scopeLog.entries,
   };
 }
 

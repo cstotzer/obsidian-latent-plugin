@@ -58,7 +58,7 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
   if (start) service.start();
   const search = (query, searchOptions) => service.search(query, searchOptions);
   const paths = async (query, searchOptions) => (await search(query, searchOptions)).results.map((hit) => hit.locator.path);
-  return { ...run, service, deps, queryEmbedder, search, paths, searchLog: entries, keywords };
+  return { ...run, service, deps, queryEmbedder, search, paths, searchLog: entries, keywords, keywordEntries: keywordLog.entries };
 }
 
 module.exports = { searchSetup, conceptVector };
