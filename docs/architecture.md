@@ -155,7 +155,7 @@ The **tab** (`src/ui/settings/settings-tab.ts`) uses Obsidian's declarative API 
 | `src/core/retrieval/related.ts` | `RelatedService`: a note, a section or a free text against the stored vectors, by meaning only |
 | `src/core/retrieval/read-section.ts` | `SectionReader`: one section of the note as it is now, with `stale` and `truncated` |
 | `src/ui/search/search-modal.ts`, `open-hit.ts` | the "Search notes" dialog (250 ms pause, newest query wins, 20 hits) and opening a note at the hit's line |
-| `src/ui/search/related-modal.ts` | the "Show related notes" list: one call for the active note, typing narrows the 20 hits |
+| `src/ui/search/related-modal.ts` | the "Show related notes" list: one call for the active note at level `section` (up to 100 hits), the best section of each note kept in rank order, 20 notes at most, each opening at its section; typing narrows them |
 
 - **Which notes:** only notes the scope said yes to are read; `pending` notes never. The keyword index holds only the indexed properties.
 - **Keyword only:** without the model, while it loads, or without vectors, a default search answers by keywords and says so. The model is loaded by the first search that can use vectors; a failed load is tried again after the model files change.
