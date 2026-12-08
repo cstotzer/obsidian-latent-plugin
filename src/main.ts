@@ -31,6 +31,7 @@ import {
 import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics/settings';
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import { KeywordIndex } from './core/retrieval/keyword-index';
+import { QueryEmbedder } from './core/retrieval/query-embedder';
 import { SearchService } from './core/retrieval/search';
 import { IndexScope } from './core/index-scope/scope';
 import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
@@ -337,10 +338,14 @@ export default class LatentPlugin extends Plugin {
   ): SearchService {
     const embedder = this.embedder;
     if (!embedder) throw new Error('The embedder is created first.');
-    const searchService = new SearchService({
-      ...index,
+    const queryEmbedder = new QueryEmbedder({
       embedder,
       entry: DEFAULT_MODEL,
+      modelMissing: () => index.vaultIndex.status().modelMissing,
+    });
+    const searchService = new SearchService({
+      ...index,
+      queryEmbedder,
       now: () => performance.now(),
       log: logger.forSource('retrieval'),
     });

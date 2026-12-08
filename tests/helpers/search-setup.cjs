@@ -9,6 +9,7 @@ const { retrievalFiles } = require('./retrieval-fixtures.cjs');
 const { KeywordIndex } = loadSource('core/retrieval/keyword-index.ts');
 const { SearchService } = loadSource('core/retrieval/search.ts');
 const { DEFAULT_MODEL } = loadSource('core/embedding/catalog.ts');
+const { QueryEmbedder } = loadSource('core/retrieval/query-embedder.ts');
 
 /** One axis per concept; a text on none of them is on the last one. */
 const CONCEPTS = [/fehler|verify|correct|untersucht|zebra/i, /warehouse|lakehouse|platform|plattform/i];
@@ -37,6 +38,11 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
   run.reader.reads.length = 0;
   const { log, entries } = recordingLog();
   let ms = 0;
+  const queryEmbedder = new QueryEmbedder({
+    embedder: run.embedder,
+    entry: DEFAULT_MODEL,
+    modelMissing: () => run.index.status().modelMissing,
+  });
   const deps = {
     keywords,
     store: run.store,
@@ -44,8 +50,7 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
     scope: run.scope,
     vault: run.vault,
     reader: run.reader,
-    embedder: run.embedder,
-    entry: DEFAULT_MODEL,
+    queryEmbedder,
     now: () => (ms += 1),
     log,
   };
@@ -53,7 +58,7 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
   if (start) service.start();
   const search = (query, searchOptions) => service.search(query, searchOptions);
   const paths = async (query, searchOptions) => (await search(query, searchOptions)).results.map((hit) => hit.locator.path);
-  return { ...run, service, deps, search, paths, searchLog: entries, keywords };
+  return { ...run, service, deps, queryEmbedder, search, paths, searchLog: entries, keywords };
 }
 
 module.exports = { searchSetup, conceptVector };
