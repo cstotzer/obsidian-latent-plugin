@@ -22,7 +22,7 @@ Christoph accepted picks 1 to 12 as recommended on 2026-12-08 in the api-conform
 
 | # | Pick | Accepted | Here |
 | --- | --- | --- | --- |
-| 1 | One change, about 11 tasks, `0.10.0`; above 15 tasks the status fix leaves for a fast track and the docs shrink to `docs/api.md` | 12 tasks, no split | tasks.md |
+| 1 | One change, about 11 tasks, `0.10.0`; above 15 tasks the status fix leaves for a fast track and the docs shrink to `docs/api.md` | 13 tasks, no split | tasks.md |
 | 2 | A separate entry `obsidian-latent/testing` with its own report; main entry and report unchanged; imported by path until L12 | as picked | D1 |
 | 3 | `createFakeLatent({ notes, excluded?, returnableProperties?, status?, semantic? })` → `{ api, v1, control }`; sections as core, term-overlap ranking, `link` = path without `.md` + `#` + last heading, the same checks, limits and codes, `control` (`setStatus`, `setNote`, `failNext`, `unload`); no timers, I/O or dependency | as picked | D2 |
 | 4 | `runConformance(name, createBackend, { test })`, own fixture (about 6 notes), optional `control`, cases gated by `supports()` and reported as skipped, a fresh backend per case group | as picked | D3 |
@@ -37,9 +37,9 @@ Christoph accepted picks 1 to 12 as recommended on 2026-12-08 in the api-conform
 
 ## Decisions
 
-Every decision below that goes beyond the accepted picks is **Proposed** (the brief's open questions Q1 to Q7 map as Q1 → D2, Q2 → D3, Q3 → D6, Q4 → D1, Q5 → D5, Q6 → D7, Q7 → D8). Christoph decides them at gate P.
+The decisions below that went beyond the accepted picks (D1 to D8; the brief's open questions Q1 to Q7 map as Q1 → D2, Q2 → D3, Q3 → D6, Q4 → D1, Q5 → D5, Q6 → D7, Q7 → D8) were accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z (message `cmsg_01JFeYtwwdns7gBVg3jASaW5VfCxLp8JcX4Xu9P2w4xXfV`; runs file `latent/runs/api-conformance.md`, row 4), with the gate P findings of UPDATE-1 folded in (D4 grouping, D6 wrappers). No decision in this design is Proposed any more.
 
-### D1. The testing entry and its report (Q4) — Proposed
+### D1. The testing entry and its report (Q4) — accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 - **Files** (`packages/obsidian-latent/src/testing/`): `index.ts` (re-exports only), `markdown.ts` (the fake's Markdown model, D2), `requests.ts` (the option checks and filters, D2), `fake.ts` (`createFakeLatent`), `fixture.ts` (the suite's vault, D3), `checks.ts` (the suite's small assertions and the allowed-keys check), `conformance.ts` (`runConformance` and the case groups, D4). Every file imports only from inside the package: the contract types from `../v1`, `createLatentError` and `isLatentError` from `../errors`. Nothing from `src/`, no `obsidian`, no Node module, no `node:*`, no `window` (no timers at all).
 - **Exports** (`testing/index.ts`): `createFakeLatent`, `runConformance` and the types `FakeLatentOptions`, `FakeNote`, `FakeLatent`, `FakeControl`, `ConformanceOptions`, `ConformanceBackend`, `ConformanceControl`, `ConformanceFixture` (D2, D3), plus `export type { … } from '../v1'` and `'../errors'` for the contract types they name (`LatentApi`, `LatentV1`, `IndexStatus`, `LatentErrorCode`, `NotReadyReason` and everything those reach). Why re-export: api-extractor's `ae-forgotten-export` (an error here, as in the main config) fails on a type the entry names but does not export, and the contract is not an external package to api-extractor until the package resolves by name (L12). The cost: the testing report repeats the contract's declarations, so a contract change shows in both reports (`npm run api:report` writes both). Alternative rejected: `ae-forgotten-export` off for the testing config (the report would then not catch a testing type the entry forgot to export). If api-extractor renders the re-exports differently than expected, APPLY keeps whichever form passes with both messages as errors and notes it in the task.
@@ -47,7 +47,7 @@ Every decision below that goes beyond the accepted picks is **Proposed** (the br
 - **Type checks and lint**: `npm run typecheck` already checks the package's `tsconfig.json` (`include: ["src"]`), so `testing/` is typed under `types: []` (no Node types). The package's lint block already covers `packages/obsidian-latent/**/*.ts`. TSDoc on every exported name (`ae-undocumented` is an error).
 - **Nothing in `src/` imports the testing entry**: `eslint-rules/folder-boundaries.mjs` reports any import from `src/` (including `src/api/`) into `packages/obsidian-latent/src/testing/`, with fixture lines under `tests/fixtures/architecture/` and cases in `tests/architecture-rules.test.cjs` (`src/api/` importing `packages/obsidian-latent/src/testing` is reported; its import of the main entry stays allowed). `tests/bundle.test.cjs` gains a check that no input of `main.js`'s esbuild metafile lies under `packages/obsidian-latent/src/testing/`. Inside the package, the main entry never imports `testing/` (reviewed; the report would show it).
 
-### D2. The fake's rules (Q1) — Proposed
+### D2. The fake's rules (Q1) — accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 Written in the package (it cannot import `src/`), aimed at about 350 lines across `markdown.ts`, `requests.ts` and `fake.ts`.
 
@@ -64,7 +64,7 @@ Written in the package (it cannot import `src/`), aimed at about 350 lines acros
 - **Status**: default `{ state: 'ready', counts, semantic }` with `counts` = the in-scope notes and their sections, recomputed after `setNote`; `status` and `setStatus` merge over it. Every answer is a new plain object.
 - **`control`**: `setStatus(status)` merges and calls status listeners at once with a copy (no throttle); `setNote(path, note | null)` adds, changes or removes a note and calls index listeners with `{ paths: [path] }` unless the path is excluded; `failNext(code, reason?)` makes the next `search`, `related` or `readSection` reject with that error, once; `unload()` makes every later call reject `not-ready` `unloaded`, `status()` answer `{ state: 'starting', counts: { notes: 0, sections: 0 }, semantic: false }` (as the plugin after `dispose`), drops every listener, and `api.versions` stays (the caller's fake `app` decides what `getAPI` sees). A listener that throws does not stop the next one; the fake swallows it silently (no logger).
 
-### D3. The suite's API (Q2) — Proposed
+### D3. The suite's API (Q2) — accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 ```ts
 interface ConformanceFixture {
@@ -94,25 +94,25 @@ function runConformance(name: string, createBackend: (fixture: ConformanceFixtur
   - `Private/Secret.md` (excluded): a heading `# Secret` and the word `zebrafinch`, which no other note holds.
 - **Fixture in Latent's own tests**: the built-in backend gets the fixture through `createBackend` like any backend (D6).
 
-### D4. The cases (pick 5) — accepted pick; grouping Proposed
+### D4. The cases (pick 5) — accepted pick; grouping accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 | Group | Checks |
 | --- | --- |
-| surface | `apiVersion` is semver `1.x.y`; `supports` true for `search`, `related`, `read-section`, `events`, `link`, false for `links`, `''` and an unknown name; the eight members are functions or the string |
+| surface | `apiVersion` is semver `1.x.y`; `supports` true for `search`, `related`, `read-section`, `events`, `link`, false for `''` and an invented name (a feature planned for a later 1.x, such as `links`, is not checked, so a 1.1 backend still passes); the eight members are functions or the string |
 | status | keys only `state`, `progress`, `counts`, `updatedAt`, `error`, `semantic`; `counts` integers ≥ 0 and `counts.notes` at most the fixture's in-scope notes; `semantic` boolean; plain JSON; a changed answer does not change the next |
 | search shape | for a few queries, levels and modes: envelope keys `results`, `partial`, `mode`; hit keys `locator`, `title`, `link`, `snippet`, `score`; locator keys `path`, `headings`, `headingOrdinals`, `lines`; plain JSON; scores in (0, 1], not increasing; at most `limit` hits (`limit` 1 and 2); `level` `note` gives locators with only `path`; `mode` one of the three, `keyword` when `semantic` is false and `hybrid` was asked; a changed result does not change the next answer |
 | links | every hit's `link` is not empty, has no `.md` and no `[[`, `]]` or `|`, and holds `#` when the locator has a heading |
 | round trip | every hit of three searches (section level, note level, the German note) read back with `readSection(hit.locator)`: same `path`, `headings`, `headingOrdinals` and `link`; `text` starts with the heading line when there is a heading; keys only `locator`, `link`, `text`, `stale`, `truncated`; `stale` false; `maxChars` 20 gives `truncated: true` and at most 20 characters; the repeated `Week 2` › `Notes` with ordinal 2 reads its own text |
 | related | (gated by `supports('related')`) note, locator and text targets: same envelope and key checks; never the target note at note level; keyword-only: `{ text }` rejects `not-ready` |
 | filters | `folder: Notes` gives only `Notes/` paths; `tag: data` only `Notes/Lakehouse.md`; `property owner eq team-a` only that note; a property that is not returnable → `invalid-argument`; `not` and `all`/`any` as their parts say |
-| errors | `invalid-argument` for an empty query, 1,001 characters, `limit` 0 and 101, an unknown filter kind, a related target with two kinds; `not-found` for a missing heading and a missing note; `excluded` for reading an excluded note and using it as a related target; `aborted` for an already aborted signal; each recognised by `isLatentError`, its `message` holding none of the input |
-| privacy | the word only the excluded note holds, in every mode and level and with `folder: Private`: no hit from `Private/`; related with that word as text: none; no hit's `link` or `snippet` names it |
+| errors | `invalid-argument` for an empty query, 1,001 characters, `limit` 0 and 101, an unknown filter kind, a related target with two kinds; `not-found` for a missing heading and a missing note; `aborted` for an already aborted signal; each recognised by `isLatentError`, its `message` holding none of the input (the `excluded` code is checked in the privacy group) |
+| privacy | the word only the excluded note holds, in every mode and level and with `folder: Private`: no hit from `Private/`; related with that word as text: none; no hit's `link` or `snippet` names it; reading the excluded note and using it as a related target reject `excluded`, recognised by `isLatentError`, the `message` holding none of the input |
 | events | (gated by `supports('events')` and `control.setNote`) an index listener hears an in-scope note changed through `setNote` with its path, and never an excluded one; the change is plain data; after unsubscribing, no call |
 | unload | (gated by `control.unload`) after `unload`, `search`, `related` and `readSection` reject `not-ready` `unloaded`, `status().state` is `starting`, and no listener registered before is called |
 
 Not checked: ranking quality and order beyond "not increasing", scores across calls, snippet text, the exact link text, the once-a-second throttle and any timing. The codes `backend-failed` and `internal` cannot be provoked through the contract; they are covered by the fake's `failNext` test and by `tests/api-errors.test.cjs` for Latent.
 
-### D5. The status fix (Q5, pick 8) — Proposed, in scope
+### D5. The status fix (Q5, pick 8) — in scope, accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 **Cause** (read in the code, matches VERIFY-1 of `public-api-v1`): `onLayoutReady` starts search, then `IndexSync.start()` calls `vaultIndex.load()` (core `loading` → API `starting`). When the saved index is loaded, `runLoad` sets core `state` `ready` (or `idle` without a saved index), which the API maps to `ready` (`src/api/status.ts`, `stateOf`). But the API's `counts` come from the keyword index (`keywords.stats()`, D5 of `public-api-v1`), which lives in memory only (ADR 0008) and is filled by the reconcile run that `IndexSync.start()` starts right after the load (`startOnItsOwn('load')`). Between the load's end and that run's `indexing`, the status is `ready` with counts 0/0, and `onStatusChange` delivers it at once (its first change is not throttled).
 
@@ -120,7 +120,7 @@ Not checked: ranking quality and order beyond "not increasing", scores across ca
 
 **Tests**: `tests/api-status.test.cjs` (`idle` and `ready` with `keywordsBuilt` false → `starting`; with `paused` → `ready`; `indexing`, `error` unchanged; built → `ready`); `tests/api-v1.test.cjs` and its helper `api-setup.cjs` (the `keywords` fake gains `isBuilt`); one sequence test over the real `VaultIndex` and `KeywordIndex` (`index-setup` plus a real keyword index): statuses heard by an `onStatusChange` listener from `load()` through the first reconcile never hold `ready` with counts 0/0 while the vault has notes. The suite does not test it (timing).
 
-### D6. The built-in run (Q3) — Proposed
+### D6. The built-in run (Q3) — accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 - **Helper** `tests/helpers/conformance-backend.cjs`: `builtInBackend({ semantic })` returns a `createBackend(fixture)` that builds, per case group, `searchSetup({ files: fixture.notes, excludeRules: 'folder: <excludedFolder>', ready: semantic, … })` (the real `VaultIndex`, `IndexScope`, `KeywordIndex`, `SearchService` over fake-indexeddb and the concept embedder), a `RelatedService` and a `SectionReader` as the related and section tests build them, `returnableProperties` from the fixture through the scope's settings, the real `ObsidianLinkText` over a fake vault and metadata cache made from the fixture's paths and headings (as `tests/obsidian-link-text.test.cjs`), and `createLatentV1` with fake timers and the recording log. `globalThis.indexedDB` is a fresh `IDBFactory` per group.
 - **Keyword-only**: `ready: false` (the model is missing), so `semantic` is false, searches answer `keyword` and related calls reject `not-ready`.
@@ -129,14 +129,14 @@ Not checked: ranking quality and order beyond "not increasing", scores across ca
 - **Time**: the six notes build in well under 100 ms; about 11 groups × 2 modes. Target: the file under 3 s on a laptop, so `npm test` stays near 15 s. APPLY measures and reports it.
 - **Log check**: the helper collects every recording log of every group (API, search, related, sections, index, scope, keyword index). A last `test` after both `runConformance` calls asserts: no `public-api` or retrieval line, at any level, holds a fixture query, path, heading, link or note text (`JSON.stringify` of message and details); no line of any source holds `Private/`, `Secret` or `zebrafinch`. The vault index's own debug lines may name in-scope paths by design (`vault-index.ts:693`, `debugNote`), so they are checked only for the excluded note.
 - **The fake** runs through `runConformance('fake', (fixture) => { const fake = createFakeLatent({ notes: fixture.notes, excluded: fixture.excluded, returnableProperties: fixture.returnableProperties }); return { v1: fake.v1, control: fake.control }; }, { test })`, and once with `semantic: false`.
-- **A broken backend** (`tests/api-conformance-catches.test.cjs`): the fake wrapped so that it (a) returns a hit from `Private/Secret.md`, (b) adds a key `chunkId` to each hit, (c) answers `not-found` for an excluded read, (d) returns scores above 1; the suite is run with a collecting `test` that records which groups fail, and each wrapper must fail exactly the group that checks it.
+- **A broken backend** (`tests/api-conformance-catches.test.cjs`): the fake wrapped so that it (a) adds a hit from `Private/Secret.md` to a search whose query contains `zebrafinch` (only then, so the round-trip group never reads it back) → privacy; (b) adds a key `chunkId` to each search hit → search shape; (c) answers `not-found` for a read of an excluded note → privacy; (d) returns search scores above 1 → search shape; (e) appends `.md` to the `link` in both `search` and `readSection` answers (so the round trip still sees equal links) → links. The suite is run with a collecting `test` that records which groups fail, and each wrapper must fail exactly the group named after it.
 - A case the built-in backend fails is a bug fixed in this change when the fix restores the spec; if the fix would change the contract, APPLY stops (UPDATE, Christoph).
 
-### D7. The spec (Q6) — Proposed
+### D7. The spec (Q6) — accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 The `public-api` delta: six ADDED requirements, each kept under 500 characters for `--strict` and so split by behaviour: "A fake of the API ships for callers' tests", "A caller drives the fake through its control", "A conformance suite checks any backend against the contract" (what it checks), "The suite runs in any test runner and says what it skipped" (how it registers, skips and fails), "Latent's backend and the fake pass the conformance suite" (with the log rule of D6), "The test tools stay out of the plugins that use the API". MODIFIED "The status says what works on this device" (D5): its three scenarios kept word for word, a fourth "Right after the saved index has loaded" added; the main spec's "(calls may answer by keyword then)" moved from the requirement text into that scenario to stay under 500 characters, with the same meaning. No requirement removed; no other capability touched.
 
-### D8. Docs and CI (Q7, pick 7) — Proposed
+### D8. Docs and CI (Q7, pick 7) — accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
 - `docs/api.md`, a section "Testing your plugin": importing the testing entry by path until L12; a `node:test` example that puts `createFakeLatent`'s `api` on a fake `app` (`{ plugins: { plugins: { latent: { api } } }, workspace }`), reaches it with `getAPI`, runs a filtered search, reads a hit back, and checks an error with `isLatentError` after `failNext`; driving events with `control.setNote` and `setStatus`; running `runConformance` against a caller's own wrapper of `api.v1` (for example a port that adds caching); what the fake does not imitate (Obsidian's link names and heading-path links, ranking and snippets, comment removal, setext headings, the status throttle, the keyword-only reasons beyond `model-missing` and `no-vectors`).
 - `docs/architecture.md`: the package row (the testing entry exists; its files), the tests paragraph (the conformance runs and the backend helper), the libraries table unchanged.

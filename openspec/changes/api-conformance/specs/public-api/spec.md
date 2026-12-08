@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A fake of the API ships for callers' tests
-The `obsidian-latent` package SHALL offer, in a testing entry of its own (`obsidian-latent/testing`) and not in its main entry, `createFakeLatent(options)`: an in-memory `api.v1` over Markdown notes given by vault path, with `api` ready for `getAPI` on a fake `app`. It SHALL split notes into sections as Latent does, rank by the query's words without randomness, apply the 1.0 options, limits, filters and error codes, never return or name a note marked as excluded, and answer with plain JSON data.
+The `obsidian-latent` package SHALL offer `createFakeLatent(options)` in its own testing entry (`obsidian-latent/testing`), not its main entry: an in-memory `api.v1` over Markdown notes by path, its `api` ready for `getAPI`. It SHALL split notes into sections per heading as the contract's locators describe (heading paths, ordinals, a preamble), rank deterministically by query words, apply the 1.0 options, limits, filters and codes, never return or name an excluded note, and answer in plain JSON.
 
 #### Scenario: A caller tests its search code against the fake
 - **GIVEN** a fake made with the notes `Notes/Lakehouse.md` (`# Lakehouse` and `## Advantages`) and `Notes/Other.md`
