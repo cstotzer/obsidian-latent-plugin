@@ -4,6 +4,14 @@
 // imports from one entry.
 
 export { createFakeLatent, type FakeControl, type FakeLatent, type FakeLatentOptions, type FakeNote } from './fake';
+export {
+  runConformance,
+  type ConformanceBackend,
+  type ConformanceControl,
+  type ConformanceGap,
+  type ConformanceOptions,
+} from './conformance';
+export type { ConformanceFixture } from './fixture';
 export type { LatentErrorCode, NotReadyReason } from '../errors';
 export type {
   Feature,
