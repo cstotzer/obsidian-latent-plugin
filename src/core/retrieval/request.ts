@@ -1,9 +1,12 @@
-// A search request (hybrid-search design D9, D11), validated before anything is read. What is not
-// understood is refused, never ignored: a caller must not get unfiltered results by a typo. Only
-// further option keys are ignored, so options can grow.
+// The requests of a search (hybrid-search design D9, D11), a related call and a section read
+// (related-and-read design D1), validated before anything is read. What is not understood is refused,
+// never ignored: a caller must not get unfiltered results by a typo. Only further option keys are
+// ignored, so options can grow.
 
 import { SearchError } from './errors';
+import type { HeadingStep } from '../vault-index/sections';
 import { normalizeFolder, normalizeTag, parseIsoDate, type Filter, type PropertyOperator } from './filters';
+import type { Locator } from './search';
 
 export type SearchMode = 'hybrid' | 'semantic' | 'keyword';
 export type SearchLevel = 'section' | 'note';
@@ -101,14 +104,127 @@ function checkFilter(filter: unknown, isReturnable: (name: string) => boolean): 
   return [...kinds].sort();
 }
 
+/** `limit`, `level` and `where`, as every ranked request takes them. */
+function checkRanked(
+  { limit = DEFAULT_LIMIT, level, where }: { limit?: number; level: SearchLevel; where?: Filter },
+  isReturnable: (name: string) => boolean,
+): { limit: number; level: SearchLevel; where: Filter | undefined; filterKinds: string[] } {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) refuse();
+  if (!LEVELS.includes(level)) refuse();
+  const filterKinds = where === undefined ? [] : checkFilter(where, isReturnable);
+  return { limit, level, where, filterKinds };
+}
+
 export function validateRequest(query: unknown, options: unknown, isReturnable: (name: string) => boolean): SearchRequest {
   if (!isText(query) || query.trim() === '') refuse('The query is empty.');
   const trimmed = query.trim();
   if (trimmed.length > MAX_QUERY_LENGTH) refuse(QUERY_TOO_LONG_MESSAGE);
   if (options !== undefined && !isObject(options)) refuse();
-  const { limit = DEFAULT_LIMIT, level = 'section', mode = 'hybrid', where, signal } = (options ?? {}) as SearchOptions;
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) refuse();
-  if (!LEVELS.includes(level) || !SEARCH_MODES.includes(mode)) refuse();
-  const filterKinds = where === undefined ? [] : checkFilter(where, isReturnable);
-  return { query: trimmed, limit, level, mode, where, signal, filterKinds };
+  const { limit, level = 'section', mode = 'hybrid', where, signal } = (options ?? {}) as SearchOptions;
+  const ranked = checkRanked({ limit, level, where }, isReturnable);
+  if (!SEARCH_MODES.includes(mode)) refuse();
+  return { query: trimmed, ...ranked, mode, signal };
+}
+
+export type RelatedTarget = { readonly path: string } | { readonly locator: Locator } | { readonly text: string };
+
+export interface RelatedOptions {
+  readonly limit?: number;
+  /** Default `note`. */
+  readonly level?: SearchLevel;
+  readonly where?: Filter;
+  readonly signal?: AbortSignal;
+}
+
+export type RelatedKind = 'path' | 'section' | 'text';
+
+export type CheckedTarget =
+  | { readonly kind: 'path'; readonly path: string }
+  | { readonly kind: 'section'; readonly path: string; readonly headings: readonly HeadingStep[] }
+  | { readonly kind: 'text'; readonly text: string };
+
+export interface RelatedRequest {
+  readonly target: CheckedTarget;
+  readonly limit: number;
+  readonly level: SearchLevel;
+  readonly where: Filter | undefined;
+  readonly signal: AbortSignal | undefined;
+  readonly filterKinds: string[];
+}
+
+export interface ReadSectionOptions {
+  readonly maxChars?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface ReadSectionRequest {
+  readonly path: string;
+  /** Null for the whole note. */
+  readonly headings: readonly HeadingStep[] | null;
+  readonly lines: readonly [number, number] | null;
+  readonly maxChars: number;
+  readonly signal: AbortSignal | undefined;
+}
+
+export const MAX_RELATED_TEXT_LENGTH = 10_000;
+export const DEFAULT_MAX_CHARS = 20_000;
+export const MAX_MAX_CHARS = 100_000;
+
+const isCount = (value: unknown, from: number): value is number => Number.isInteger(value) && (value as number) >= from;
+
+function checkLocator(locator: unknown): Pick<ReadSectionRequest, 'path' | 'headings' | 'lines'> {
+  if (!isObject(locator)) refuse();
+  const { path, headings, headingOrdinals, lines } = locator;
+  if (!isText(path) || path === '') refuse();
+  if (headings !== undefined && !(Array.isArray(headings) && headings.every(isText))) refuse();
+  const texts = headings;
+  if (headingOrdinals !== undefined) {
+    if (!Array.isArray(headingOrdinals) || headingOrdinals.length !== texts?.length) refuse();
+    if (!headingOrdinals.every((ordinal) => isCount(ordinal, 1))) refuse();
+  }
+  if (lines !== undefined) {
+    if (!Array.isArray(lines) || lines.length !== 2 || !isCount(lines[0], 0) || !isCount(lines[1], lines[0])) refuse();
+  }
+  const ordinals = headingOrdinals;
+  return {
+    path,
+    headings: texts?.map((text, i) => ({ text, ordinal: ordinals?.[i] ?? 1 })) ?? null,
+    lines: (lines as [number, number] | undefined) ?? null,
+  };
+}
+
+function checkTarget(target: unknown): CheckedTarget {
+  if (!isObject(target)) refuse();
+  const kinds = ['path', 'locator', 'text'].filter((kind) => target[kind] !== undefined);
+  if (kinds.length !== 1) refuse();
+  if (kinds[0] === 'path') {
+    const { path } = target;
+    if (!isText(path) || path === '') refuse();
+    return { kind: 'path', path };
+  }
+  if (kinds[0] === 'text') {
+    const { text } = target;
+    if (!isText(text)) refuse();
+    const trimmed = text.trim();
+    if (trimmed === '' || trimmed.length > MAX_RELATED_TEXT_LENGTH) refuse();
+    return { kind: 'text', text: trimmed };
+  }
+  const { path, headings } = checkLocator(target.locator);
+  // A locator that names no section stands for its note.
+  return headings ? { kind: 'section', path, headings } : { kind: 'path', path };
+}
+
+export function validateRelated(target: unknown, options: unknown, isReturnable: (name: string) => boolean): RelatedRequest {
+  const checked = checkTarget(target);
+  if (options !== undefined && !isObject(options)) refuse();
+  const { limit, level = 'note', where, signal } = (options ?? {}) as RelatedOptions;
+  return { target: checked, ...checkRanked({ limit, level, where }, isReturnable), signal };
+}
+
+export function validateReadSection(locator: unknown, options?: unknown): ReadSectionRequest {
+  const checked = checkLocator(locator);
+  if (options !== undefined && !isObject(options)) refuse();
+  const { maxChars = DEFAULT_MAX_CHARS, signal } = (options ?? {}) as ReadSectionOptions;
+  if (!isCount(maxChars, 1) || maxChars > MAX_MAX_CHARS) refuse();
+  return { ...checked, maxChars, signal };
 }

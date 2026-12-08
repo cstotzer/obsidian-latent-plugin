@@ -27,6 +27,14 @@ function errorText(error: unknown): string {
   return 'Search failed. The log has the details.';
 }
 
+/** One hit of a search or related list: title, heading path and snippet. */
+export function renderHit(hit: SearchHit, el: HTMLElement): void {
+  el.createDiv({ text: hit.title });
+  const headings = hit.locator.headings?.join(' › ');
+  if (headings) el.createEl('small', { text: headings });
+  el.createDiv({ text: hit.snippet });
+}
+
 export interface SearchModalDeps {
   readonly service: Pick<SearchService, 'search' | 'keywordOnlyReason'>;
   readonly timers: Timers;
@@ -68,10 +76,7 @@ export class SearchModal extends SuggestModal<SearchHit> {
   }
 
   renderSuggestion(hit: SearchHit, el: HTMLElement): void {
-    el.createDiv({ text: hit.title });
-    const headings = hit.locator.headings?.join(' › ');
-    if (headings) el.createEl('small', { text: headings });
-    el.createDiv({ text: hit.snippet });
+    renderHit(hit, el);
   }
 
   onChooseSuggestion(hit: SearchHit): void {

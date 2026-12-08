@@ -171,3 +171,22 @@ test('a cache that does not match the text is stale', () => {
   stale(heading(999, 1005));
   stale({ bodyStart: 999 });
 });
+
+// --- related-and-read design D6 ---------------------------------------------------------------------
+
+test('headingTree gives the heading paths the split uses, also for headings with no body', () => {
+  const { headingTree, splitSections: split } = loadSource('core/vault-index/sections.ts');
+  const note = noteContent('a.md', '# A\n\n### Deep\n\ntext\n\n## Same\n\none\n\n## Same\n\ntwo\n\n# Empty\n');
+  const tree = headingTree(note);
+  const paths = tree.map((node) => node.headings.map((step) => `${step.text}/${step.ordinal}`).join(' '));
+  assert.deepEqual(paths, ['A/1', 'A/1 Deep/1', 'A/1 Same/1', 'A/1 Same/2', 'Empty/1']);
+  assert.deepEqual(tree.map((node) => [node.level, node.line, node.offset]).slice(0, 2), [[1, 0, 0], [3, 2, 5]]);
+  const indexed = split(note).map((section) => section.headings.map((step) => `${step.text}/${step.ordinal}`).join(' '));
+  assert.deepEqual(indexed, paths.slice(1, 4));
+});
+
+test('headingTree refuses metadata that does not match the text', () => {
+  const { headingTree, StaleMetadata } = loadSource('core/vault-index/sections.ts');
+  const note = noteContent('a.md', '# A\n\ntext');
+  assert.throws(() => headingTree({ ...note, text: 'something else' }), (error) => error.name === new StaleMetadata().name);
+});

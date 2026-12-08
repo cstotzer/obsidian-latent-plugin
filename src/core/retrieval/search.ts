@@ -7,19 +7,17 @@
 // value, a property name, a heading, a snippet, note text or a path, at any level.
 
 import type { Log } from '../diagnostics/logger';
-import type { ModelEntry } from '../embedding/catalog';
 import type { IndexScope } from '../index-scope/scope';
-import type { Embedder } from '../ports/embedder';
-import type { NoteRead, NoteReader } from '../ports/note-reader';
+import type { NoteReader } from '../ports/note-reader';
 import type { VaultNotes } from '../ports/vault-notes';
 import type { SectionStore } from '../vault-index/store';
 import type { VaultIndex } from '../vault-index/vault-index';
-import { isSearchError, SearchError } from './errors';
-import { compileFilter } from './filters';
-import { bestPerNote, candidateCount, fuse, type ScoredSection } from './fusion';
+import { checkAborted, errorKind, isSearchError, SearchError } from './errors';
+import { bestPerNote, candidateCount, fuse } from './fusion';
+import { allowFor, fillHits } from './hits';
 import type { KeywordIndex, RankedSection } from './keyword-index';
-import { SEARCH_MODES, validateRequest, type SearchLevel, type SearchMode, type SearchOptions, type SearchRequest } from './request';
-import { locateAndSnip } from './snippets';
+import type { QueryEmbedder } from './query-embedder';
+import { SEARCH_MODES, validateRequest, type SearchMode, type SearchOptions, type SearchRequest } from './request';
 import { queryTerms } from './text';
 import { rankVectors } from './vector-search';
 
@@ -58,8 +56,7 @@ export interface SearchServiceDeps {
   readonly scope: Pick<IndexScope, 'decide' | 'isReturnable'>;
   readonly vault: Pick<VaultNotes, 'facts'>;
   readonly reader: Pick<NoteReader, 'read' | 'stamp'>;
-  readonly embedder: Pick<Embedder, 'load' | 'embed'>;
-  readonly entry: ModelEntry;
+  readonly queryEmbedder: Pick<QueryEmbedder, 'embed' | 'unavailable' | 'modelChanged'>;
   /** A clock in milliseconds. */
   readonly now: () => number;
   readonly log: Log;
@@ -74,37 +71,8 @@ interface Timings {
   total: number;
 }
 
-const errorKind = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
-
-const titleOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
-
-function checkAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw new SearchError('aborted');
-}
-
-function hitOf({ section, score }: ScoredSection, level: SearchLevel, snippet: string, lines: readonly [number, number]): SearchHit {
-  const { path, headings } = section;
-  const locator: Locator =
-    level === 'note'
-      ? { path }
-      : {
-          path,
-          headings: headings.map((step) => step.text),
-          ...(headings.some((step) => step.ordinal > 1) ? { headingOrdinals: headings.map((step) => step.ordinal) } : {}),
-          lines,
-        };
-  return { locator, title: titleOf(path), snippet, score };
-}
-
 export class SearchService {
   private started = false;
-  /** The model has answered a load since the model files last changed. */
-  private loaded = false;
-  private loading: Promise<boolean> | null = null;
-  /** A load failed: not tried again until the model files change (or a restart). */
-  private modelFailed = false;
-  /** Counts the changes of the model files, so an older load has no say. */
-  private generation = 0;
 
   constructor(private readonly deps: SearchServiceDeps) {}
 
@@ -116,16 +84,13 @@ export class SearchService {
 
   /** The model was removed, downloaded or imported. */
   modelChanged(): void {
-    this.generation++;
-    this.loaded = false;
-    this.loading = null;
-    this.modelFailed = false;
+    this.deps.queryEmbedder.modelChanged();
   }
 
   keywordOnlyReason(): KeywordOnlyReason | null {
     const status = this.deps.vaultIndex.status();
-    if (status.modelMissing) return 'model-missing';
-    if (this.modelFailed) return 'model-failed';
+    const model = this.deps.queryEmbedder.unavailable();
+    if (model) return model;
     if (status.state === 'loading') return 'loading';
     return this.deps.store.counts().sections === 0 ? 'no-vectors' : null;
   }
@@ -160,7 +125,7 @@ export class SearchService {
     };
     checkAborted(signal);
     const { terms, dropped: ignoredTerms } = queryTerms(request.query);
-    const allow = this.allowFor(request);
+    const allow = allowFor(request.where, deps);
     // At level `note` a ranking is cut only after it is reduced to notes.
     const candidates = candidateCount(limit);
     const cut = level === 'note' ? Number.MAX_SAFE_INTEGER : candidates;
@@ -198,7 +163,7 @@ export class SearchService {
     const fused = timed('fuse', () => fuse(rankings, level));
 
     const from = deps.now();
-    const filled = await this.fill(fused, request, terms);
+    const filled = await fillHits(fused, { limit, level, signal, terms }, deps);
     ms.snippets = Math.round(deps.now() - from);
     ms.total = Math.round(deps.now() - started);
     deps.log.debug('Search', {
@@ -222,29 +187,11 @@ export class SearchService {
     return { results: filled.results, partial, mode: ran };
   }
 
-  /** In scope and matching the filter, asked once per note and search. */
-  private allowFor({ where }: SearchRequest): (path: string) => boolean {
-    const { scope, vault, reader } = this.deps;
-    const matches = where ? compileFilter(where) : null;
-    const answers = new Map<string, boolean>();
-    return (path) => {
-      let answer = answers.get(path);
-      if (answer === undefined) {
-        answer =
-          scope.decide(path).inScope &&
-          (!matches || matches({ path, facts: vault.facts(path), mtime: reader.stamp(path)?.mtime ?? null }));
-        answers.set(path, answer);
-      }
-      return answer;
-    };
-  }
-
   /**
    * The query's vector, or null for a default search that has to answer by keyword. A `semantic`
    * search that cannot rank by meaning ends here.
    */
   private async embedQuery({ query, mode, signal }: SearchRequest): Promise<{ vector: Float32Array | null; modelLoaded: boolean }> {
-    const { deps } = this;
     const semantic = mode === 'semantic';
     const keywordOnly = { vector: null, modelLoaded: false };
     const reason = this.keywordOnlyReason();
@@ -257,83 +204,12 @@ export class SearchService {
       return keywordOnly;
     }
     try {
-      const modelLoaded = await this.load();
-      checkAborted(signal);
-      const { vectors } = await deps.embedder.embed([query], { maxTokens: deps.entry.maxTokens });
-      return { vector: vectors[0], modelLoaded };
+      return await this.deps.queryEmbedder.embed(query, signal);
     } catch (error) {
       checkAborted(signal);
-      // A model that did load may answer the next query; the worker may have to be asked to load again.
-      this.loaded = false;
       if (semantic) throw Object.assign(new SearchError('backend-failed'), { cause: error });
-      deps.log.warn('Search failed', { code: 'backend-failed', modeAsked: mode, kind: errorKind(error) });
+      this.deps.log.warn('Search failed', { code: 'backend-failed', modeAsked: mode, kind: errorKind(error) });
       return keywordOnly;
     }
-  }
-
-  /** True when this call loaded the model; searches that ask at once share one load. */
-  private load(): Promise<boolean> {
-    if (this.loaded) return Promise.resolve(false);
-    if (this.loading) return this.loading;
-    const { generation } = this;
-    const loading = this.deps.embedder.load(this.deps.entry).then(
-      (info) => {
-        if (generation === this.generation) {
-          this.loaded = true;
-          this.loading = null;
-        }
-        return !info.alreadyLoaded;
-      },
-      (error: unknown) => {
-        if (generation === this.generation) {
-          this.modelFailed = true;
-          this.loading = null;
-        }
-        throw error;
-      },
-    );
-    this.loading = loading;
-    return loading;
-  }
-
-  /** Hits in the fused order until `limit` of them passed the scope again and have a note. */
-  private async fill(
-    fused: readonly ScoredSection[],
-    { limit, level, signal }: SearchRequest,
-    terms: readonly string[],
-  ): Promise<{ results: SearchHit[]; dropped: number; unread: number }> {
-    const { scope, reader } = this.deps;
-    const results: SearchHit[] = [];
-    const reads = new Map<string, NoteRead | null>();
-    let dropped = 0;
-    let unread = 0;
-    for (const scored of fused) {
-      if (results.length >= limit) break;
-      checkAborted(signal);
-      const { path } = scored.section;
-      if (!scope.decide(path).inScope) {
-        dropped++;
-        continue;
-      }
-      let read = reads.get(path);
-      if (read === undefined) {
-        read = await reader.read(path).catch(() => null);
-        reads.set(path, read);
-      }
-      // The rules may have changed while the note was read.
-      if (read?.kind === 'missing' || !scope.decide(path).inScope) {
-        dropped++;
-        continue;
-      }
-      if (read?.kind !== 'note') {
-        unread++;
-        results.push(hitOf(scored, level, '', scored.section.lines));
-        continue;
-      }
-      const { snippet, lines } = locateAndSnip(read.note, scored.section, terms);
-      results.push(hitOf(scored, level, snippet, lines));
-    }
-    checkAborted(signal);
-    return { results, dropped, unread };
   }
 }

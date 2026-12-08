@@ -37,3 +37,30 @@ test('sections are ordered by their best part, one entry each, with the lines of
 test('notes that are not allowed are skipped before the cut', () => {
   assert.deepEqual(paths(rankVectors(store, query, (path) => path !== 'a.md', 1)), ['c.md']);
 });
+
+// --- related-and-read design D2, D3 -----------------------------------------------------------------
+
+const { meanVector } = loadSource('core/retrieval/vector-search.ts');
+const rows = (...vectors) => vectors.map((values) => Float32Array.from(values));
+const rounded = (vector) => Array.from(vector, (value) => Number(value.toFixed(4)));
+
+test('the mean of unit vectors, each row counting once, renormalized', () => {
+  assert.deepEqual(rounded(meanVector(rows([1, 0], [0, 1]), 2)), [0.7071, 0.7071]);
+  assert.deepEqual(rounded(meanVector(rows([1, 0], [1, 0], [0, 1]), 2)), [0.8944, 0.4472]);
+  assert.deepEqual(rounded(meanVector(rows([0.6, 0.8]), 2)), [0.6, 0.8]);
+});
+
+test('no rows or a mean of zero gives no vector', () => {
+  assert.equal(meanVector([], 2), null);
+  assert.equal(meanVector(rows([1, 0], [-1, 0]), 2), null);
+});
+
+test('a skipped section takes no candidate place; the next one fills it', () => {
+  const seen = [];
+  const ranking = rankVectors(store, query, (path) => path !== 'b.md', 1, (section) => {
+    seen.push(section.path);
+    return section.path === 'a.md';
+  });
+  assert.deepEqual(paths(ranking), ['c.md']);
+  assert.ok(!seen.includes('b.md'), 'skip is asked only after allow');
+});

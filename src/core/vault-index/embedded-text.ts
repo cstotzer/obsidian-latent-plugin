@@ -14,6 +14,8 @@ export interface Range {
 /** The ranges of one cleanup pass over a text: what to delete, and what is kept as written. */
 export interface Cleanup {
   readonly removed: readonly Range[];
+  /** The ranges of `removed` that are comments, for a reader that keeps embeds and links. */
+  readonly comments: readonly Range[];
   /** Code, and math blocks. */
   readonly code: readonly Range[];
 }
@@ -88,6 +90,7 @@ function wikiLinkEnd(text: string, from: number): number | null {
  */
 export function findCleanup(text: string, from: number, noteBlocks: readonly CleanupBlock[]): Cleanup {
   const removed: Range[] = [];
+  const comments: Range[] = [];
   const code: Range[] = [];
   const blocks = noteBlocks.map((block) => ({ type: block.type, start: block.startOffset, end: block.endOffset }));
   const starting = new Map(blocks.map((block) => [block.start, block]));
@@ -101,6 +104,11 @@ export function findCleanup(text: string, from: number, noteBlocks: readonly Cle
   const remove = (start: number, end: number): void => {
     removed.push({ start, end });
   };
+  const removeComment = (start: number, end: number): void => {
+    const range = { start, end };
+    removed.push(range);
+    comments.push(range);
+  };
   let at = from;
   while (at < text.length) {
     const skipTo = later.get(at);
@@ -111,7 +119,7 @@ export function findCleanup(text: string, from: number, noteBlocks: readonly Cle
     }
     const block = starting.get(at);
     if (block?.type === 'comment' && block.end > at) {
-      remove(at, block.end);
+      removeComment(at, block.end);
       at = block.end;
       continue;
     }
@@ -139,12 +147,12 @@ export function findCleanup(text: string, from: number, noteBlocks: readonly Cle
       // Obsidian shows an `%%` that is not closed in its block as written.
       const found = text.indexOf('%%', at + 2);
       const closed = found >= 0 && found + 2 <= blockEndAt(at);
-      if (closed) remove(at, found + 2);
+      if (closed) removeComment(at, found + 2);
       at = closed ? found + 2 : at + 2;
     } else if (text.startsWith('<!--', at)) {
       // An unclosed `<!--` is kept as written.
       const found = text.indexOf('-->', at + 4);
-      if (found >= 0) remove(at, found + 3);
+      if (found >= 0) removeComment(at, found + 3);
       at = found >= 0 ? found + 3 : at + 4;
     } else if (text.startsWith('![[', at)) {
       const end = wikiLinkEnd(text, at + 1);
@@ -184,7 +192,7 @@ export function findCleanup(text: string, from: number, noteBlocks: readonly Cle
       at += 1;
     }
   }
-  return { removed, code };
+  return { removed, comments, code };
 }
 
 /** The first index whose range ends after `from` (the ranges are sorted and do not overlap). */

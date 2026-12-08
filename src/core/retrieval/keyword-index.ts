@@ -9,7 +9,7 @@ import type { Log } from '../diagnostics/logger';
 import type { NoteContent, NoteStamp } from '../ports/note-reader';
 import { formatPropertyValue } from '../vault-index/embedded-text';
 import type { KeywordSink } from '../vault-index/keyword-sink';
-import type { HeadingStep, Section } from '../vault-index/sections';
+import { sameHeadings, type HeadingStep, type Section } from '../vault-index/sections';
 import { foldTerm, tokenize } from './text';
 
 /** A section as the rankings name it. */
@@ -19,6 +19,8 @@ export interface RankedSection {
   /** 0-based, inclusive, as of indexing. */
   readonly lines: readonly [number, number];
 }
+
+export type HeldLines = { readonly held: false } | { readonly held: true; readonly lines: readonly [number, number] | null };
 
 export interface KeywordSearchOptions {
   /** Whether hits of this note may be returned; asked before the list is cut. */
@@ -46,6 +48,8 @@ interface Document {
 
 interface HeldNote {
   readonly ids: number[];
+  /** The note has no section; its one document only makes it findable by its metadata. */
+  readonly empty: boolean;
   readonly stamp: NoteStamp;
   /** The "Indexed properties" its documents were made with. */
   readonly properties: string;
@@ -110,6 +114,19 @@ export class KeywordIndex implements KeywordSink {
     return held.stamp;
   }
 
+  /**
+   * The lines held for one section, as of the note's last read; null lines when that copy has no such
+   * section (related-and-read design D7).
+   */
+  heldLines(path: string, headings: readonly HeadingStep[]): HeldLines {
+    const held = this.notes.get(path);
+    if (!held) return { held: false };
+    const section = held.empty
+      ? undefined
+      : held.ids.map((id) => this.sections.get(id) as RankedSection).find((candidate) => sameHeadings(candidate.headings, headings));
+    return { held: true, lines: section?.lines ?? null };
+  }
+
   put(note: NoteContent, sections: readonly Section[]): void {
     this.remove(note.path);
     const indexed = this.deps.indexedProperties();
@@ -138,7 +155,7 @@ export class KeywordIndex implements KeywordSink {
       });
       return id;
     });
-    this.notes.set(note.path, { ids, stamp: note.stamp, properties: signature(indexed) });
+    this.notes.set(note.path, { ids, empty: sections.length === 0, stamp: note.stamp, properties: signature(indexed) });
   }
 
   remove(path: string): void {

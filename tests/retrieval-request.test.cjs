@@ -119,3 +119,110 @@ test('an error is recognised by its code, not its class', () => {
   assert.equal(isSearchError(Object.assign(new Error('x'), { code: 'ENOENT' })), false);
   assert.equal(isSearchError(null), false);
 });
+
+// --- related and section reads (related-and-read design D1) ------------------------------------
+
+const { validateRelated, validateReadSection } = loadSource('core/retrieval/request.ts');
+
+const related = (target, options) => validateRelated(target, options, returnable);
+
+function refusedBy(work, secret) {
+  assert.throws(work, (error) => {
+    assert.equal(isSearchError(error) && error.code, 'invalid-argument', String(error));
+    if (secret) assert.doesNotMatch(error.message, secret);
+    return true;
+  });
+}
+
+test('related: defaults, and the level is note', () => {
+  assert.deepEqual(related({ path: 'a.md' }), {
+    target: { kind: 'path', path: 'a.md' },
+    limit: 10,
+    level: 'note',
+    where: undefined,
+    signal: undefined,
+    filterKinds: [],
+  });
+  assert.equal(related({ path: 'a.md' }, { level: 'section', limit: 100 }).level, 'section');
+  assert.deepEqual(related({ path: 'a.md' }, { where: { tag: 'x' }, mode: 'keyword' }).filterKinds, ['tag']);
+});
+
+test('related: a section target with ordinals defaulting to 1, and a locator without headings is the note', () => {
+  assert.deepEqual(related({ locator: { path: 'a.md', headings: ['A', 'B'], lines: [1, 2] } }).target, {
+    kind: 'section',
+    path: 'a.md',
+    headings: [{ text: 'A', ordinal: 1 }, { text: 'B', ordinal: 1 }],
+  });
+  assert.deepEqual(related({ locator: { path: 'a.md', headings: ['A'], headingOrdinals: [2] } }).target.headings, [{ text: 'A', ordinal: 2 }]);
+  assert.deepEqual(related({ locator: { path: 'a.md', headings: [] } }).target, { kind: 'section', path: 'a.md', headings: [] });
+  assert.deepEqual(related({ locator: { path: 'a.md' } }).target, { kind: 'path', path: 'a.md' });
+});
+
+test('related: text is trimmed, 1 to 10,000 characters', () => {
+  assert.deepEqual(related({ text: '  zebra  ' }).target, { kind: 'text', text: 'zebra' });
+  assert.equal(related({ text: 'x'.repeat(10000) }).target.text.length, 10000);
+  refusedBy(() => related({ text: '   ' }));
+  refusedBy(() => related({ text: 'geheim'.repeat(2000) }), /geheim/);
+  refusedBy(() => related({ text: 3 }));
+});
+
+test('related: exactly one kind of target', () => {
+  for (const target of [undefined, null, 'a.md', [], {}, { path: 'a.md', text: 'x' }, { path: 'a.md', locator: { path: 'a.md' } }, { path: '' }, { path: 3 }]) {
+    refusedBy(() => related(target));
+  }
+});
+
+const BAD_LOCATORS = [
+  undefined,
+  null,
+  'a.md',
+  {},
+  { path: '' },
+  { path: 3 },
+  { path: 'a.md', headings: 'Geheim' },
+  { path: 'a.md', headings: [1] },
+  { path: 'a.md', headingOrdinals: [1] },
+  { path: 'a.md', headings: ['A'], headingOrdinals: [1, 1] },
+  { path: 'a.md', headings: ['A'], headingOrdinals: [0] },
+  { path: 'a.md', headings: ['A'], headingOrdinals: [1.5] },
+  { path: 'a.md', headings: ['A'], headingOrdinals: 1 },
+  { path: 'a.md', lines: [1] },
+  { path: 'a.md', lines: [2, 1] },
+  { path: 'a.md', lines: [-1, 1] },
+  { path: 'a.md', lines: [0, 1.5] },
+  { path: 'a.md', lines: '1-2' },
+];
+
+test('related: bad locator fields, limit, level and filters are refused', () => {
+  for (const locator of BAD_LOCATORS.filter((value) => value !== undefined)) refusedBy(() => related({ locator }), /Geheim/);
+  for (const limit of [0, 101, 2.5, '10']) refusedBy(() => related({ path: 'a.md' }, { limit }));
+  refusedBy(() => related({ path: 'a.md' }, { level: 'paragraph' }), /paragraph/);
+  refusedBy(() => related({ path: 'a.md' }, 'limit=3'));
+  refusedBy(() => related({ path: 'a.md' }, { where: { property: 'salary', op: 'exists' } }), /salary/);
+  refusedBy(() => related({ path: 'a.md' }, { where: { author: 'x' } }));
+});
+
+test('read: locator and maxChars', () => {
+  assert.deepEqual(validateReadSection({ path: 'a.md', headings: ['A'], lines: [1, 2] }), {
+    path: 'a.md',
+    headings: [{ text: 'A', ordinal: 1 }],
+    lines: [1, 2],
+    maxChars: 20000,
+    signal: undefined,
+  });
+  assert.deepEqual([validateReadSection({ path: 'a.md' }).headings, validateReadSection({ path: 'a.md' }).lines], [null, null]);
+  assert.deepEqual(validateReadSection({ path: 'a.md', headings: [] }).headings, []);
+  assert.equal(validateReadSection({ path: 'a.md' }, { maxChars: 1, other: true }).maxChars, 1);
+  assert.equal(validateReadSection({ path: 'a.md' }, { maxChars: 100000 }).maxChars, 100000);
+  for (const maxChars of [0, 100001, 1.5, '100', null]) refusedBy(() => validateReadSection({ path: 'a.md' }, { maxChars }));
+  refusedBy(() => validateReadSection({ path: 'a.md' }, 3));
+  for (const locator of BAD_LOCATORS) refusedBy(() => validateReadSection(locator), /Geheim/);
+});
+
+test('not-found and excluded are codes of their own, with fixed messages', () => {
+  assert.equal(new SearchError('not-found').message, 'The note or section was not found.');
+  assert.equal(new SearchError('excluded').message, "The note is excluded from Latent's index.");
+  assert.equal(isSearchError({ code: 'not-found' }), true);
+  assert.equal(isSearchError({ code: 'excluded' }), true);
+  assert.equal(new SearchError('aborted').reason, undefined);
+});

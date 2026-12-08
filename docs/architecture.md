@@ -2,7 +2,7 @@
 
 How Latent is built. Parts marked **exists** are in the repo; the rest is the **target**, and each change that builds a part replaces "target" with what exists and updates this file in the same change. Why it is built this way is in `adr/`.
 
-Today (`scaffold`, `settings-and-logging`, `embedding-runtime`, `embedding-threads`, `model-download`, `model-sources`, `index-scope`, `section-index`, `index-store`, `index-sync` and `hybrid-search`): the build, the lint rules, the tests and the CI setup, the settings store and tab (`plugin-settings`), the diagnostic log (`diagnostics-logging`) and the embedding runtime (`embedding-model`: pinned model files, a download that resumes and retries with a settings group and a progress notice, company mirror endpoints, an import of the files from the device, the cache, the embedding worker, the self-test command) and the index scope (`index-scope`: which notes Latent may index, decided in one place, [ADR 0004](adr/0004-index-scope-is-decided-in-one-place.md)) and the index (`vault-index`: the notes in scope split into sections and embedded, kept on the device, loaded at start and following the vault on its own per device, [ADR 0006](adr/0006-the-index-stays-on-the-device.md), [ADR 0007](adr/0007-the-index-follows-the-vault-on-its-own-per-device.md)), and search over it by meaning and keywords with the command "Search notes" (`retrieval`, [ADR 0008](adr/0008-keyword-search-follows-the-vault-on-every-device.md)).
+Today (`scaffold`, `settings-and-logging`, `embedding-runtime`, `embedding-threads`, `model-download`, `model-sources`, `index-scope`, `section-index`, `index-store`, `index-sync`, `hybrid-search` and `related-and-read`): the build, the lint rules, the tests and the CI setup, the settings store and tab (`plugin-settings`), the diagnostic log (`diagnostics-logging`) and the embedding runtime (`embedding-model`: pinned model files, a download that resumes and retries with a settings group and a progress notice, company mirror endpoints, an import of the files from the device, the cache, the embedding worker, the self-test command) and the index scope (`index-scope`: which notes Latent may index, decided in one place, [ADR 0004](adr/0004-index-scope-is-decided-in-one-place.md)) and the index (`vault-index`: the notes in scope split into sections and embedded, kept on the device, loaded at start and following the vault on its own per device, [ADR 0006](adr/0006-the-index-stays-on-the-device.md), [ADR 0007](adr/0007-the-index-follows-the-vault-on-its-own-per-device.md)), and search over it by meaning and keywords with the command "Search notes" (`retrieval`, [ADR 0008](adr/0008-keyword-search-follows-the-vault-on-every-device.md)), related notes with the command "Show related notes" and reading one section.
 
 ## Runtime model
 
@@ -139,23 +139,30 @@ The **tab** (`src/ui/settings/settings-tab.ts`) uses Obsidian's declarative API 
 
 ## Retrieval
 
-**Exists** (`retrieval`, the `hybrid-search` change). Search over note sections by meaning and by keywords, for the command "Search notes"; the public API (target) will serve the same service.
+**Exists** (`retrieval`, the `hybrid-search` and `related-and-read` changes). Search over note sections by meaning and by keywords, for the command "Search notes"; related notes by meaning, for the command "Show related notes"; and reading one section (no UI yet). The public API (target) will serve the same services.
 
 | Where | What |
 |---|---|
 | `src/core/retrieval/text.ts` | the tokenizer and folding (case, diacritics, `ß`) shared by the index and the query; `queryTerms` (32 terms at most) |
 | `src/core/retrieval/keyword-index.ts` | `KeywordIndex`, the `KeywordSink` the run engine feeds: BM25 over sections (`minisearch`, the only file that imports it), prefix and one-edit matches, swapped neighbouring letters in words of 5 or more; in memory only, never saved |
-| `src/core/retrieval/vector-search.ts` | cosine over the store's normalized vectors, flat |
+| `src/core/retrieval/vector-search.ts` | cosine over the store's normalized vectors, flat; the mean vector of a related note or section |
 | `src/core/retrieval/fusion.ts` | the best entry per section or note, and reciprocal rank fusion (k = 60) of the two rankings |
 | `src/core/retrieval/request.ts`, `filters.ts` | validation of the options and the filters (folder, tag, property, date, `and`/`or`/`not`); a property filter only on a returnable property; a note without metadata matches no tag or property condition, also under `not` |
 | `src/core/retrieval/snippets.ts` | the snippet (200 characters) and line range, from the note as it is now |
-| `src/core/retrieval/search.ts`, `errors.ts` | `SearchService`: validate, rank, fuse, ask `IndexScope` again for every hit, read and snip; `partial` and the mode that really ran; errors with a stable `code` (`invalid-argument`, `not-ready`, `cancelled`, `backend-failed`, `internal`) |
+| `src/core/retrieval/search.ts`, `errors.ts` | `SearchService`: validate, rank, fuse, ask `IndexScope` again for every hit, read and snip; `partial` and the mode that really ran; errors with a stable `code` (`invalid-argument`, `not-ready`, `aborted`, `backend-failed`, `internal`, `not-found`, `excluded`) |
+| `src/core/retrieval/query-embedder.ts` | `QueryEmbedder`: the model as queries use it (one shared load, a failed load not retried until the model files change), one instance for search and related |
+| `src/core/retrieval/hits.ts` | which notes may be ranked (scope and filter), and the hits of a ranking after a fresh scope check |
+| `src/core/retrieval/related.ts` | `RelatedService`: a note, a section or a free text against the stored vectors, by meaning only |
+| `src/core/retrieval/read-section.ts` | `SectionReader`: one section of the note as it is now, with `stale` and `truncated` |
 | `src/ui/search/search-modal.ts`, `open-hit.ts` | the "Search notes" dialog (250 ms pause, newest query wins, 20 hits) and opening a note at the hit's line |
+| `src/ui/search/related-modal.ts` | the "Show related notes" list: one call for the active note at level `section` (up to 100 hits), the best section of each note kept in rank order, 20 notes at most, each opening at its section; typing narrows them |
 
 - **Which notes:** only notes the scope said yes to are read; `pending` notes never. The keyword index holds only the indexed properties.
 - **Keyword only:** without the model, while it loads, or without vectors, a default search answers by keywords and says so. The model is loaded by the first search that can use vectors; a failed load is tried again after the model files change.
 - **Partial:** an answer is marked partial while the notes the asked rankings need are not all indexed.
-- **Logging** (source `retrieval`): counts, kinds and timings; never the query, a term, a snippet, a filter value or a path.
+- **Related:** a note or section target is compared by the mean of its stored vectors and never loads the model; a free text does. The target is checked in this order: scope (`excluded`), the file (`not-found`), the index (`not-ready` `loading` or `no-vectors`), its stored rows (`source-not-indexed`, or `not-found` for an unknown heading). The answer is partial when the target's vectors are older than its file or notes in scope are not in the saved index.
+- **Reading a section:** the heading with everything under it up to the next heading of the same or a higher level, without frontmatter and comments, and `excluded` before `not-found` ([ADR 0009](adr/0009-a-section-read-returns-the-heading-with-everything-under-it.md)). `stale` compares line numbers with the caller's and the keyword index's.
+- **Logging** (source `retrieval`): counts, kinds and timings; never the query or target text, a term, a snippet, a heading, a filter value or a path.
 
 ## Tests
 
