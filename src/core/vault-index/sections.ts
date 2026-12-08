@@ -81,25 +81,53 @@ interface Ancestor {
   readonly children: Map<string, number>;
 }
 
-/** Where each section starts and ends, with its heading path. */
-function ranges(note: NoteContent): { headings: HeadingStep[]; start: number; end: number }[] {
+/** One heading of a note with its place in the tree. */
+export interface HeadingNode {
+  readonly headings: readonly HeadingStep[];
+  readonly level: number;
+  /** 0-based. */
+  readonly line: number;
+  readonly offset: number;
+}
+
+/** The heading path of every heading, in document order. */
+function paths(note: NoteContent): HeadingNode[] {
   const root: Ancestor = { level: 0, step: null, children: new Map() };
   const stack: Ancestor[] = [root];
-  const out = [{ headings: [] as HeadingStep[], start: note.bodyStart, end: note.text.length }];
-  for (const heading of note.headings) {
-    out[out.length - 1].end = heading.offset;
+  return note.headings.map((heading) => {
     while (stack.length > 1 && stack[stack.length - 1].level >= heading.level) stack.pop();
     const parent = stack[stack.length - 1];
     const ordinal = (parent.children.get(heading.text) ?? 0) + 1;
     parent.children.set(heading.text, ordinal);
     stack.push({ level: heading.level, step: { text: heading.text, ordinal }, children: new Map() });
-    out.push({
+    return {
       headings: stack.flatMap((ancestor) => (ancestor.step ? [ancestor.step] : [])),
+      level: heading.level,
+      line: heading.line,
+      offset: heading.offset,
+    };
+  });
+}
+
+/** The headings of a note, after checking that the metadata matches the text; throws `StaleMetadata`. */
+export function headingTree(note: NoteContent): HeadingNode[] {
+  checkConsistency(note);
+  return paths(note);
+}
+
+/** Where each section starts and ends, with its heading path. */
+function ranges(note: NoteContent): { headings: readonly HeadingStep[]; start: number; end: number }[] {
+  const out = [{ headings: [] as readonly HeadingStep[], start: note.bodyStart, end: note.text.length }];
+  paths(note).forEach((node, index) => {
+    const { offset, endOffset } = note.headings[index];
+    out[out.length - 1].end = offset;
+    out.push({
+      headings: node.headings,
       // Never null here: checkConsistency has seen every heading.
-      start: headingBodyStart(note.text, heading.offset, heading.endOffset) ?? heading.endOffset,
+      start: headingBodyStart(note.text, offset, endOffset) ?? endOffset,
       end: note.text.length,
     });
-  }
+  });
   return out;
 }
 

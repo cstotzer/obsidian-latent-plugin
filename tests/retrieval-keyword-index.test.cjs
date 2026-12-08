@@ -156,3 +156,26 @@ test('the first reconcile logs the build once, with counts and time only', () =>
     [['info', 'Keyword index built', [{ ...index.stats(), ms: 5 }]]],
   );
 });
+
+// --- related-and-read design D7 ---------------------------------------------------------------------
+
+test('heldLines: the lines the index holds for a heading path', () => {
+  const { index, put } = setup({ files: {} });
+  const at = (...texts) => texts.map(([text, ordinal]) => ({ text, ordinal }));
+  put('a.md', 'intro\n\n## Notes\n\none\n\n## Notes\n\ntwo\n\n## Bare');
+  assert.deepEqual(index.heldLines('a.md', []), { held: true, lines: [0, 0] });
+  assert.deepEqual(index.heldLines('a.md', at(['Notes', 2])), { held: true, lines: [8, 8] });
+  assert.deepEqual(index.heldLines('a.md', at(['Bare', 1])), { held: true, lines: null });
+  assert.deepEqual(index.heldLines('b.md', []), { held: false });
+  index.move('a.md', 'x/a.md', true);
+  assert.deepEqual(index.heldLines('a.md', []), { held: false });
+  assert.deepEqual(index.heldLines('x/a.md', at(['Notes', 1])), { held: true, lines: [4, 4] });
+  index.remove('x/a.md');
+  assert.deepEqual(index.heldLines('x/a.md', []), { held: false });
+});
+
+test('heldLines: a note with no section holds no lines, its placeholder is not the preamble', () => {
+  const { index, put } = setup({ files: {} });
+  put('empty.md', '');
+  assert.deepEqual(index.heldLines('empty.md', []), { held: true, lines: null });
+});

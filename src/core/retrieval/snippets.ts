@@ -19,11 +19,18 @@ const INLINE_MARKERS = /\*\*|__|~~|==|`/g;
 
 const plain = (text: string): string => text.replace(LINE_MARKERS, '').replace(INLINE_MARKERS, '').replace(/\s+/g, ' ').trim();
 
-/** Where the frontmatter ends in this text, whatever the metadata cache says. */
-function frontmatterEnd(text: string): number {
-  if (!/^---[ \t]*\r?\n/.test(text)) return 0;
+const FRONTMATTER_OPEN = /^---[ \t]*\r?\n/;
+
+/** Where closed frontmatter ends in this text, whatever the metadata cache says; 0 without it. */
+export function closedFrontmatterEnd(text: string): number {
+  if (!FRONTMATTER_OPEN.test(text)) return 0;
   const close = /\r?\n---[ \t]*(?=\r?\n|$)/.exec(text);
-  return close ? close.index + close[0].length : text.length;
+  return close ? close.index + close[0].length : 0;
+}
+
+/** As `closedFrontmatterEnd`, but frontmatter that is never closed takes the whole text. */
+function frontmatterEnd(text: string): number {
+  return closedFrontmatterEnd(text) || (FRONTMATTER_OPEN.test(text) ? text.length : 0);
 }
 
 /** The cleaned start of the body, for a note whose metadata does not match its text. */

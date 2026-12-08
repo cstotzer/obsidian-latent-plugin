@@ -139,3 +139,16 @@ test('a very long title and heading path are cut and kept', () => {
   assert.equal(title.length, 200);
   assert.match(section, /^Section: H+$/);
 });
+
+// --- related-and-read design D6 ---------------------------------------------------------------------
+
+test('the comment ranges are those removed that are comments: no embed, no link', () => {
+  const { findCleanup: find } = loadSource('core/vault-index/embedded-text.ts');
+  const text = '%%\nblock\n%%\n\na %% inline %% b <!-- html --> ![[e.png]] [[t|shown]] [x](u)';
+  const cleanup = find(text, 0, [
+    { type: 'comment', startOffset: 0, endOffset: 11 },
+    { type: 'paragraph', startOffset: 13, endOffset: text.length },
+  ]);
+  assert.deepEqual(cleanup.comments.map((range) => text.slice(range.start, range.end)), ['%%\nblock\n%%', '%% inline %%', '<!-- html -->']);
+  for (const range of cleanup.comments) assert.ok(cleanup.removed.includes(range));
+});
