@@ -23,9 +23,9 @@ The `scaffold` change has landed, so `check` and `test` run (before it they were
 - `package.json` with the scripts `lint`, `typecheck`, `test` (`node --test tests/`) and `build:release`, and a committed `package-lock.json` (`npm ci` and the npm cache need it).
 - `npm run build:release` writes `dist/main.js`; `styles.css` (optional) and `manifest.json` stay at the repo root.
 - `manifest.json` and `package.json` with the same stable version (for example `0.0.1`), and `versions.json` with that version mapped to `minAppVersion`.
-- `npm run api:check` (api-extractor, since `public-api-v1`) builds the declarations of `packages/obsidian-latent` and fails when they differ from the committed report `etc/obsidian-latent.api.md`. The workflow still calls it with `--if-present`. A planned API change updates the report with `npm run api:report`.
+- `npm run api:check` (api-extractor, since `public-api-v1`) builds the declarations of `packages/obsidian-latent` and fails when they differ from the committed reports: `etc/obsidian-latent.api.md` (the main entry) and `etc/obsidian-latent-testing.api.md` (the testing entry). It is a required step. A planned API change updates both with `npm run api:report`.
 - `package.json` overrides api-extractor's `minimatch` to `^11.0.8` because the version it asks for is vulnerable. Drop the override once api-extractor depends on `minimatch` 11.0.8 or newer.
-- Not there yet: the conformance suite inside `npm test` (a later change).
+- `npm test` runs the conformance suite of `obsidian-latent/testing` against Latent's own backend (with search by meaning and keyword-only) and against the fake, on all three operating systems.
 
 ## Releases (`.github/workflows/release.yml`)
 
