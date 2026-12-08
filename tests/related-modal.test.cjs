@@ -31,16 +31,33 @@ function setup() {
   return { modal, calls, opened, line, show };
 }
 
-test('one call for the active note, 20 hits, while it runs the list says so', async () => {
+test('one call for the active note at level section, while it runs the list says so', async () => {
   const { modal, calls, line } = setup();
   assert.equal(modal.placeholder, 'Filter related notes');
   assert.equal(modal.limit, 20);
   const first = modal.getSuggestions('');
   assert.deepEqual([line().shown, line().text], [true, 'Finding related notes…']);
-  assert.deepEqual([calls.length, calls[0].target, calls[0].options.limit], [1, { path: 'source.md' }, 20]);
+  assert.deepEqual([calls.length, calls[0].target], [1, { path: 'source.md' }]);
+  assert.deepEqual([calls[0].options.level, calls[0].options.limit], ['section', 100]);
   calls[0].resolve(answer([hit('a.md')]));
   assert.deepEqual(await first, [hit('a.md')]);
   assert.equal(line().shown, false);
+});
+
+const section = (path, heading, line) => hit(path, { locator: { path, headings: [heading], lines: [line, line + 1] } });
+
+test('one entry per note, its best section, in rank order', async () => {
+  const { show } = setup();
+  const hits = [section('b.md', 'Best', 4), section('a.md', 'First', 2), section('b.md', 'Worse', 9), section('a.md', 'Last', 8), section('c.md', 'Only', 1)];
+  assert.deepEqual(await show((call) => call.resolve(answer(hits))), [hits[0], hits[1], hits[4]]);
+});
+
+test('at most 20 entries, counted after one per note, also when filtering', async () => {
+  const { modal, show } = setup();
+  const hits = Array.from({ length: 25 }, (_, i) => `n${i}.md`).flatMap((path) => [section(path, 'One', 1), section(path, 'Two', 5)]);
+  const best = hits.filter((_, i) => i % 2 === 0).slice(0, 20);
+  assert.deepEqual(await show((call) => call.resolve(answer(hits))), best);
+  assert.deepEqual(await modal.getSuggestions('n24.md'), []);
 });
 
 test('typing filters by title and heading path without a new call', async () => {
@@ -89,7 +106,7 @@ test('closing stops the call', async () => {
   assert.deepEqual(await pending, []);
 });
 
-test('a hit is shown like a search hit and opens its note at its first line', async () => {
+test('a hit is shown like a search hit and opens its note at its section', async () => {
   const { modal, opened } = setup();
   const el = obsidianStub.fakeElement();
   modal.renderSuggestion(hit('a.md', { title: 'A title' }), el);

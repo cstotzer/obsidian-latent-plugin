@@ -1,5 +1,6 @@
 // The "Show related notes" list (related-and-read design D8), on desktop and mobile: one related call
-// for the note it was opened on, typing narrows the fetched hits, and Enter or a click opens a hit.
+// for the note it was opened on, one entry per related note with its best section, typing narrows the
+// fetched hits, and Enter or a click opens a hit at that section.
 
 import { SuggestModal, type App } from 'obsidian';
 import { isSearchError, type NotReadyReason } from '../../core/retrieval/errors';
@@ -9,6 +10,8 @@ import { openHit } from './open-hit';
 import { renderHit } from './search-modal';
 
 const SHOWN_HITS = 20;
+/** Sections, not notes, are asked for: only a section hit says where in its note it is. */
+const ASKED_SECTIONS = 100;
 const STARTING = 'The index is starting. Try again in a moment.';
 const FAILED = 'Related notes failed. The log has the details.';
 
@@ -18,6 +21,12 @@ const NOT_READY: Partial<Record<NotReadyReason, string>> = {
   'no-vectors': 'The index holds no vectors on this device. Build the index to see related notes.',
   'source-not-indexed': 'This note is not in the index yet.',
 };
+
+/** The hits come best first: the first of each note stands for it. */
+function onePerNote(hits: readonly SearchHit[]): SearchHit[] {
+  const seen = new Set<string>();
+  return hits.filter(({ locator }) => !seen.has(locator.path) && seen.add(locator.path)).slice(0, SHOWN_HITS);
+}
 
 function errorText(error: unknown): string {
   if (!isSearchError(error)) return FAILED;
@@ -75,11 +84,11 @@ export class RelatedModal extends SuggestModal<SearchHit> {
     try {
       const { results, partial } = await this.deps.service.related(
         { path: this.deps.path },
-        { limit: SHOWN_HITS, signal: this.call.signal },
+        { level: 'section', limit: ASKED_SECTIONS, signal: this.call.signal },
       );
       this.emptyStateText = 'No related notes found.';
       this.showLine(partial ? 'Partial: some notes are not indexed yet.' : '');
-      return results;
+      return onePerNote(results);
     } catch (error) {
       this.emptyStateText = errorText(error);
       this.showLine('');
