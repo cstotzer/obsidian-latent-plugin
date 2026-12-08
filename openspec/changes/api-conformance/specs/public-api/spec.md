@@ -31,7 +31,7 @@ The fake SHALL come with a `control` that sets the status (calling status listen
 - **THEN** the search rejects with `not-ready`, reason `unloaded`, `status().state` is `starting`, and neither listener is called
 
 ### Requirement: A conformance suite checks any backend against the contract
-The testing entry SHALL offer `runConformance(name, createBackend, { test, skip? })`, which checks a backend on the suite's own fixture vault: the surface, the status, allowed keys, plain JSON, scores in (0, 1] best first, `limit`, every locator read back with `readSection`, filters, the error codes, that an excluded note is never returned, read or named, and events and unload when offered. Ranking quality, scores across calls, snippet text, the exact link text and timing SHALL NOT be checked.
+The testing entry SHALL offer `runConformance(name, createBackend, { test, skip?, unsupported? })`, which checks a backend on its own fixture vault: the surface, the status, allowed keys, plain JSON, scores in (0, 1] best first, `limit`, every locator read back with `readSection`, filters, the error codes, that an excluded note is never returned, read or named, and events and unload when offered. Ranking, scores across calls, snippet text, exact link text and timing SHALL NOT be checked.
 
 #### Scenario: A backend that leaks an excluded note
 - **GIVEN** a backend whose `search` returns a hit from the fixture's excluded folder
@@ -44,12 +44,17 @@ The testing entry SHALL offer `runConformance(name, createBackend, { test, skip?
 - **THEN** the shape case fails and its error names the extra key
 
 ### Requirement: The suite runs in any test runner and says what it skipped
-`runConformance` SHALL register its cases through the `test(name, fn)` it is given, with a fresh backend from `createBackend(fixture)` for each case group, and SHALL import no test runner, no assertion library and no Node module. A case the backend cannot run SHALL be reported as skipped, through `skip` when given and else as a passing test whose name says it was skipped and why. A failing case SHALL say which case failed and what differed.
+`runConformance` SHALL register its cases at once through the `test(name, fn)` it is given, a fresh backend from `createBackend(fixture)` per case group, and import no test runner, assertion library or Node module. A case whose need the caller lists in `unsupported` SHALL be reported skipped, through `skip` when given, else as a passing test named as skipped with the reason. A case whose need is missing but not listed SHALL fail and name what to list. A failing case SHALL say what differed.
 
-#### Scenario: A backend without events or control
-- **GIVEN** a backend that offers no `control`
+#### Scenario: A backend without control
+- **GIVEN** a backend that offers no `control`, listed as `unsupported: ['set-note', 'unload']`
 - **WHEN** the suite runs against it with `node:test`'s `test` and no `skip`
 - **THEN** the event and unload cases are reported as passing tests whose names start with `skipped:` and give the reason
+
+#### Scenario: A missing need that is not listed
+- **GIVEN** a backend whose `supports('related')` is false and whose `unsupported` does not list `related`
+- **WHEN** the suite runs against it
+- **THEN** the related case fails and its error says `related` is missing and to list it in `unsupported`
 
 ### Requirement: Latent's backend and the fake pass the conformance suite
 Latent's tests SHALL run the conformance suite on every operating system CI uses, against Latent's own backend built from the fixture vault (with search by meaning and keyword-only) and against the fake. A case that Latent's backend fails SHALL fail CI. While the suite runs against Latent's backend, no log line at any level SHALL hold a fixture query, path, heading, link or note text from Latent's API or search, and no log line of any part SHALL name or quote an excluded fixture note.
