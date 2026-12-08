@@ -51,3 +51,15 @@ A new folder under `src/` gets a lint block and a case in the architecture tests
 - Desktop-only features need a port in core and an adapter in `src/adapters/desktop/` loaded lazily; L11 relaxes the bundle test for that adapter only.
 - Every change that adds a folder or an outside library updates `eslint.config.mjs` and `tests/architecture-rules.test.cjs`.
 - `src/api/` cannot use `obsidian` directly; if `public-api-v1` needs Obsidian types in the contract, that is a new ADR.
+
+## Amendment (Proposed, 2026-12-08, public-api-v1)
+
+- Status: Proposed. The decision table above stays as accepted until the maintainer accepts this amendment.
+
+The table names `packages/obsidian-latent/` types as allowed for `src/api/` and forbidden for `src/core/`, and says nothing for `src/ui/`, `src/adapters/` and `src/main.ts`, so the folder rule allows them (known gap L-4, the package half). With `public-api-v1` the package holds the contract and its helpers, and only the API layer maps core to it.
+
+- Only `src/api/` imports `packages/obsidian-latent/`.
+- `src/core/`, `src/ui/`, `src/adapters/` (every system) and `src/main.ts` must not import it. `src/ui/` and `src/main.ts` reach the API through `src/api/`.
+- `eslint-rules/folder-boundaries.mjs` reports those imports, naming this amendment; fixture lines under `tests/fixtures/architecture/` and cases in `tests/architecture-rules.test.cjs` prove that the rule fires for `src/ui/`, `src/adapters/obsidian/` and `src/main.ts` and that `src/api/` may still import the package.
+
+Once accepted, the table's rows read: `src/ui/` must not import `packages/obsidian-latent/`; `src/adapters/*` must not import it; `src/main.ts` may import everything except static Node built-ins, `electron` and `packages/obsidian-latent/`.
