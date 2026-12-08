@@ -58,6 +58,7 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   const { default: LatentPlugin } = loadSource('main.ts', mocks);
   const adapter = memoryAdapter({ files });
   const layoutReady = [];
+  const triggered = [];
   // The vault and metadata events the plugin listens to, by name.
   const listening = [];
   const emitter = (source) => ({
@@ -67,7 +68,7 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   const app = {
     vault: { adapter, getName: () => 'Notes', getMarkdownFiles: () => [], ...emitter('vault'), ...appOver?.vault },
     metadataCache: { ...emitter('metadata'), ...appOver?.metadataCache },
-    workspace: { layoutReady: false, onLayoutReady: (callback) => layoutReady.push(callback) },
+    workspace: { layoutReady: false, onLayoutReady: (callback) => layoutReady.push(callback), trigger: (name) => triggered.push(name) },
     loadLocalStorage: (key) => local.get(key) ?? null,
     // As Obsidian does it: any falsy value removes the key.
     saveLocalStorage: (key, value) => (value ? local.set(key, value) : local.delete(key)),
@@ -82,7 +83,7 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   if (mkdirError) adapter.fail.mkdir = mkdirError;
   await plugin.onload();
   const ready = () => { app.workspace.layoutReady = true; for (const callback of layoutReady.splice(0)) callback(); };
-  return { app, listening, local, ready, layoutReady, plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
+  return { app, listening, local, ready, layoutReady, triggered, plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
 }
 
 test.afterEach(() => { delete globalThis.window; obsidianStub.Platform.isDesktopApp = true; obsidianStub.Platform.isMobileApp = false; });
@@ -117,7 +118,8 @@ test('mobile: the Diagnostics group shows Log level and Copy log, and Copy log c
   for (let i = 0; i < 5; i++) await settle();
   assert.equal(copied.length, 1);
   assert.match(copied[0], /Log level changed from info to warn/);
-  assert.ok(obsidianStub.Notice.shown.some((m) => /^Copied 1 log line to the clipboard\.$/.test(m)));
+  // Two lines: the API registered at load, and the level change.
+  assert.ok(obsidianStub.Notice.shown.some((m) => /^Copied 2 log lines to the clipboard\.$/.test(m)));
   await plugin.diagnostics.close();
 });
 
@@ -701,4 +703,24 @@ test('related: offered only on a Markdown note; the services start with the layo
     delete globalThis.Worker;
     delete globalThis.indexedDB;
   }
+});
+
+test('the API: offered before the layout is ready, with the ready event; gone after unload; logged', async () => {
+  const { plugin, app, adapter, ready, layoutReady, triggered } = await loadPlugin({});
+  assert.deepEqual(plugin.api.versions, [1]);
+  const { v1 } = plugin.api;
+  assert.equal(v1.apiVersion, '1.0.0');
+  assert.deepEqual(triggered, ['latent:api-ready']);
+  assert.ok(layoutReady.length > 0, 'registered before the layout is ready');
+  assert.equal(v1.status().state, 'starting');
+  await assert.rejects(v1.search('Lakehouse'), { name: 'LatentError', code: 'not-ready', reason: 'starting' });
+  assert.equal(app.workspace.layoutReady, false);
+  ready();
+  for (let i = 0; i < 20; i++) await settle();
+  plugin.onunload();
+  assert.equal(plugin.api, undefined);
+  await assert.rejects(v1.search('Lakehouse'), { code: 'not-ready', reason: 'unloaded' });
+  await plugin.diagnostics.close();
+  assert.match(adapter.files[LOG], / INFO {2}\[public-api\] API registered /);
+  assert.match(adapter.files[LOG], / INFO {2}\[public-api\] API unregistered /);
 });

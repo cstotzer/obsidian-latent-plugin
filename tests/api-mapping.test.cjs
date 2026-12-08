@@ -1,0 +1,73 @@
+// Core answers to contract values (public-api design D3, D4): field by field, new plain objects,
+// absent keys left out, a link per hit and section.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { assertPlain } = require('./helpers/plain-data.cjs');
+
+const { mapResponse, mapSection } = loadSource('api/mapping.ts');
+
+const links = { linkText: (path, headings) => `${path}|${(headings ?? []).join('>')}` };
+
+const sectionHit = {
+  locator: { path: 'a/b.md', headings: ['H', 'I'], headingOrdinals: [1, 2], lines: [3, 5] },
+  title: 'b',
+  snippet: 'text',
+  score: 0.5,
+  // What core might add one day never reaches a caller.
+  vector: new Float32Array(2),
+  part: 3,
+};
+const noteHit = { locator: { path: 'c.md' }, title: 'c', snippet: '', score: 1 };
+const core = () => ({ results: [sectionHit, noteHit], partial: true, mode: 'hybrid', terms: ['x'] });
+
+test('a response: every field, and nothing else', () => {
+  assert.deepStrictEqual(mapResponse(core(), links), {
+    results: [
+      {
+        locator: { path: 'a/b.md', headings: ['H', 'I'], headingOrdinals: [1, 2], lines: [3, 5] },
+        title: 'b',
+        link: 'a/b.md|H>I',
+        snippet: 'text',
+        score: 0.5,
+      },
+      { locator: { path: 'c.md' }, title: 'c', link: 'c.md|', snippet: '', score: 1 },
+    ],
+    partial: true,
+    mode: 'hybrid',
+  });
+});
+
+test('absent locator keys are left out, not undefined; the preamble keeps its empty headings', () => {
+  const response = mapResponse({ results: [noteHit, { ...noteHit, locator: { path: 'p.md', headings: [], lines: [0, 1] } }], partial: false, mode: 'keyword' }, links);
+  assert.deepEqual(Object.keys(response.results[0].locator), ['path']);
+  assert.deepEqual(Object.keys(response.results[1].locator), ['path', 'headings', 'lines']);
+});
+
+test('a section: every field; truncated only when it was cut', () => {
+  const section = { locator: { path: 'a.md', headings: ['H'], lines: [0, 2] }, text: '# H', stale: false, other: 1 };
+  assert.deepStrictEqual(mapSection(section, links), {
+    locator: { path: 'a.md', headings: ['H'], lines: [0, 2] },
+    link: 'a.md|H',
+    text: '# H',
+    stale: false,
+  });
+  assert.equal(mapSection({ ...section, truncated: true }, links).truncated, true);
+});
+
+test('plain data that survives JSON', () => {
+  assertPlain(mapResponse(core(), links));
+  assertPlain(mapSection({ locator: { path: 'a.md' }, text: '', stale: true, truncated: true }, links));
+});
+
+test('changing a result changes neither core nor the next answer', () => {
+  const answer = core();
+  const first = mapResponse(answer, links);
+  first.results[0].locator.headings.length = 0;
+  first.results[0].locator.headingOrdinals.push(9);
+  first.results[0].locator.lines[0] = 99;
+  first.results.length = 0;
+  const second = mapResponse(answer, links);
+  assert.deepEqual(second.results[0].locator, { path: 'a/b.md', headings: ['H', 'I'], headingOrdinals: [1, 2], lines: [3, 5] });
+  assert.equal(second.results.length, 2);
+});

@@ -15,12 +15,15 @@ import { copyLog } from './adapters/obsidian/copy-log';
 import { ObsidianDeviceIndexing } from './adapters/obsidian/device-indexing';
 import { ObsidianExcludedFiles } from './adapters/obsidian/excluded-files';
 import { ObsidianIndexId } from './adapters/obsidian/index-id';
+import { ObsidianLinkText } from './adapters/obsidian/link-text';
 import { ObsidianNoteReader } from './adapters/obsidian/note-reader';
 import { ObsidianVaultEvents } from './adapters/obsidian/vault-events';
 import { ObsidianVaultNotes } from './adapters/obsidian/vault-notes';
 import { RequestUrlFetcher } from './adapters/obsidian/request-url-fetcher';
 import { ObsidianSettingsStorage } from './adapters/obsidian/settings-storage';
 import { VaultLogSink } from './adapters/obsidian/vault-log-sink';
+import { createLatentV1 } from './api/latent-v1';
+import { registerApi, type ApiHost } from './api/registration';
 import { ConsoleSink } from './core/diagnostics/console-sink';
 import { Logger } from './core/diagnostics/logger';
 import {
@@ -123,6 +126,9 @@ export default class LatentPlugin extends Plugin {
   /** Related notes and section reads (retrieval); fields for the manual checks, like `searchService`. */
   private relatedService: RelatedService | null = null;
   private sectionReader: SectionReader | null = null;
+  /** The API other plugins use (public-api); there while the plugin is loaded. */
+  api?: ApiHost['api'];
+  private unregisterApi: (() => void) | null = null;
 
   async onload(): Promise<void> {
     // 1. The logger first: it buffers until the log file is open.
@@ -245,6 +251,8 @@ export default class LatentPlugin extends Plugin {
     this.registerPauseIndexing(indexSync);
     this.registerSearch(searchService);
     this.registerRelated();
+    // The services exist: offer the API now, so other plugins can subscribe before the index starts.
+    this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope });
     // Once the layout is ready (before that, Obsidian reports every file as created): watch the
     // vault, load the saved index in the background and bring it up to date.
     this.app.workspace.onLayoutReady(() => {
@@ -262,6 +270,8 @@ export default class LatentPlugin extends Plugin {
   }
 
   onunload(): void {
+    // First, so no caller is served by services that are being disposed.
+    this.unregisterApi?.();
     this.downloadNotice?.dispose();
     this.buildNotice?.dispose();
     this.indexSync?.dispose();
@@ -375,6 +385,27 @@ export default class LatentPlugin extends Plugin {
       queryEmbedder.modelChanged();
     });
     return searchService;
+  }
+
+  /** `api.v1` (public-api) over the retrieval services; it answers `starting` until they start. */
+  private registerPublicApi(
+    logger: Logger,
+    index: Pick<Parameters<typeof createLatentV1>[0], 'vaultIndex' | 'keywords' | 'scope'>,
+  ): void {
+    const { searchService, relatedService, sectionReader } = this;
+    if (!searchService || !relatedService || !sectionReader) throw new Error('The retrieval services are created first.');
+    const log = logger.forSource('public-api');
+    const handle = createLatentV1({
+      ...index,
+      search: searchService,
+      related: relatedService,
+      sections: sectionReader,
+      linkText: new ObsidianLinkText(this.app),
+      timers,
+      now: () => performance.now(),
+      log,
+    });
+    this.unregisterApi = registerApi(this, handle, this.app.workspace, log);
   }
 
   /** The command "Search notes" (retrieval), on desktop and on mobile. */

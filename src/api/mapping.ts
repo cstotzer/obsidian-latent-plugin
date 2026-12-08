@@ -1,0 +1,31 @@
+// Core answers to the contract (public-api design D3, D4): field by field into new plain objects, so
+// a field added in core never reaches a caller unless it is mapped here, and a caller who changes a
+// result changes nothing of Latent's. Absent keys are left out. The link is added here, from the port.
+
+import type { Hit, Locator, SearchResponse, SectionText } from '../../packages/obsidian-latent/src';
+import type { LinkText } from '../core/ports/link-text';
+import type { SectionText as CoreSectionText } from '../core/retrieval/read-section';
+import type { Locator as CoreLocator, SearchHit, SearchResponse as CoreSearchResponse } from '../core/retrieval/search';
+
+function mapLocator({ path, headings, headingOrdinals, lines }: CoreLocator): Locator {
+  return {
+    path,
+    ...(headings ? { headings: [...headings] } : {}),
+    ...(headingOrdinals ? { headingOrdinals: [...headingOrdinals] } : {}),
+    ...(lines ? { lines: [lines[0], lines[1]] as const } : {}),
+  };
+}
+
+const linkFor = ({ path, headings }: CoreLocator, links: LinkText): string => links.linkText(path, headings);
+
+function mapHit({ locator, title, snippet, score }: SearchHit, links: LinkText): Hit {
+  return { locator: mapLocator(locator), title, link: linkFor(locator, links), snippet, score };
+}
+
+export function mapResponse({ results, partial, mode }: CoreSearchResponse, links: LinkText): SearchResponse {
+  return { results: results.map((hit) => mapHit(hit, links)), partial, mode };
+}
+
+export function mapSection({ locator, text, stale, truncated }: CoreSectionText, links: LinkText): SectionText {
+  return { locator: mapLocator(locator), link: linkFor(locator, links), text, stale, ...(truncated ? { truncated } : {}) };
+}

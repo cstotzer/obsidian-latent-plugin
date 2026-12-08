@@ -82,6 +82,10 @@ export class SearchService {
     this.deps.keywords.start();
   }
 
+  isStarted(): boolean {
+    return this.started;
+  }
+
   /** The model was removed, downloaded or imported. */
   modelChanged(): void {
     this.deps.queryEmbedder.modelChanged();
@@ -100,7 +104,7 @@ export class SearchService {
     // Never a caller's own text in the log.
     const modeAsked = SEARCH_MODES.includes(asked as SearchMode) ? (asked as SearchMode) : 'invalid';
     try {
-      if (!this.started) throw new SearchError('not-ready');
+      if (!this.started) throw new SearchError('not-ready', undefined, 'starting');
       return await this.run(validateRequest(query, options, (name) => this.deps.scope.isReturnable(name)));
     } catch (error) {
       const failure = isSearchError(error) ? error : new SearchError('internal');
@@ -200,7 +204,7 @@ export class SearchService {
       return keywordOnly;
     }
     if (reason) {
-      if (semantic) throw new SearchError('not-ready');
+      if (semantic) throw new SearchError('not-ready', undefined, reason);
       return keywordOnly;
     }
     try {
