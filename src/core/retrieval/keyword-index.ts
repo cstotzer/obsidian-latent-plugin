@@ -197,6 +197,11 @@ export class KeywordIndex implements KeywordSink {
     this.deps.log.info('Keyword index built', { ...this.stats(), ms: Math.round(this.deps.now() - this.started) });
   }
 
+  /** Whether the whole vault has been read once. */
+  isBuilt(): boolean {
+    return this.built;
+  }
+
   stats(): { readonly notes: number; readonly sections: number } {
     return { notes: this.notes.size, sections: this.sections.size };
   }

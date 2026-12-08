@@ -28,7 +28,7 @@ function apiSetup({
   };
   const statusListeners = new Set();
   const changeListeners = new Set();
-  const core = { state, progress, started, keywordOnly: null, stats, decisions: new Map(), gone: new Map() };
+  const core = { state, progress, started, built: true, keywordOnly: null, stats, decisions: new Map(), gone: new Map() };
   const add = (set, listener) => {
     set.add(listener);
     return () => set.delete(listener);
@@ -45,7 +45,7 @@ function apiSetup({
       subscribe: (listener) => add(statusListeners, listener),
       subscribeChanges: (listener) => add(changeListeners, listener),
     },
-    keywords: { stats: () => core.stats },
+    keywords: { stats: () => core.stats, isBuilt: () => core.built },
     scope: {
       decide: (path) => core.decisions.get(path) ?? IN,
       decideGone: (path) => core.gone.get(path) ?? core.decisions.get(path) ?? IN,

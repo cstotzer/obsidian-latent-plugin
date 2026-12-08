@@ -29,7 +29,7 @@ export interface LatentV1Deps {
   readonly related: Pick<RelatedService, 'related'>;
   readonly sections: Pick<SectionReader, 'readSection'>;
   readonly vaultIndex: Pick<VaultIndex, 'status' | 'subscribe' | 'subscribeChanges'>;
-  readonly keywords: Pick<KeywordIndex, 'stats'>;
+  readonly keywords: Pick<KeywordIndex, 'stats' | 'isBuilt'>;
   readonly scope: Pick<IndexScope, 'decide' | 'decideGone'>;
   readonly linkText: LinkText;
   readonly timers: Timers;
@@ -56,6 +56,7 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
           started: search.isStarted(),
           status: vaultIndex.status(),
           counts: keywords.stats(),
+          keywordsBuilt: keywords.isBuilt(),
           keywordOnly: search.keywordOnlyReason(),
         });
   const events = createApiEvents({ vaultIndex, scope, status, timers, log });
