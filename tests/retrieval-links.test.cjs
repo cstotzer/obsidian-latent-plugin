@@ -10,6 +10,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const { isSearchError } = loadSource('core/retrieval/errors.ts');
 const { LinksService, orderNeighbours, HUB_DEGREE } = loadSource('core/retrieval/links.ts');
+const { keywordOnlyReason } = loadSource('core/retrieval/search.ts');
 const { ObsidianLinkGraph } = loadSource('adapters/obsidian/link-graph.ts');
 
 test.beforeEach(() => {
@@ -31,8 +32,8 @@ const many = (count, folder = 'Hub') => Array.from({ length: count }, (_, i) => 
  * `links` is `{ source: { target: count } }` as Obsidian's `resolvedLinks`, `gaps` as its
  * `unresolvedLinks`. `maps` may be changed by a test: the graph reads it at each call.
  */
-async function linksSetup({ files = {}, links = {}, gaps = {}, start = true, deps: over = {}, ...options } = {}) {
-  const run = await searchSetup({ files, build: false, ...options });
+async function linksSetup({ files = {}, links = {}, gaps = {}, start = true, build = false, deps: over = {}, ...options } = {}) {
+  const run = await searchSetup({ files, build, ...options });
   const maps = { resolved: links, unresolved: gaps };
   const graph = new ObsidianLinkGraph({
     metadataCache: {
@@ -459,6 +460,177 @@ test('a call that ends with a debug line logs at debug only', async () => {
   const run = await linksSetup(small());
   await run.links(LAKE);
   assert.deepEqual([...new Set(run.linksLog.map((entry) => entry.level))], ['debug']);
+});
+
+// --- a query orders the neighbours (link-graph design Q4) -------------------------------------------
+
+const EMPTY = 'Notes/Empty.md';
+/** Pipeline speaks of the zebra concept; Lakehouse of the warehouse concept; Plain of neither. */
+const queryFiles = () => ({
+  [LAKE]: 'Lakehouse overview.',
+  [PIPE]: 'We verify that records are correct: the zebra pipeline.',
+  [PLAIN]: 'Plain words only.',
+  [PLAN]: 'The plan.',
+  [EMPTY]: '',
+});
+const queried = (over = {}) => ({
+  files: queryFiles(),
+  links: { [LAKE]: { [PLAIN]: 3, [PIPE]: 1, [EMPTY]: 5 }, [PLAN]: { [LAKE]: 1 } },
+  build: true,
+  ...over,
+});
+const withoutIndex = (run) => ({ ...run.linksDeps, vaultIndex: { status: () => ({ ...run.index.status(), state: 'loading' }) } });
+
+test('by keywords where the model is missing: matches first with a score, the rest by mentions without one', async () => {
+  const run = await linksSetup(queried());
+  run.model.change(false);
+  const answer = await run.links(LAKE, { direction: 'out', query: 'zebra' });
+  assert.equal(answer.mode, 'keyword');
+  assert.deepEqual(pathsOf(answer.outgoing), [PIPE, EMPTY, PLAIN]);
+  const [first, ...rest] = answer.outgoing;
+  assert.ok(first.score > 0 && first.score <= 1);
+  assert.ok(rest.every((hit) => !('score' in hit)));
+  assert.deepEqual([run.embedder.loads, run.embedder.batches], [0, []]);
+});
+
+test('by keywords while the saved index is loading, and with no vectors in it', async () => {
+  const run = await linksSetup(queried());
+  const loading = new LinksService(withoutIndex(run));
+  loading.start();
+  assert.equal((await loading.links(LAKE, { query: 'zebra' })).mode, 'keyword');
+  assert.deepEqual([run.embedder.loads, run.embedder.batches], [0, []]);
+
+  const empty = await linksSetup(queried({ build: false }));
+  assert.equal((await empty.links(LAKE, { query: 'zebra' })).mode, 'keyword');
+  assert.equal(empty.embedder.loads, 0);
+});
+
+test('hybrid where the device embeds: the notes that have vectors are ranked, a note with none follows by mentions', async () => {
+  const run = await linksSetup(queried());
+  const plain = await run.links(LAKE, { direction: 'out' });
+  assert.deepEqual(pathsOf(plain.outgoing), [EMPTY, PLAIN, PIPE]);
+  const answer = await run.links(LAKE, { direction: 'out', query: 'zebra' });
+  assert.equal(answer.mode, 'hybrid');
+  // Pipeline is first in both rankings; Empty has no section and no vector, so no score.
+  assert.deepEqual(pathsOf(answer.outgoing), [PIPE, PLAIN, EMPTY]);
+  assert.ok(answer.outgoing.slice(0, 2).every((hit) => hit.score > 0 && hit.score <= 1));
+  assert.equal(answer.outgoing[0].score, 1);
+  assert.ok(answer.outgoing[0].score > answer.outgoing[1].score);
+  assert.equal('score' in answer.outgoing[2], false);
+});
+
+test('a query only orders: the same neighbours, totals and degrees as without it', async () => {
+  const run = await linksSetup(queried());
+  for (const mode of ['hybrid', 'keyword']) {
+    if (mode === 'keyword') run.model.change(false);
+    const without = await run.links(LAKE);
+    const asked = await run.links(LAKE, { query: 'zebra' });
+    assert.equal(asked.mode, mode);
+    const key = (answer) => [answer.outgoing, answer.backlinks].map((hits) => hits.map((hit) => [hit.path, hit.mentions, hit.degree, hit.hub]).sort());
+    assert.deepEqual(key(asked), key(without));
+    assert.deepEqual(asked.totals, without.totals);
+    assert.deepEqual(asked.unresolved, without.unresolved);
+  }
+});
+
+test('a match moves up: the note about the query comes before the one written about more often', async () => {
+  const run = await linksSetup(queried());
+  run.model.change(false);
+  const without = await run.links(LAKE, { direction: 'out' });
+  assert.equal(without.outgoing[0].path, EMPTY);
+  assert.deepEqual(pathsOf((await run.links(LAKE, { direction: 'out', query: 'pipeline zebra' })).outgoing)[0], PIPE);
+});
+
+test('a matching hub still comes after the notes that are not hubs, and keeps its score', async () => {
+  const sources = many(30);
+  const files = { ...queryFiles(), [INDEX]: 'zebra zebra zebra zebra', ...notes(...sources) };
+  const links = { [LAKE]: { [INDEX]: 9, [PLAIN]: 1, [PIPE]: 1 } };
+  for (const path of sources) links[path] = { [INDEX]: 1 };
+  const run = await linksSetup({ files, links, build: true });
+  const answer = await run.links(LAKE, { direction: 'out', query: 'zebra' });
+  assert.equal(answer.outgoing.at(-1).path, INDEX);
+  assert.equal(answer.outgoing.at(-1).hub, true);
+  assert.ok(answer.outgoing.at(-1).score > 0);
+  assert.ok(answer.outgoing.slice(0, -1).every((hit) => !hit.hub));
+});
+
+test('the query is embedded once for both directions, and loads the model once', async () => {
+  const run = await linksSetup(queried());
+  await run.links(LAKE, { query: 'zebra' });
+  assert.deepEqual([run.embedder.loads, run.embedder.batches.length], [1, 1]);
+  await run.links(LAKE, { query: 'warehouse' });
+  assert.equal(run.embedder.loads, 1);
+});
+
+test('without a query the model is never touched, even with a vector index', async () => {
+  const run = await linksSetup(queried());
+  await run.links(LAKE);
+  assert.deepEqual([run.embedder.loads, run.embedder.batches], [0, []]);
+});
+
+test('where narrows what the query ranks: a note outside it is never added', async () => {
+  const run = await linksSetup(queried({ links: { [LAKE]: { [PIPE]: 1, [PLAN]: 1 }, [PLAN]: { [LAKE]: 1 } } }));
+  const answer = await run.links(LAKE, { direction: 'out', query: 'plan', where: { folder: 'Notes' } });
+  assert.deepEqual(pathsOf(answer.outgoing), [PIPE]);
+  assert.equal(answer.totals.outgoing, 1);
+});
+
+test('an excluded note never takes part in the ranking', async () => {
+  const run = await linksSetup(queried({ files: { ...queryFiles(), [SECRET]: 'zebra zebra zebra' }, links: { [LAKE]: { [SECRET]: 4, [PIPE]: 1 } } }));
+  await run.exclude('folder: Private');
+  const answer = await run.links(LAKE, { direction: 'out', query: 'zebra' });
+  assert.deepEqual(pathsOf(answer.outgoing), [PIPE]);
+  assert.equal(answer.totals.outgoing, 1);
+});
+
+test('a model that fails to embed the query: keywords, one warning with the error kind', async () => {
+  const run = await linksSetup(queried());
+  run.embedder.embed = async () => {
+    throw Object.assign(new Error('no memory for Lakehouse'), { name: 'EmbedCrash' });
+  };
+  const answer = await run.links(LAKE, { query: 'zebra' });
+  assert.equal(answer.mode, 'keyword');
+  assert.deepEqual(
+    run.linksLog.filter((entry) => entry.level === 'warn').map((entry) => [entry.message, entry.details[0]]),
+    [['Links failed', { code: 'backend-failed', kind: 'EmbedCrash' }]],
+  );
+  assert.doesNotMatch(JSON.stringify(run.linksLog), /no memory|Lakehouse/);
+});
+
+test('a stopped query is aborted, not turned into a keyword answer', async () => {
+  const run = await linksSetup(queried());
+  const controller = new AbortController();
+  run.embedder.embed = async () => {
+    controller.abort();
+    throw new Error('stopped');
+  };
+  await assert.rejects(run.links(LAKE, { query: 'zebra', signal: controller.signal }), fails('aborted'));
+});
+
+test('the log line says what ran, that a query was given and whether the model was loaded; never the query', async () => {
+  const run = await linksSetup(queried());
+  await run.links(LAKE, { query: 'zebra' });
+  await run.links(LAKE, { query: 'zebra' });
+  run.model.change(false);
+  await run.links(LAKE, { query: 'zebra' });
+  const lines = run.linksLog.filter((entry) => entry.message === 'Links').map((entry) => entry.details[0]);
+  assert.deepEqual(lines.map((line) => [line.queried, line.mode, line.modelLoaded]), [
+    [true, 'hybrid', true],
+    [true, 'hybrid', false],
+    [true, 'keyword', false],
+  ]);
+  assert.doesNotMatch(JSON.stringify(run.linksLog), /zebra|Lakehouse|Pipeline/);
+});
+
+test('the keyword-only check is one function that search and links share', async () => {
+  const run = await linksSetup(queried());
+  const deps = { vaultIndex: run.index, queryEmbedder: run.queryEmbedder, store: run.store };
+  assert.equal(keywordOnlyReason(deps), null);
+  assert.equal(keywordOnlyReason(deps), run.service.keywordOnlyReason());
+  run.model.change(false);
+  assert.equal(keywordOnlyReason(deps), 'model-missing');
+  assert.equal(run.service.keywordOnlyReason(), 'model-missing');
+  assert.equal(keywordOnlyReason({ ...deps, vaultIndex: { status: () => ({ ...run.index.status(), state: 'loading' }) } }), 'model-missing');
 });
 
 // --- order of neighbours (pure) ---------------------------------------------------------------------

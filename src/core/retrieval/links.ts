@@ -15,11 +15,15 @@ import type { VaultNotes } from '../ports/vault-notes';
 import type { SectionStore } from '../vault-index/store';
 import type { VaultIndex } from '../vault-index/vault-index';
 import { checkAborted, errorKind, isSearchError, notReady, SearchError } from './errors';
+import { bestPerNote, fuse } from './fusion';
 import { allowFor, titleOf } from './hits';
 import type { KeywordIndex } from './keyword-index';
 import type { QueryEmbedder } from './query-embedder';
 import { validateLinks, type LinkDirection, type LinksOptions, type LinksRequest, type SearchMode } from './request';
+import { keywordOnlyReason } from './search';
 import type { SearchScopes } from './search-scopes';
+import { queryTerms } from './text';
+import { rankVectors } from './vector-search';
 
 /** A note is a hub from this many distinct in-scope neighbours: a fixed constant, no setting. */
 export const HUB_DEGREE = 30;
@@ -166,9 +170,28 @@ export class LinksService {
     // `hub` is needed before the cut, so it is counted for every neighbour, up to the threshold.
     const withHub = (list: Neighbour[]): Neighbour[] =>
       list.map((n) => ({ ...n, hub: degreeOf(view, n.path, inScope, HUB_DEGREE) >= HUB_DEGREE }));
-    const ordered = { outgoing: orderNeighbours(withHub(out)), backlinks: orderNeighbours(withHub(back)) };
+    const hubbed = { outgoing: withHub(out), backlinks: withHub(back) };
     lap('filter', from);
     checkAborted(signal);
+
+    // A query only orders: the neighbours it finds get a score and come first.
+    let mode: SearchMode | undefined;
+    let modelLoaded = false;
+    let ranked = hubbed;
+    if (request.query !== null) {
+      from = deps.now();
+      const embedded = await this.embedQuery(request.query, signal);
+      lap('embed', from);
+      checkAborted(signal);
+      ({ modelLoaded } = embedded);
+      mode = embedded.vector ? 'hybrid' : 'keyword';
+      const { terms } = queryTerms(request.query);
+      from = deps.now();
+      const score = (list: Neighbour[]): Neighbour[] => this.score(list, terms, embedded.vector);
+      ranked = { outgoing: score(hubbed.outgoing), backlinks: score(hubbed.backlinks) };
+      ms.rank = Math.round(deps.now() - from);
+    }
+    const ordered = { outgoing: orderNeighbours(ranked.outgoing), backlinks: orderNeighbours(ranked.backlinks) };
 
     from = deps.now();
     let dropped = 0;
@@ -189,7 +212,7 @@ export class LinksService {
     };
     const outgoing = take(ordered.outgoing);
     const backlinks = take(ordered.backlinks);
-    lap('rank', from);
+    ms.rank += Math.round(deps.now() - from);
     checkAborted(signal);
 
     const partial = !deps.reader.metadataReady();
@@ -199,6 +222,7 @@ export class LinksService {
       totals: { outgoing: out.length, backlinks: back.length, unresolved: unresolved.length },
       unresolved: unresolved.slice(0, limit),
       partial,
+      ...(mode ? { mode } : {}),
     };
     lap('total', started);
     deps.log.debug('Links', {
@@ -207,7 +231,7 @@ export class LinksService {
       queried: request.query !== null,
       scoped: request.scoped,
       filters: request.filterKinds,
-      mode: 'mentions',
+      mode: mode ?? 'mentions',
       outgoing: outgoing.length,
       backlinks: backlinks.length,
       unresolved: response.unresolved.length,
@@ -215,10 +239,41 @@ export class LinksService {
       totals: response.totals,
       dropped,
       partial,
-      modelLoaded: false,
+      modelLoaded,
       ms,
     });
     return response;
+  }
+
+  /**
+   * The query's vector, or null where a default search would rank by keyword alone. A model that fails
+   * to embed does not fail the call: it is logged and the keywords rank (as a default search does).
+   */
+  private async embedQuery(query: string, signal: AbortSignal | undefined): Promise<{ vector: Float32Array | null; modelLoaded: boolean }> {
+    const keywordOnly = { vector: null, modelLoaded: false };
+    if (keywordOnlyReason(this.deps)) return keywordOnly;
+    try {
+      return await this.deps.queryEmbedder.embed(query, signal);
+    } catch (error) {
+      checkAborted(signal);
+      this.deps.log.warn('Links failed', { code: 'backend-failed', kind: errorKind(error) });
+      return keywordOnly;
+    }
+  }
+
+  /** The neighbours with the score of those the ranking found: keywords, and meaning where there is a vector, fused at note level. */
+  private score(list: Neighbour[], terms: readonly string[], vector: Float32Array | null): Neighbour[] {
+    if (list.length === 0) return list;
+    const { keywords, store } = this.deps;
+    const taking = new Set(list.map((n) => n.path));
+    const allow = (path: string): boolean => taking.has(path);
+    const rankings = [bestPerNote(keywords.search(terms, { allow, candidates: Number.MAX_SAFE_INTEGER }))];
+    if (vector) rankings.push(bestPerNote(rankVectors(store, vector, allow, Number.MAX_SAFE_INTEGER)));
+    const scores = new Map(fuse(rankings, 'note').map(({ section, score }) => [section.path, score]));
+    return list.map((n) => {
+      const score = scores.get(n.path);
+      return score === undefined ? n : { ...n, score };
+    });
   }
 }
 

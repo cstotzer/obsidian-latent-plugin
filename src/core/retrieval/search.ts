@@ -50,6 +50,26 @@ export interface SearchResponse {
 /** Why a default search would answer by keyword alone. */
 export type KeywordOnlyReason = 'loading' | 'model-missing' | 'model-failed' | 'no-vectors';
 
+/**
+ * Why a default query would be answered by keyword alone, or null when it can rank by meaning too:
+ * the model is missing or failed, the saved index is still loading, or it holds no vectors. Shared
+ * by search and links (link-graph design Q4), never copied.
+ */
+export function keywordOnlyReason({
+  vaultIndex,
+  queryEmbedder,
+  store,
+}: {
+  readonly vaultIndex: Pick<VaultIndex, 'status'>;
+  readonly queryEmbedder: Pick<QueryEmbedder, 'unavailable'>;
+  readonly store: Pick<SectionStore, 'counts'>;
+}): KeywordOnlyReason | null {
+  const model = queryEmbedder.unavailable();
+  if (model) return model;
+  if (vaultIndex.status().state === 'loading') return 'loading';
+  return store.counts().sections === 0 ? 'no-vectors' : null;
+}
+
 export interface SearchServiceDeps {
   readonly keywords: Pick<KeywordIndex, 'search' | 'start'>;
   readonly store: Pick<SectionStore, 'forEach' | 'counts'>;
@@ -95,11 +115,7 @@ export class SearchService {
   }
 
   keywordOnlyReason(): KeywordOnlyReason | null {
-    const status = this.deps.vaultIndex.status();
-    const model = this.deps.queryEmbedder.unavailable();
-    if (model) return model;
-    if (status.state === 'loading') return 'loading';
-    return this.deps.store.counts().sections === 0 ? 'no-vectors' : null;
+    return keywordOnlyReason(this.deps);
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResponse> {
