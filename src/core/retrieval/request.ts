@@ -228,3 +228,37 @@ export function validateReadSection(locator: unknown, options?: unknown): ReadSe
   if (!isCount(maxChars, 1) || maxChars > MAX_MAX_CHARS) refuse();
   return { ...checked, maxChars, signal };
 }
+
+export interface SettleOptions {
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface SettleRequest {
+  /** As given, duplicates included. */
+  readonly paths: readonly string[];
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal | undefined;
+}
+
+export const MAX_SETTLE_PATHS = 1000;
+export const MAX_SETTLE_PATH_LENGTH = 4096;
+export const DEFAULT_SETTLE_TIMEOUT_MS = 10_000;
+export const MAX_SETTLE_TIMEOUT_MS = 60_000;
+export const SETTLE_PATHS_MESSAGE = 'The paths are not valid (0 to 1,000 vault paths).';
+export const SETTLE_TIMEOUT_MESSAGE = 'The timeout is not valid (0 to 60,000 ms).';
+
+/** Index-settle design Q3: up to 1,000 vault paths and a timeout of 0 to 60 s; fixed messages that hold no input. */
+export function validateSettle(paths: unknown, options?: unknown): SettleRequest {
+  if (!Array.isArray(paths) || paths.length > MAX_SETTLE_PATHS) refuse(SETTLE_PATHS_MESSAGE);
+  for (const path of paths as unknown[]) {
+    if (!isText(path) || path === '' || path.length > MAX_SETTLE_PATH_LENGTH) refuse(SETTLE_PATHS_MESSAGE);
+  }
+  if (options !== undefined && !isObject(options)) refuse();
+  const { timeoutMs = DEFAULT_SETTLE_TIMEOUT_MS, signal } = (options ?? {}) as SettleOptions;
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_SETTLE_TIMEOUT_MS) {
+    refuse(SETTLE_TIMEOUT_MESSAGE);
+  }
+  if (signal !== undefined && !isObject(signal)) refuse();
+  return { paths: paths as string[], timeoutMs, signal };
+}
