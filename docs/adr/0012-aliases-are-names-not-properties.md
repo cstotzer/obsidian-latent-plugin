@@ -1,6 +1,6 @@
 # 0012. Aliases are names, not properties
 
-- Status: Proposed
+- Status: Accepted (Christoph, the maintainer, 2026-12-09 20:13:15Z, gate P of find-note-and-outline, D1 "a": "accept ADR 0012 and add the index-scope delta", `cmsg_01JFeYtwwdns7gBVg3jASaW5QfexRWBtAJLeHsZN5CEeXZ`)
 - Date: 2026-12-09
 - Capabilities: retrieval, public-api, index-scope (the returnable-properties list), and later mcp-endpoint and query-view
 
@@ -26,5 +26,5 @@ A note's frontmatter `aliases` are stored like any other property, and the index
 
 - A caller of `findNote` sees aliases of in-scope notes even with an empty returnable list; `docs/api.md` says so, and so does the doc comment of `NoteMatch.alias`.
 - A user who keeps something sensitive in an alias of an in-scope note exposes it to callers by name lookup; excluding the note remains the way to keep it private, as for its title and path.
-- The index-scope spec's "Returnable properties" requirement stays as it is; this ADR explains why aliases in name lookup are outside it. If the maintainer prefers the spec to say so too, a one-line delta to index-scope can follow.
+- The index-scope spec says so: its "Returnable properties" requirement names aliases as names of the note, matched and returned by a name lookup whatever the list says, while every other use of `aliases` still follows the list (delta in `find-note-and-outline`).
 - The MCP endpoint (L11) and the query view (L10) follow this rule when they find notes by name.

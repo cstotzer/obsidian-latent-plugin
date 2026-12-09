@@ -36,6 +36,6 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## Workflow follow-up
 
-- Gate P: Q1 to Q10 in `design.md` are Proposed; ADR 0012 is Proposed and only the maintainer accepts it.
+- Gate P: Q1 to Q10 in `design.md` and ADR 0012 accepted by Christoph on 2026-12-09 (D1 "a", 20:13:15Z); the index-scope delta added in UPDATE-1.
 - Gate V cuts the BRAT beta `0.14.0-beta.N` from `feat/find-note-and-outline` before the bump; ARCHIVE ticks that it was cut and tested.
 - ARCHIVE bumps the version to `0.14.0` (`package.json`, `package-lock.json`, `manifest.json`, `versions.json`) as the last commit and opens the draft PR.

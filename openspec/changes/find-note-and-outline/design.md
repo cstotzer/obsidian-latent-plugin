@@ -34,7 +34,7 @@ All facts the brief listed (section 2) still hold. Local `main` was at `84e71dc`
 Christoph, 2026-12-09, in the find-note-and-outline BRIEF thread, after asking to go through the important picks one by one (19:29:54Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5FPjKQMJN7BccqggkNhqac2`): pick 1 "a" at 19:31:13Z (`cmsg_01JFeYtwwdns7gBVg3jASaW5X4551QGtWbBrnPM7oH6rF3`, "clearly below the threshold"); pick 2 "a" at 19:35:19Z (`cmsg_01JFeYtwwdns7gBVg3jASaW5QeufQQcsWkp3TzNAwhKGkR`); pick 3 "a" at 19:36:11Z (`cmsg_01JFeYtwwdns7gBVg3jASaW52q1vX5tKDWW2EtuDFpxnnC`); pick 4 "a" at 19:39:01Z (`cmsg_01JFeYtwwdns7gBVg3jASaW5DEmfUPvyv4of8Q55VFDGYD`). Picks 5 to 10 were named routine and kept as recommended, with no objection. They are accepted and not reopened here:
 
 1. **Size.** One change, about 10 to 11 tasks, `0.14.0`, API `1.0.0` (no further split).
-2. **Aliases are names.** `findNote` always searches aliases and returns the matched alias, also when `aliases` is not on the returnable-properties list. Recorded in [ADR 0012](../../../docs/adr/0012-aliases-are-names-not-properties.md) (Proposed), because it constrains the MCP endpoint and the query view too.
+2. **Aliases are names.** `findNote` always searches aliases and returns the matched alias, also when `aliases` is not on the returnable-properties list. Recorded in [ADR 0012](../../../docs/adr/0012-aliases-are-names-not-properties.md) (Accepted at gate P, see below), because it constrains the MCP endpoint and the query view too.
 3. **Matching.** Obsidian's `prepareFuzzySearch` over title, aliases and path; one hit per note with its best match; best score first, on a tie title before alias before path, then by path; `matchedOn` says which.
 4. **Outline entry.** `readSection(locator, { outline: true })` adds the whole note's headings as a flat list of `{ level, heading, line, locator }`, `line` from 0, `locator` ready for `readSection` (heading path, ordinals for repeated names, lines); not cut by `maxChars`.
 5. **Options.** `findNote(query, { limit, signal })`, 10 by default, 1 to 50; no `where` or `scope`.
@@ -44,9 +44,13 @@ Christoph, 2026-12-09, in the find-note-and-outline BRIEF thread, after asking t
 9. **Out.** UI in "Search notes" (L10), the MCP tools (L11), Kinetic's `vault_find_note`, fuzzy matching on headings.
 10. **Release.** No new library or setting; release-worthy `0.14.0`, beta `0.14.0-beta.N` at gate V, light phone check.
 
-The runs file's picks row and the brief agree; no pick differs. The brief expected no ADR; pick 2 is drafted as ADR 0012 because the brief names it as the example of a decision that constrains later surfaces (see Q10).
+The runs file's picks row and the brief agree; no pick differs. The brief expected no ADR; pick 2 is recorded as ADR 0012 because the brief names it as the example of a decision that constrains later surfaces (see Q10).
 
-### Q1 (Proposed). The matcher port and what order the suite may assert
+### Accepted at gate P (Christoph, 2026-12-09)
+
+Christoph, 2026-12-09, in the find-note-and-outline gate P REVIEW thread: D1 "a" at 20:13:15Z (`cmsg_01JFeYtwwdns7gBVg3jASaW5QfexRWBtAJLeHsZN5CEeXZ`): accept ADR 0012 and add the index-scope delta. The routine items (Q1 to Q10 as proposed, no `partial` on `findNote`, `not-ready` `starting` before `start()`) were put to him as kept unless he objected; he did not object. Q1 to Q10 below and the two former open questions are therefore accepted by Christoph on 2026-12-09.
+
+### Q1 (Accepted). The matcher port and what order the suite may assert
 
 A new port `src/core/ports/fuzzy-match.ts`:
 
@@ -63,7 +67,7 @@ The fake gets its own matcher in the testing entry (no `obsidian`): the query an
 
 What the **conformance suite** asserts on every backend (both matchers satisfy these): a query equal to a fixture note's title (`Lakehouse`) has that note first with `matchedOn` `title`; a query equal to an alias (`Q3 roadmap`) returns its note with `matchedOn` `alias` and the alias text; a query only a folder matches (`Projects`) returns `Projects/Plan.md` with `matchedOn` `path` and no `alias`; each path at most once; `limit` 1 gives one hit; the excluded note is never returned by its title, alias or folder; plain JSON and exact keys. What **only Latent's own tests** assert (`tests/retrieval-find-note.test.cjs`, over a scripted `FuzzyMatch` fake whose scores the test sets): the full order with ties (title before alias before path, then path), best alias of several, title over an equal alias.
 
-### Q2 (Proposed). Where the names come from, and the cost
+### Q2 (Accepted). Where the names come from, and the cost
 
 A new port `src/core/ports/note-names.ts`:
 
@@ -85,11 +89,11 @@ The adapter `src/adapters/obsidian/note-names.ts` (`ObsidianNoteNames`) walks `v
 
 Per call: one pass over all Markdown notes, `IndexScope.decide(path)` per note before any name is matched (`pending` is out), then the prepared matcher on 2 + aliases names per in-scope note. That is what the quick switcher does on every keystroke; on a vault of 10,000 notes it is a few milliseconds plus `decide` (already done per note by `IndexScope.count`). Nothing is cached across calls, so a rename, a new alias or a new exclude rule is seen by the next call. A note whose metadata is not read yet has no aliases; it is matched on its title and path if the scope lets it through (a tag or property rule leaves it `pending`, so it is out). The answer does not say so (pick 6 fixes the shape `{ results }`; this only happens in the first seconds after start), see Open Questions.
 
-### Q3 (Proposed). Query rules
+### Q3 (Accepted). Query rules
 
 The query is trimmed; empty after trimming or longer than 1,000 characters (`MAX_QUERY_LENGTH`, the search limit, with the existing `QUERY_TOO_LONG_MESSAGE`) is `invalid-argument`; a non-string query or non-object options too. Case is ignored (both matchers lower-case). An alias that is not a string, or empty after trimming, is dropped by the adapter (`parseFrontMatterAliases` already turns a comma-separated text into a list). Several matching aliases: the best one; on equal scores the first in the frontmatter. A title and an alias that match equally: the title (`matchedOn` `title`, no `alias`). The path is matched without `.md`, so `Projects/Plan` and not `Projects/Plan.md`; folder names in it find notes by folder.
 
-### Q4 (Proposed). The answer types
+### Q4 (Accepted). The answer types
 
 Main entry `v1.ts`:
 
@@ -108,7 +112,7 @@ export interface FindNoteResponse { readonly results: readonly NoteMatch[] }
 
 A hit carries a plain `path`, as a `links` hit does, not a `locator`: it names a note, never a section, and `readSection({ path })` takes it directly. No `partial` (pick 6, and see Open Questions). `link` is `LinkText.linkText(path)`, the same as a search hit of the note at note level.
 
-### Q5 (Proposed). The outline
+### Q5 (Accepted). The outline
 
 `SectionReader.resolve` already builds `headingTree(note)` (after `checkConsistency`) for the extent. With `outline: true` it builds the outline from the same tree and the same note, so the text and the outline come from one read:
 
@@ -122,12 +126,12 @@ A hit carries a plain `path`, as a `links` hit does, not a `locator`: it names a
 
 Types: core `ReadSectionOptions.outline?: boolean`, `ReadSectionRequest.outline: boolean`, `SectionText.outline?: OutlineEntry[]`; main entry `ReadSectionOptions.outline?: boolean`, `OutlineEntry { readonly level: number; readonly heading: string; readonly line: number; readonly locator: Locator }`, `SectionText.outline?: readonly OutlineEntry[]` (doc comment: check `supports('outline')` first). `mapSection` maps each entry field by field through `mapLocator`.
 
-### Q6 (Proposed). Errors
+### Q6 (Accepted). Errors
 
 - `findNote`: `invalid-argument` for a bad query, `limit` (not an integer in 1 to 50) or options; `aborted` (checked before and after the pass and between notes every few hundred); `not-ready` reason `starting` before `start()` (as `links` and the read do: before the layout is ready Obsidian's file list may be incomplete), and **never `not-ready` otherwise** (it answers what the metadata cache knows); `internal` for anything unexpected, logged at warn. Never `excluded` or `not-found`: a lookup that finds nothing answers `{ results: [] }`.
 - The read with `outline`: unchanged codes; `invalid-argument` for an `outline` that is not a boolean; `excluded` for an excluded or undecided note with or without `outline` (the scope check runs before the read, as now); `not-ready` `loading` when the cache does not match the text, as now.
 
-### Q7 (Proposed). Fake and suite
+### Q7 (Accepted). Fake and suite
 
 - Fixture (`testing/fixture.ts`): `Projects/Plan.md` gains `aliases: [Q3 roadmap]` in its frontmatter, `Private/Secret.md` gains frontmatter with `aliases: [Passwords]`. Neither adds a word a search case depends on (the alias goes into the keyword index header on Latent's backend; the suite's search cases use `Lakehouse`, `pipeline` and `zebrafinch`; checked again in APPLY by running the suite). `aliases` is not added to `returnableProperties`, so the suite proves pick 2.
 - The fake (`testing/fake.ts`, `markdown.ts`, `requests.ts`): aliases from the parsed frontmatter (`aliases` as a list of strings, or a text split by commas, as Obsidian does); `findNote` with `checkFindNote` (the same refusals and messages as Latent); its matcher (Q1); `failNext` and `unload` as for every call; `readSection` with `outline` from its own `headings` (`path`, `level`, `extent` lines), each locator read back by its own `readSection`. No new option or control.
@@ -135,20 +139,21 @@ Types: core `ReadSectionOptions.outline?: boolean`, `ReadSectionRequest.outline:
 - Latent's backend (`tests/helpers/conformance-backend.cjs`): a `FindNoteService` over the real `ObsidianNoteNames` and `ObsidianFuzzyMatch` adapters on a fake app built from the fixture's files; `tests/helpers/obsidian-stub.cjs` gains a stand-in `prepareFuzzySearch` (in-order letters, a score that ranks exact over prefix over the rest), which the adapter test also uses.
 - `tests/api-conformance-catches.test.cjs` gains a backend whose `findNote` returns the excluded note for its alias (the case fails naming it) and one with `supports('find-note')` and `supports('outline')` false listing both as unsupported (skipped with the reason).
 
-### Q8 (Proposed). Spec
+### Q8 (Accepted). Spec
 
 - `retrieval`: ADDED "A note is found by its name", "A found note says which name matched", "Found notes are ordered by how well a name matches", "Aliases are searched and shown whatever the returnable properties say", "A find-note call returns at most the asked number of notes", "Finding a note needs no index", "Excluded or undecided notes are never found", "An invalid find-note request is refused", "A find-note call can be stopped and fails with a stable code", "Find-note calls log counts and times", "A section read can list the note's headings", "An outline entry's locator reads its section back", "The outline is whole and present only when asked". MODIFIED "An excluded note is never read" (with or without the outline; the existing scenario kept, one added), "An invalid related or read request is refused" (`outline`; scenario kept, one added), "Section reads log counts and times" (outline flag and count; scenario kept, one added).
+- `index-scope`: MODIFIED "Property allowlists say which properties may be embedded and returned" (one added sentence: aliases are names, matched and returned by a name lookup whatever "Returnable properties" says, ADR 0012; the text tightened to stay under the validator's length limit, meaning unchanged; both scenarios kept, "Aliases in a name lookup" added, which also shows that a search hit and a filter still follow the list).
 - `public-api`: ADDED "Find note answers through the API as in core", "A find-note answer has a fixed shape", "The outline is read through the API as in core", "The fake finds notes", "The fake lists outlines", "The conformance suite checks find note", "The conformance suite checks the outline". MODIFIED "The API says what it supports" (the two features; the scenario that used `supports('outline')` as an unknown feature now uses `heading-search`; all other scenarios kept, one added) and "API calls are logged without content" (titles and aliases named; every scenario kept, `findNote` added).
 
-### Q9 (Proposed). Docs
+### Q9 (Accepted). Docs
 
 - `docs/api.md`: a section "Find a note" (example: `if (v1.supports('find-note')) { const { results } = await v1.findNote('q3 roadmap'); }` with a hit `{ path: 'Projects/Plan.md', title: 'Plan', link: 'Plan', matchedOn: 'alias', alias: 'Q3 roadmap' }`, then `readSection({ path: hit.path }, { outline: true })` and `readSection(outline[1].locator)`), the order rules, aliases shown whatever the returnable list says (ADR 0012), no score, works without the index, `matchedOn` is an open enum; the `outline` option in "Read a section" with `supports('outline')`; both feature names in the `supports()` list; the fake's aliases from frontmatter.
 - `AGENTS.md`: status line with `find-note-and-outline`; a pitfall line: `prepareFuzzySearch` only in `src/adapters/obsidian/fuzzy-match.ts` and `parseFrontMatterAliases` for name lookup only in `src/adapters/obsidian/note-names.ts`, re-checked after an Obsidian update with `tests/obsidian-fuzzy-match.test.cjs`, `tests/obsidian-note-names.test.cjs` and a look in the dev vault (the first `findNote` hit equals the quick switcher's first suggestion for the same text); aliases are names (ADR 0012); never a query, title or alias in a log.
 - `docs/architecture.md`: the two ports and adapters, `find-note.ts` in the retrieval table, the API row, `main.ts`'s wiring, the "Today" line.
 
-### Q10 (Proposed). ADR 0012
+### Q10 (Accepted). ADR 0012
 
-Pick 2 affects more than one capability (retrieval, public-api, the meaning of index-scope's returnable list) and constrains the MCP endpoint and the query view, so it is drafted as [ADR 0012](../../../docs/adr/0012-aliases-are-names-not-properties.md), status Proposed. Only the maintainer accepts it. It does not contradict an accepted ADR. It leaves the index-scope spec unchanged and says why; a one-line index-scope delta is the alternative if the maintainer wants the spec to say it too.
+Pick 2 affects more than one capability (retrieval, public-api, the meaning of index-scope's returnable list) and constrains the MCP endpoint and the query view, so it is drafted as [ADR 0012](../../../docs/adr/0012-aliases-are-names-not-properties.md), accepted by Christoph, the maintainer, on 2026-12-09 (gate P, D1 "a"). It does not contradict an accepted ADR. The index-scope spec says so too: a delta to its returnable-properties requirement (Q8), chosen at gate P over leaving the spec unchanged.
 
 ### Where the code goes
 
@@ -237,10 +242,12 @@ Requirement → test:
 
 ## Open Questions
 
-- No `partial` flag on `findNote` (pick 6's shape): in the first seconds after start, a note whose metadata Obsidian has not read yet is found by title and path only. Pick: leave it out; an optional `partial` can be added later without breaking anyone.
-- `not-ready` `starting` before `start()` (Q6) where the brief expected "never": picked for consistency with `links` and the read, and because Obsidian's file list may be incomplete before the layout is ready.
+None. Both former open questions were accepted by Christoph on 2026-12-09 at gate P (kept as proposed, no objection):
+
+- No `partial` flag on `findNote` (pick 6's shape): in the first seconds after start, a note whose metadata Obsidian has not read yet is found by title and path only. Left out; an optional `partial` can be added later without breaking anyone.
+- `not-ready` `starting` before `start()` (Q6) where the brief expected "never": for consistency with `links` and the read, and because Obsidian's file list may be incomplete before the layout is ready.
 
 ## Findings (for the report, not filed as gaps)
 
-- The index-scope spec's "Returnable properties" sentence ("A property not in a list SHALL NOT be used for that purpose") could be read as forbidding aliases in name lookup; ADR 0012 explains why it does not apply. Belongs to: this change (accept ADR 0012) or a one-line index-scope delta.
+- The index-scope spec's "Returnable properties" sentence ("A property not in a list SHALL NOT be used for that purpose") could have been read as forbidding aliases in name lookup; ADR 0012 explains why it does not apply. Fixed in this change: ADR 0012 accepted and the index-scope delta added (gate P, D1 "a").
 - L11 (MCP `find_note`, `outline`) and L10 (title lookup in "Search notes") should follow ADR 0012 and reuse `FindNoteService`.

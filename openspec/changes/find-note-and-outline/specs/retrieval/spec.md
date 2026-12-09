@@ -128,7 +128,7 @@ The outline SHALL NOT be cut by `maxChars`. Without `outline: true` the result o
 
 #### Scenario: A small maxChars
 - **GIVEN** a note of 5,000 characters with 12 headings
-- **WHEN** it is read with `maxChars` 100 and `outline: true`
+- **WHEN** the whole note is read (a locator with only its path) with `maxChars` 100 and `outline: true`
 - **THEN** the result says `truncated: true` and the outline has 12 entries
 
 #### Scenario: Not asked
