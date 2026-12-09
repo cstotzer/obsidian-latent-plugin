@@ -27,8 +27,8 @@ const noContent = (entries) => {
 test('apiVersion and supports', () => {
   const { v1 } = apiSetup();
   assert.equal(v1.apiVersion, '1.0.0');
-  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes']) assert.equal(v1.supports(feature), true, feature);
-  for (const feature of ['links', 'x', '', undefined, 5]) assert.equal(v1.supports(feature), false, String(feature));
+  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links']) assert.equal(v1.supports(feature), true, feature);
+  for (const feature of ['outline', 'find-note', 'x', '', undefined, 5]) assert.equal(v1.supports(feature), false, String(feature));
 });
 
 test('search passes its arguments to core untouched and maps the answer', async () => {
@@ -122,9 +122,10 @@ test('a disposed object: calls reject unloaded without reaching core, status is 
   await assert.rejects(run.v1.readSection({ path: 'a.md' }), unloaded);
   await assert.rejects(run.v1.settle(['a.md']), unloaded);
   await assert.rejects(run.v1.scopes(), unloaded);
+  await assert.rejects(run.v1.links('a.md'), unloaded);
   assert.deepEqual(
-    [run.calls.search.length, run.calls.related.length, run.calls.readSection.length, run.calls.settle.length, run.calls.scopes.length],
-    [0, 0, 0, 0, 0],
+    [run.calls.search.length, run.calls.related.length, run.calls.readSection.length, run.calls.settle.length, run.calls.scopes.length, run.calls.links.length],
+    [0, 0, 0, 0, 0, 0],
   );
   assert.deepStrictEqual(run.v1.status(), { state: 'starting', counts: { notes: 0, sections: 0 }, semantic: false });
 });
@@ -254,6 +255,123 @@ test('search and related with a scope reach core untouched and keep their codes'
 test('a scopes call in flight when Latent unloads rejects unloaded', async () => {
   const run = apiSetup({ scopes: () => [{ name: 'A', usable: true }] });
   const call = run.v1.scopes();
+  run.dispose();
+  await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });
+});
+
+// --- links (public-api spec, "Links answer through the API as in core"; link-graph design Q6) ---------
+
+const neighbour = (path, mentions, over = {}) => ({ path, title: path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''), mentions, degree: 3, hub: false, ...over });
+const coreLinks = () => ({
+  outgoing: [neighbour('Notes/Pipeline.md', 2, { score: 0.5, chunkId: 'SECRET-chunk' })],
+  backlinks: [neighbour('Projects/Plan.md', 1)],
+  totals: { outgoing: 1, backlinks: 1, unresolved: 1, internal: 7 },
+  unresolved: [{ text: 'Missing page', mentions: 1, source: 'SECRET' }],
+  partial: false,
+  vector: [1, 2, 3],
+});
+
+test('links is a feature and the version stays 1.0.0', () => {
+  const { v1 } = apiSetup();
+  assert.equal(v1.supports('links'), true);
+  assert.equal(v1.supports('outline'), false);
+  assert.equal(v1.apiVersion, '1.0.0');
+});
+
+test('links passes its arguments to core untouched and maps the answer to a new plain object, field by field', async () => {
+  const core = coreLinks();
+  const run = apiSetup({ links: async () => core });
+  const options = { direction: 'out', limit: 5, query: 'x', where: { tag: 'x' }, scope: 'wiki', extra: 1 };
+  const answer = await run.v1.links('Notes/Lakehouse.md', options);
+  assert.equal(run.calls.links[0][0], 'Notes/Lakehouse.md');
+  assert.equal(run.calls.links[0][1], options);
+  assert.deepStrictEqual(answer, {
+    outgoing: [{ path: 'Notes/Pipeline.md', title: 'Pipeline', link: 'Pipeline', mentions: 2, degree: 3, hub: false, score: 0.5 }],
+    backlinks: [{ path: 'Projects/Plan.md', title: 'Plan', link: 'Plan', mentions: 1, degree: 3, hub: false }],
+    totals: { outgoing: 1, backlinks: 1, unresolved: 1 },
+    unresolved: [{ text: 'Missing page', mentions: 1 }],
+    partial: false,
+  });
+  assertPlain(answer);
+  assert.equal('mode' in answer, false);
+  assert.equal('score' in answer.backlinks[0], false);
+  assert.doesNotMatch(JSON.stringify(answer), /SECRET|vector|internal/);
+});
+
+test('links: a mode is mapped when core has one', async () => {
+  const run = apiSetup({ links: async () => ({ ...coreLinks(), mode: 'keyword' }) });
+  assert.equal((await run.v1.links('a.md', { query: 'x' })).mode, 'keyword');
+});
+
+test('links: the link of a hit is the one a search hit of the note carries', async () => {
+  const seen = [];
+  const run = apiSetup({ links: async () => coreLinks(), linkText: (path, headings) => { seen.push([path, headings]); return `[${path}]`; } });
+  const answer = await run.v1.links('a.md');
+  assert.deepEqual(answer.outgoing.map((hit) => hit.link), ['[Notes/Pipeline.md]']);
+  assert.deepEqual(seen.map(([, headings]) => headings), [undefined, undefined]);
+});
+
+test('links: a changed answer changes nothing of core or of the next answer', async () => {
+  const core = coreLinks();
+  const run = apiSetup({ links: async () => core });
+  const first = await run.v1.links('a.md');
+  first.outgoing.length = 0;
+  first.backlinks[0].path = 'changed';
+  first.totals.outgoing = 99;
+  first.unresolved.push({ text: 'x', mentions: 1 });
+  assert.equal(core.outgoing.length, 1);
+  assert.equal(core.backlinks[0].path, 'Projects/Plan.md');
+  const second = await run.v1.links('a.md');
+  assert.equal(second.outgoing.length, 1);
+  assert.equal(second.backlinks[0].path, 'Projects/Plan.md');
+  assert.equal(second.totals.outgoing, 1);
+  assert.equal(second.unresolved.length, 1);
+});
+
+test('links: codes are kept; an unloaded object rejects unloaded without reaching core', async () => {
+  for (const [error, code] of [
+    [new SearchError('excluded'), 'excluded'],
+    [new SearchError('not-found'), 'not-found'],
+    [new SearchError('invalid-argument'), 'invalid-argument'],
+    [new SearchError('aborted'), 'aborted'],
+  ]) {
+    const run = apiSetup({ links: async () => { throw error; } });
+    await assert.rejects(run.v1.links('Privat/Geheimnis.md'), (thrown) => isLatentError(thrown) && thrown.code === code);
+  }
+  const unloaded = apiSetup();
+  unloaded.dispose();
+  await assert.rejects(unloaded.v1.links('a.md'), { name: 'LatentError', code: 'not-ready', reason: 'unloaded' });
+  assert.equal(unloaded.calls.links.length, 0);
+  await assert.rejects(apiSetup({ links: async () => { throw notReady('starting'); } }).v1.links('a.md'), { code: 'not-ready', reason: 'starting' });
+});
+
+test('links writes one debug line with the counts and the time, no path, link text or query', async () => {
+  const core = coreLinks();
+  core.outgoing[0].path = 'Privat/Geheimnis.md';
+  core.unresolved[0].text = 'Geheimwort';
+  const run = apiSetup({ links: async () => core });
+  await run.v1.links('Privat/Geheimnis.md', { query: 'Geheimwort' });
+  assert.deepEqual(lines(run.entries), [['debug', 'API call', { call: 'links', ms: 5, outgoing: 1, backlinks: 1, unresolved: 1 }]]);
+  noContent(run.entries);
+});
+
+test('links: a refusal is a debug line with its code; a failure is warned about', async () => {
+  const run = apiSetup({
+    links: async (path) => { throw path === 'x.md' ? new SearchError('excluded') : new TypeError('Privat/Geheimnis.md Geheimwort'); },
+  });
+  await assert.rejects(run.v1.links('x.md'), { code: 'excluded' });
+  await assert.rejects(run.v1.links('y.md'), { code: 'internal' });
+  assert.deepEqual(lines(run.entries), [
+    ['debug', 'API call', { call: 'links', ms: 5, code: 'excluded' }],
+    ['debug', 'API call', { call: 'links', ms: 5, code: 'internal' }],
+    ['warn', 'API call failed', { call: 'links', code: 'internal', ms: 5 }],
+  ]);
+  noContent(run.entries);
+});
+
+test('a links call in flight when Latent unloads rejects unloaded', async () => {
+  const run = apiSetup({ links: async () => coreLinks() });
+  const call = run.v1.links('a.md');
   run.dispose();
   await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });
 });

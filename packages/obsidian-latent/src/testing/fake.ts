@@ -9,6 +9,8 @@ import type {
   IndexStatus,
   LatentApi,
   LatentV1,
+  LinkHit,
+  LinksResponse,
   Locator,
   SearchResponse,
   SearchScope,
@@ -18,6 +20,7 @@ import type {
 } from '../v1';
 import { filled, parseNote, tokenize, type HeadingStep, type Lines, type ParsedNote, type Section } from './markdown';
 import {
+  checkLinks,
   checkReadSection,
   checkRelated,
   checkSearch,
@@ -26,6 +29,7 @@ import {
   isUsableFilter,
   MAX_SCOPE_NAME_LENGTH,
   throwIfAborted,
+  type LinksRequest,
   type RankedRequest,
   type ReadRequest,
   type RelatedRequest,
@@ -51,6 +55,16 @@ export interface FakeScope {
   readonly where: Filter;
 }
 
+/**
+ * The links of the fake, by source note: `out` holds the targets the note links, each with how often
+ * (a target that is not a held `.md` note is left out, as an attachment is), and `unresolved` the link
+ * texts that resolve to no file. Backlinks are the other way round. The fake does not read links from
+ * the Markdown.
+ */
+export type FakeLinks = Readonly<
+  Record<string, { readonly out?: Readonly<Record<string, number>>; readonly unresolved?: Readonly<Record<string, number>> }>
+>;
+
 /** The options of `createFakeLatent`. */
 export interface FakeLatentOptions {
   /** The notes by vault path; only `.md` paths are notes. */
@@ -68,6 +82,8 @@ export interface FakeLatentOptions {
    * taken by a scope above (ignoring case) and its `where` is a valid filter naming returnable properties only.
    */
   readonly scopes?: readonly FakeScope[];
+  /** The links between the notes, answered by `links`; none by default. */
+  readonly links?: FakeLinks;
 }
 
 /** Drives the fake from a test. */
@@ -82,7 +98,9 @@ export interface FakeControl {
   releaseSettle(paths: readonly string[]): void;
   /** Replaces the search scopes: the next `scopes()`, and the next `search` or `related` with a `scope`, see the new ones. */
   setScopes(scopes: readonly FakeScope[]): void;
-  /** Makes the next `search`, `related`, `readSection`, `settle` or `scopes` reject with this code, once. */
+  /** Replaces the links: the next `links` call sees the new ones. */
+  setLinks(links: FakeLinks): void;
+  /** Makes the next `search`, `related`, `readSection`, `settle`, `scopes` or `links` reject with this code, once. */
   failNext(code: LatentErrorCode, reason?: NotReadyReason): void;
   /** As when Latent is disabled: every later call rejects `not-ready`, reason `unloaded`. */
   unload(): void;
@@ -98,8 +116,10 @@ export interface FakeLatent {
   readonly control: FakeControl;
 }
 
-const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'];
+const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links'];
 const SNIPPET_LENGTH = 160;
+/** A note with this many neighbours or more is a hub. */
+const HUB_DEGREE = 30;
 
 interface HeldNote {
   readonly parsed: ParsedNote;
@@ -217,6 +237,8 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     return found.scope.where;
   };
 
+  let links: FakeLinks = structuredClone(options.links ?? {});
+
   let unloaded = false;
   /** The paths `settle` keeps pending. */
   const held = new Set<string>();
@@ -332,6 +354,73 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     };
   }
 
+  /** The notes a note links to (`out`) or that link to it (`in`) with their counts: held, not excluded, never the note itself. */
+  function neighboursOf(path: string, way: 'out' | 'in'): Map<string, number> {
+    const found = new Map<string, number>();
+    const take = (other: string, count: number): void => {
+      if (other !== path && count > 0 && isMarkdown(other) && notes.has(other) && !isExcluded(other)) found.set(other, count);
+    };
+    if (way === 'out') {
+      for (const [target, count] of Object.entries(links[path]?.out ?? {})) take(target, count);
+    } else {
+      for (const [source, entry] of Object.entries(links)) {
+        if (entry.out && Object.prototype.hasOwnProperty.call(entry.out, path)) take(source, entry.out[path]);
+      }
+    }
+    return found;
+  }
+
+  /** The distinct notes a note is linked with, either way, that a search could return. */
+  const degreeOf = (path: string): number => new Set([...neighboursOf(path, 'out').keys(), ...neighboursOf(path, 'in').keys()]).size;
+
+  /** The words of a whole note, for a query. */
+  const noteWords = (path: string, parsed: ParsedNote): Set<string> => new Set(parsed.sections.flatMap((section) => wordsOf(path, section)));
+
+  function linksOf({ path, query, direction, limit, where }: LinksRequest): LinksResponse {
+    noteAt(path);
+    const matches = where ? compileFilter(where) : null;
+    const wanted = query === null ? [] : [...new Set(tokenize(query))];
+    const order = (way: 'out' | 'in'): { hits: LinkHit[]; total: number } => {
+      const candidates = [...neighboursOf(path, way)].filter(([other]) => {
+        const held = notes.get(other);
+        return !matches || (held !== undefined && matches({ path: other, tags: held.parsed.tags, properties: held.parsed.properties, modified: held.modified }));
+      });
+      const ranked = candidates.map(([other, mentions]) => {
+        const words = noteWords(other, (notes.get(other) as HeldNote).parsed);
+        const found = wanted.filter((term) => words.has(term)).length;
+        const degree = degreeOf(other);
+        return { path: other, mentions, degree, hub: degree >= HUB_DEGREE, score: found > 0 ? found / wanted.length : undefined };
+      });
+      const compare = (a: (typeof ranked)[number], b: (typeof ranked)[number]): number => {
+        if ((a.score !== undefined) !== (b.score !== undefined)) return a.score === undefined ? 1 : -1;
+        return (b.score ?? 0) - (a.score ?? 0) || b.mentions - a.mentions || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+      };
+      ranked.sort((a, b) => Number(a.hub) - Number(b.hub) || compare(a, b));
+      const hits = ranked.slice(0, limit).map(({ path: other, mentions, degree, hub, score }): LinkHit => ({
+        path: other,
+        title: titleOf(other),
+        link: linkOf(other, null),
+        mentions,
+        degree,
+        hub,
+        ...(score === undefined ? {} : { score }),
+      }));
+      return { hits, total: candidates.length };
+    };
+    const out = direction === 'in' ? { hits: [], total: 0 } : order('out');
+    const back = direction === 'out' ? { hits: [], total: 0 } : order('in');
+    const gaps = direction === 'in' ? [] : Object.entries(links[path]?.unresolved ?? {}).filter(([, count]) => count > 0);
+    gaps.sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0));
+    return {
+      outgoing: out.hits,
+      backlinks: back.hits,
+      totals: { outgoing: out.total, backlinks: back.total, unresolved: gaps.length },
+      unresolved: gaps.slice(0, limit).map(([text, mentions]) => ({ text, mentions })),
+      partial: partial(),
+      ...(query === null ? {} : { mode: semantic ? ('hybrid' as const) : ('keyword' as const) }),
+    };
+  }
+
   /** The named paths that are held and not excluded: each once, in the caller's order. */
   function settle({ paths }: SettleRequest): SettleResult {
     const pending = [...new Set(paths)].filter((path) => held.has(path) && !isExcluded(path));
@@ -361,6 +450,7 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     related: (target, relatedOptions) => answer(() => checkRelated(target, relatedOptions, isReturnable, scopeFilter), related),
     readSection: (locator, readOptions) => answer(() => checkReadSection(locator, readOptions), readSection),
     settle: (paths, settleOptions) => answer(() => checkSettle(paths, settleOptions), settle),
+    links: (path, linksOptions) => answer(() => checkLinks(path, linksOptions, isReturnable, scopeFilter), linksOf),
     scopes: () =>
       answer(
         () => ({ signal: undefined }),
@@ -377,6 +467,9 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     },
     setScopes(next) {
       scopes = next.map(({ name, where }) => ({ name, where: structuredClone(where) }));
+    },
+    setLinks(next) {
+      links = structuredClone(next);
     },
     holdSettle(paths) {
       for (const path of paths) held.add(path);

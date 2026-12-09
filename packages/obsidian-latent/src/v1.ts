@@ -10,7 +10,7 @@ import type { LatentErrorCode } from './errors';
  * A feature of the API, for `supports`. An open enum: ask `supports` before using a feature that is
  * newer than 1.0.
  */
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | (string & {});
 
 /** What a hit stands for: one section of a note, or a whole note. */
 export type SearchLevel = 'section' | 'note';
@@ -112,6 +112,72 @@ export interface SettleResult {
    * empty when `settled`. A note the user excluded, and a path that is no note, is never in it.
    */
   readonly pending: readonly string[];
+}
+
+/** Which links `links` answers: the note's own (`out`), the notes that link to it (`in`), or both. */
+export type LinkDirection = 'out' | 'in' | 'both';
+
+/** The options of `links`. */
+export interface LinksOptions {
+  /**
+   * 1 to 1,000 characters. It only orders the neighbours, never adds or drops one or changes a total:
+   * the ones it finds come first (ranked as a search at note level ranks notes, by meaning and keywords
+   * where the device can, else by keywords), then the others by `mentions`; hubs stay last. It loads
+   * the model as a search does; leave it out to touch no model.
+   */
+  readonly query?: string;
+  /** `both` by default. */
+  readonly direction?: LinkDirection;
+  /** How many hits at most in each direction, and how many `unresolved` texts: 20 by default, 1 to 100. */
+  readonly limit?: number;
+  /** Only neighbours that match, as in a search. The same rules and rejections. */
+  readonly where?: Filter;
+  /** The name of one of the user's search scopes, as in a search; it only narrows the neighbours. */
+  readonly scope?: string;
+  /** Stops the call, which then rejects with `aborted`. */
+  readonly signal?: AbortSignal;
+}
+
+/** A note that the asked note links to, or that links to it. */
+export interface LinkHit {
+  /** The vault path of the note. */
+  readonly path: string;
+  /** The note's name without `.md`. */
+  readonly title: string;
+  /** Link text that opens the note, written as `[[link]]` in any note of the vault. */
+  readonly link: string;
+  /** How often the asked note links it, or it links the asked note; embeds count. */
+  readonly mentions: number;
+  /** How many distinct notes it is linked with (it links or they link it), counting only notes Latent may index. */
+  readonly degree: number;
+  /** True from 30 neighbours: hubs, such as index notes, come after every other neighbour. */
+  readonly hub: boolean;
+  /** In (0, 1]; present only when a `query` ranked this neighbour. Orders one response only. */
+  readonly score?: number;
+}
+
+/** A link text in the asked note that resolves to no file. */
+export interface UnresolvedLink {
+  /** The link text as written, without `[[` and `]]`. */
+  readonly text: string;
+  /** How often it is written in the note. */
+  readonly mentions: number;
+}
+
+/** The answer of `links`. */
+export interface LinksResponse {
+  /** The notes the asked note links to, most mentioned first, hubs last. Empty when `direction` is `in`. */
+  readonly outgoing: readonly LinkHit[];
+  /** The notes that link to the asked note, in the same order. Empty when `direction` is `out`. */
+  readonly backlinks: readonly LinkHit[];
+  /** How many neighbours each list has before `limit`, after `where` and `scope`; never counting a note the user excluded. */
+  readonly totals: { readonly outgoing: number; readonly backlinks: number; readonly unresolved: number };
+  /** Link texts of the asked note that resolve to no file, most written first; not narrowed by `where` or `scope`. Empty when `direction` is `in`. */
+  readonly unresolved: readonly UnresolvedLink[];
+  /** True while Obsidian has not read the metadata of every note yet, so the graph may be incomplete. */
+  readonly partial: boolean;
+  /** Which ranking ran; present only when a `query` was given. */
+  readonly mode?: SearchMode;
 }
 
 /**
@@ -246,6 +312,19 @@ export interface LatentV1 {
    * @param options - see `ReadSectionOptions`.
    */
   readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
+
+  /**
+   * A note's links, ranked: the notes it links to and the notes that link to it, as Obsidian's link
+   * graph holds them, and its link texts that resolve to no file. Check `supports('links')` first.
+   * It works while the index is still building and on every device. A note the user excluded is in no
+   * hit and no count; rejects `excluded` when the asked note itself is excluded or not yet decided, and
+   * `not-found` for a path that is no Markdown note. It answers a different question than `related`
+   * (what is linked, not what is about the same thing).
+   *
+   * @param path - the vault path of a Markdown note.
+   * @param options - see `LinksOptions`.
+   */
+  links(path: string, options?: LinksOptions): Promise<LinksResponse>;
 
   /**
    * The search scopes the user defined in Latent's settings, in the order of the settings. Check

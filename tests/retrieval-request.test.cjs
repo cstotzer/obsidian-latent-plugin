@@ -339,3 +339,91 @@ test('a where at the limits still passes with a scope: the limits apply to each 
 test('readSection takes no scope: it is ignored like any further key', () => {
   assert.deepEqual(validateReadSection({ path: 'a.md' }, { scope: 'wiki' }).path, 'a.md');
 });
+
+// --- links (link-graph design Q5, Q7) ------------------------------------------------------------
+
+const { validateLinks, LINK_DIRECTIONS, DEFAULT_LINKS_LIMIT } = loadSource('core/retrieval/request.ts');
+
+const links = (path, options) => validateLinks(path, options, rules);
+
+test('links: defaults, both directions, 20 hits, no query', () => {
+  assert.deepEqual(links('Notes/A.md'), {
+    path: 'Notes/A.md',
+    query: null,
+    direction: 'both',
+    limit: 20,
+    where: undefined,
+    scoped: false,
+    signal: undefined,
+    filterKinds: [],
+  });
+  assert.equal(DEFAULT_LINKS_LIMIT, 20);
+  assert.deepEqual([...LINK_DIRECTIONS], ['out', 'in', 'both']);
+  assert.equal(links('Notes/A.md', {}).limit, 20);
+});
+
+test('links: every direction, and nothing else', () => {
+  for (const direction of ['out', 'in', 'both']) assert.equal(links('a.md', { direction }).direction, direction);
+  for (const direction of ['sideways', '', 'OUT', null, 1, {}]) refusedBy(() => links('a.md', { direction }), /sideways/);
+});
+
+test('links: the limit is an integer from 1 to 100', () => {
+  for (const limit of [0, 101, 1.5, '10', NaN, null, -1]) refusedBy(() => links('a.md', { limit }));
+  assert.equal(links('a.md', { limit: 1 }).limit, 1);
+  assert.equal(links('a.md', { limit: 100 }).limit, 100);
+});
+
+test('links: the path is a non-empty string', () => {
+  for (const path of ['', undefined, null, 7, {}, ['a.md']]) refusedBy(() => links(path));
+});
+
+test('links: the query is absent, or 1 to 1,000 characters after trimming', () => {
+  assert.equal(links('a.md').query, null);
+  assert.equal(links('a.md', { query: undefined }).query, null);
+  assert.equal(links('a.md', { query: '  pipeline  ' }).query, 'pipeline');
+  for (const query of ['', '   ', null, 42, {}, ['x']]) refusedBy(() => links('a.md', { query }));
+  assert.equal(links('a.md', { query: 'x'.repeat(1000) }).query.length, 1000);
+  refusedBy(() => links('a.md', { query: 'x'.repeat(1001) }), /xxx/);
+  assert.throws(() => links('a.md', { query: 'x'.repeat(1001) }), (error) => error.message === 'The query is too long (1,000 characters at most).');
+});
+
+test('links: where is checked as for a search, a property must be returnable', () => {
+  assert.deepEqual(links('a.md', { where: { tag: 'x' } }).filterKinds, ['tag']);
+  assert.deepEqual(links('a.md', { where: { folder: 'Projects' } }).where, { folder: 'Projects' });
+  refusedBy(() => links('a.md', { where: { property: 'salary', op: 'exists' } }), /salary/);
+  assert.throws(() => links('a.md', { where: { property: 'salary', op: 'exists' } }), (error) => /Returnable properties/.test(error.message));
+  refusedBy(() => links('a.md', { where: { author: 'x' } }));
+  assert.equal(links('a.md', { where: { property: 'status', op: 'exists' } }).where.property, 'status');
+});
+
+test('links: a scope is resolved to its filter, unknown and unusable ones are refused', () => {
+  const scoped = links('a.md', { scope: ' WIKI ' });
+  assert.deepEqual([scoped.where, scoped.scoped, scoped.filterKinds], [{ folder: 'Wiki' }, true, []]);
+  for (const scope of ['', '   ', null, 7, {}]) refusedBy(() => links('a.md', { scope }));
+  assert.throws(() => links('a.md', { scope: 'Nowhere-SECRET' }), (error) => {
+    assert.equal(error.code, 'invalid-argument');
+    assert.doesNotMatch(error.message, /SECRET|Nowhere/);
+    return true;
+  });
+});
+
+test('links: a scope AND where is their AND, the kinds are the caller\'s only', () => {
+  const both = links('a.md', { scope: 'wiki', where: { tag: 'x' } });
+  assert.deepEqual(both.where, { all: [{ folder: 'Wiki' }, { tag: 'x' }] });
+  assert.deepEqual(both.filterKinds, ['tag']);
+  refusedBy(() => links('a.md', { scope: 'wiki', where: { property: 'salary', op: 'exists' } }));
+});
+
+test('links: options that are not an object are refused, further keys are ignored', () => {
+  for (const options of ['out', 3, [], null, true]) refusedBy(() => links('a.md', options));
+  assert.equal(links('a.md', { fields: ['tags'], mode: 'keyword', level: 'section' }).limit, 20);
+  const signal = new AbortController().signal;
+  assert.equal(links('a.md', { signal }).signal, signal);
+});
+
+test('links: search and related still check their level', () => {
+  refused('q', { level: 'paragraph' });
+  refusedBy(() => related({ path: 'a.md' }, { level: 'paragraph' }));
+  assert.equal(validate('q', { level: 'note' }).level, 'note');
+  assert.equal(related({ path: 'a.md' }, { limit: 100 }).limit, 100);
+});

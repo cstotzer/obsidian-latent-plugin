@@ -15,6 +15,7 @@ import { copyLog } from './adapters/obsidian/copy-log';
 import { ObsidianDeviceIndexing } from './adapters/obsidian/device-indexing';
 import { ObsidianExcludedFiles } from './adapters/obsidian/excluded-files';
 import { ObsidianIndexId } from './adapters/obsidian/index-id';
+import { ObsidianLinkGraph } from './adapters/obsidian/link-graph';
 import { ObsidianLinkText } from './adapters/obsidian/link-text';
 import { ObsidianNoteReader } from './adapters/obsidian/note-reader';
 import { ObsidianVaultEvents } from './adapters/obsidian/vault-events';
@@ -37,6 +38,7 @@ import { KeywordIndex } from './core/retrieval/keyword-index';
 import { QueryEmbedder } from './core/retrieval/query-embedder';
 import { searchScopesSection, type SearchScopeSettings } from './core/retrieval/settings';
 import { SectionReader } from './core/retrieval/read-section';
+import { LinksService } from './core/retrieval/links';
 import { RelatedService } from './core/retrieval/related';
 import { SearchService } from './core/retrieval/search';
 import { SearchScopes } from './core/retrieval/search-scopes';
@@ -44,6 +46,8 @@ import { SettleService } from './core/retrieval/settle';
 import { IndexScope } from './core/index-scope/scope';
 import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
 import type { LogSink } from './core/ports/log-sink';
+import type { NoteReader } from './core/ports/note-reader';
+import type { VaultNotes } from './core/ports/vault-notes';
 import { DEFAULT_MODEL } from './core/embedding/catalog';
 import { ModelDownloads } from './core/embedding/downloads';
 import { SelfTest, type PlatformFacts } from './core/embedding/self-test';
@@ -132,6 +136,8 @@ export default class LatentPlugin extends Plugin {
   /** Related notes and section reads (retrieval); fields for the manual checks, like `searchService`. */
   private relatedService: RelatedService | null = null;
   private sectionReader: SectionReader | null = null;
+  /** A note's links (retrieval), from Obsidian's link graph; a field for the manual checks, too. */
+  private linksService: LinksService | null = null;
   /** The API other plugins use (public-api); there while the plugin is loaded. */
   api?: ApiHost['api'];
   private unregisterApi: (() => void) | null = null;
@@ -286,6 +292,7 @@ export default class LatentPlugin extends Plugin {
       searchService.start();
       this.relatedService?.start();
       this.sectionReader?.start();
+      this.linksService?.start();
       void indexSync.start();
     });
 
@@ -384,7 +391,9 @@ export default class LatentPlugin extends Plugin {
    */
   private createSearch(
     logger: Logger,
-    index: Pick<ConstructorParameters<typeof SearchService>[0], 'vaultIndex' | 'scope' | 'scopes' | 'vault' | 'reader'> & {
+    index: Pick<ConstructorParameters<typeof SearchService>[0], 'vaultIndex' | 'scope' | 'scopes'> & {
+      readonly vault: VaultNotes;
+      readonly reader: NoteReader;
       readonly keywords: KeywordIndex;
       readonly store: PersistentSectionStore;
     },
@@ -403,6 +412,7 @@ export default class LatentPlugin extends Plugin {
     this.searchService = searchService;
     this.relatedService = new RelatedService(shared);
     this.sectionReader = new SectionReader(shared);
+    this.linksService = new LinksService({ ...shared, graph: new ObsidianLinkGraph(this.app) });
     // A model that failed to load is tried again once it was downloaded, imported or removed.
     let ready = downloads.state().kind === 'ready';
     // The download service drops its listeners when it is disposed on unload.
@@ -420,8 +430,8 @@ export default class LatentPlugin extends Plugin {
     index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope' | 'scopes'> & { vaultIndex: VaultIndex },
     indexSync: IndexSync,
   ): void {
-    const { searchService, relatedService, sectionReader } = this;
-    if (!searchService || !relatedService || !sectionReader) throw new Error('The retrieval services are created first.');
+    const { searchService, relatedService, sectionReader, linksService } = this;
+    if (!searchService || !relatedService || !sectionReader || !linksService) throw new Error('The retrieval services are created first.');
     const log = logger.forSource('public-api');
     // Settle (index-settle) waits on the vault index and moves notes forward in the sync; it is disposed with the API.
     const settle = new SettleService({ scope: index.scope, index: index.vaultIndex, sync: indexSync, timers });
@@ -431,6 +441,7 @@ export default class LatentPlugin extends Plugin {
       search: searchService,
       related: relatedService,
       sections: sectionReader,
+      links: linksService,
       linkText: new ObsidianLinkText(this.app),
       timers,
       now: () => performance.now(),

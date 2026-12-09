@@ -1,6 +1,6 @@
 // Latent's own backend for the conformance suite (api-conformance design D6): the real vault index,
 // index scope, keyword index, search, related and section services over fake ports, fake-indexeddb
-// and the concept embedder, with the real link adapter, behind `createLatentV1`. `logs` collects the
+// and the concept embedder, with the real link adapter and the real link-graph adapter over the fixture's links, behind `createLatentV1`. `logs` collects the
 // log entries of every backend made: `api` and `retrieval` apart from the `other` parts.
 const { IDBFactory } = require('fake-indexeddb');
 const { loadSource } = require('./load-source.cjs');
@@ -13,6 +13,8 @@ const obsidianStub = require('./obsidian-stub.cjs');
 const { RelatedService } = loadSource('core/retrieval/related.ts');
 const { SectionReader } = loadSource('core/retrieval/read-section.ts');
 const { SettleService } = loadSource('core/retrieval/settle.ts');
+const { LinksService } = loadSource('core/retrieval/links.ts');
+const { ObsidianLinkGraph } = loadSource('adapters/obsidian/link-graph.ts', { obsidian: obsidianStub });
 const { createLatentV1 } = loadSource('api/latent-v1.ts');
 const { ObsidianLinkText } = loadSource('adapters/obsidian/link-text.ts', { obsidian: obsidianStub });
 
@@ -55,6 +57,7 @@ function builtInBackend({ semantic, logs }) {
     const relatedLog = recordingLog();
     const sectionLog = recordingLog();
     const apiLog = recordingLog();
+    const linksLog = recordingLog();
     const related = new RelatedService({ ...run.deps, log: relatedLog.log });
     related.start();
     const sections = new SectionReader({
@@ -65,6 +68,13 @@ function builtInBackend({ semantic, logs }) {
       log: sectionLog.log,
     });
     sections.start();
+    // Links are fixed per backend: Obsidian's two maps, as the fixture holds them.
+    const links = new LinksService({
+      ...run.deps,
+      graph: new ObsidianLinkGraph({ metadataCache: { resolvedLinks: fixture.links.resolved, unresolvedLinks: fixture.links.unresolved } }),
+      log: linksLog.log,
+    });
+    links.start();
     // Narrow on purpose (index-settle design Q5): `setNote` indexes at once, so there is nothing to hurry, and no
     // fake timers or IndexSync can hang the suite. The real waiting is proven in tests/retrieval-settle.test.cjs.
     const settle = new SettleService({
@@ -78,6 +88,7 @@ function builtInBackend({ semantic, logs }) {
       settle,
       related,
       sections,
+      links,
       vaultIndex: run.index,
       keywords: run.keywords,
       scope: run.scope,
@@ -88,7 +99,7 @@ function builtInBackend({ semantic, logs }) {
       log: apiLog.log,
     });
     logs.api.push(apiLog.entries);
-    logs.retrieval.push(run.searchLog, run.keywordEntries, relatedLog.entries, sectionLog.entries, run.scopeLogEntries);
+    logs.retrieval.push(run.searchLog, run.keywordEntries, relatedLog.entries, sectionLog.entries, linksLog.entries, run.scopeLogEntries);
     logs.other.push(run.entries, run.scopeEntries, run.device.log.entries);
 
     let changes = 0;

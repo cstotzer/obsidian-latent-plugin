@@ -12,6 +12,10 @@ export type {
   IndexStatus,
   LatentApi,
   LatentV1,
+  LinkDirection,
+  LinkHit,
+  LinksOptions,
+  LinksResponse,
   Locator,
   PropertyOperator,
   ReadSectionOptions,
@@ -25,5 +29,6 @@ export type {
   SectionText,
   SettleOptions,
   SettleResult,
+  UnresolvedLink,
   Unsubscribe,
 } from './v1';

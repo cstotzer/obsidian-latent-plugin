@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { builtInBackend } = require('./helpers/conformance-backend.cjs');
+const { fakeLinksOf } = require('./helpers/fake-links.cjs');
 
 const { createFakeLatent, runConformance } = loadSource('../packages/obsidian-latent/src/testing/index.ts');
 
@@ -13,6 +14,7 @@ const fake = (options) => (fixture) => {
     excluded: fixture.excluded,
     returnableProperties: fixture.returnableProperties,
     scopes: fixture.scopes,
+    links: fakeLinksOf(fixture),
     ...options,
   });
   return { v1, control };
@@ -40,7 +42,7 @@ for (const semantic of [true, false]) {
 /** What the suite sends and what its vault holds; none of it may be logged. */
 const QUERIES = ['lakehouse', 'pipeline', 'Datenqualität', 'Prüfungen', 'quokka', 'qqqqqqqq', 'platform pipeline'];
 const HEADINGS = ['Advantages', 'Operations', 'Week 1', 'Week 2', 'Budget'];
-const TEXT = ['warehouse', 'compaction', 'cheap storage', 'Gute Datenqualität', 'finden Fehler', 'the morning', 'the evening', 'team-a', 'team-b'];
+const TEXT = ['warehouse', 'compaction', 'cheap storage', 'Gute Datenqualität', 'finden Fehler', 'the morning', 'the evening', 'team-a', 'team-b', 'Missing page', 'Other gap'];
 const PATHS = ['Notes/', 'Latent DE/', 'Projects/', 'Private/', 'Plain'];
 // The names of the fixture's search scopes and a filter value of one: a scope's name or filter is never logged.
 const SCOPES = ['Projects', 'Private notes', '"status"'];

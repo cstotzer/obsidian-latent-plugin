@@ -3,7 +3,7 @@
 // three-valued: what cannot be known matches nothing, also under `not`.
 
 import { createLatentError } from '../errors';
-import type { Filter, PropertyOperator, SearchLevel, SearchMode } from '../v1';
+import type { Filter, LinkDirection, PropertyOperator, SearchLevel, SearchMode } from '../v1';
 import type { HeadingStep, Lines } from './markdown';
 
 const MAX_QUERY_LENGTH = 1_000;
@@ -15,6 +15,8 @@ const MAX_MAX_CHARS = 100_000;
 const MAX_FILTER_DEPTH = 8;
 const MAX_FILTERS = 64;
 
+const DEFAULT_LINKS_LIMIT = 20;
+const DIRECTIONS: readonly unknown[] = ['out', 'in', 'both'];
 const MODES: readonly unknown[] = ['hybrid', 'semantic', 'keyword'];
 const LEVELS: readonly unknown[] = ['section', 'note'];
 const KINDS = ['all', 'any', 'not', 'tag', 'folder', 'property', 'modified'];
@@ -42,6 +44,17 @@ export type Target =
 
 export interface RelatedRequest extends RankedRequest {
   readonly target: Target;
+}
+
+export interface LinksRequest {
+  readonly path: string;
+  /** Trimmed; null without one. */
+  readonly query: string | null;
+  readonly direction: LinkDirection;
+  readonly limit: number;
+  /** The scope's filter AND the caller's `where`. */
+  readonly where: Filter | undefined;
+  readonly signal: AbortSignal | undefined;
 }
 
 export interface ReadRequest {
@@ -159,6 +172,21 @@ export function checkSearch(query: unknown, options: unknown, isReturnable: Retu
   const ranked = checkRanked(given, 'section', isReturnable, scopeFilter);
   if (!MODES.includes(mode)) refuse();
   return { ...ranked, query: trimmed, mode: mode as SearchMode };
+}
+
+/** `links`: a path, a direction, a limit of 1 to 100 (20 by default), an optional query, `where` and `scope`, as Latent checks them. */
+export function checkLinks(path: unknown, options: unknown, isReturnable: Returnable, scopeFilter: ScopeFilter): LinksRequest {
+  if (!isText(path) || path === '') refuse();
+  const { query, direction = 'both', limit = DEFAULT_LINKS_LIMIT, where, scope, signal } = optionsOf(options);
+  if (!DIRECTIONS.includes(direction) || !isCount(limit, 1) || limit > MAX_LIMIT) refuse();
+  let trimmed: string | null = null;
+  if (query !== undefined) {
+    if (!isText(query) || query.trim() === '' || query.trim().length > MAX_QUERY_LENGTH) refuse();
+    trimmed = query.trim();
+  }
+  if (where !== undefined) checkFilter(where, isReturnable);
+  const narrowed = scope === undefined ? where : where === undefined ? scopeFilter(scope) : { all: [scopeFilter(scope), where] };
+  return { path, query: trimmed, direction: direction as LinkDirection, limit, where: narrowed as Filter | undefined, signal: signal as AbortSignal | undefined };
 }
 
 function checkLocator(locator: unknown): Pick<ReadRequest, 'path' | 'headings' | 'lines'> {

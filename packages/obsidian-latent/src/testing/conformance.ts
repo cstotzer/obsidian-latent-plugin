@@ -2,10 +2,23 @@
 // against any backend in any test runner. Ranking, scores across calls, snippet text, the exact link
 // text and timing are each backend's own and are not checked. No timer, no I/O, and it never logs.
 
-import type { Filter, Hit, IndexChange, LatentV1, Locator, RelatedTarget, SearchLevel, SearchMode, SearchResponse } from '../v1';
+import type {
+  Filter,
+  Hit,
+  IndexChange,
+  LatentV1,
+  LinkHit,
+  LinksResponse,
+  Locator,
+  RelatedTarget,
+  SearchLevel,
+  SearchMode,
+  SearchResponse,
+} from '../v1';
 import { checksFor, show, type Checks } from './checks';
 import {
   conformanceFixture,
+  DIAGRAM,
   GERMAN,
   LAKEHOUSE,
   PIPELINE,
@@ -38,7 +51,7 @@ export interface ConformanceBackend {
 }
 
 /** Something a backend cannot do, so that the cases which need it are skipped. */
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links';
 
 /** How `runConformance` reaches the test runner. */
 export interface ConformanceOptions {
@@ -50,7 +63,7 @@ export interface ConformanceOptions {
   readonly unsupported?: readonly ConformanceGap[];
 }
 
-const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'];
+const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links'];
 const MEMBERS = ['supports', 'status', 'search', 'related', 'readSection', 'onStatusChange', 'onIndexChange'] as const;
 const STATUS_KEYS = ['state', 'progress', 'counts', 'updatedAt', 'error', 'semantic'];
 const RESPONSE_KEYS = ['results', 'partial', 'mode'];
@@ -59,6 +72,12 @@ const LOCATOR_KEYS = ['path', 'headings', 'headingOrdinals', 'lines'];
 const SECTION_KEYS = ['locator', 'link', 'text', 'stale', 'truncated'];
 const SETTLE_KEYS = ['settled', 'pending'];
 const SCOPE_KEYS = ['name', 'usable'];
+const LINKS_KEYS = ['outgoing', 'backlinks', 'totals', 'unresolved', 'partial', 'mode'];
+const LINK_HIT_KEYS = ['path', 'title', 'link', 'mentions', 'degree', 'hub', 'score'];
+const LINK_TOTALS_KEYS = ['outgoing', 'backlinks', 'unresolved'];
+const UNRESOLVED_KEYS = ['text', 'mentions'];
+/** A note with this many neighbours is a hub. */
+const HUB_DEGREE = 30;
 const MODES: readonly string[] = ['hybrid', 'semantic', 'keyword'];
 const LEVELS: readonly SearchLevel[] = ['section', 'note'];
 
@@ -121,7 +140,8 @@ const surface: Group = {
     check.ok('apiVersion', /^1\.\d+\.\d+$/.test(v1.apiVersion), `${show(v1.apiVersion)} is not a 1.x.y version`);
     for (const member of MEMBERS) check.ok('members', typeof v1[member] === 'function', `${member} is no function`);
     for (const feature of FEATURES) {
-      const optional = feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle' || feature === 'scopes';
+      const optional =
+        feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle' || feature === 'scopes' || feature === 'links';
       if (optional && !has(feature)) continue;
       check.equal(`supports '${feature}'`, v1.supports(feature), true);
     }
@@ -490,6 +510,157 @@ const scopes: Group = {
   },
 };
 
+/** The shape, the limits and the order of one links answer; `asked` is what the call was given. */
+function checkLinksAnswer(
+  { check, fixture }: Context,
+  name: string,
+  answer: LinksResponse,
+  asked: { readonly limit: number; readonly query: boolean },
+): void {
+  check.plain(`answer of ${name}`, answer);
+  check.keysOnly(`envelope of ${name}`, answer, LINKS_KEYS);
+  check.keysOnly(`totals of ${name}`, answer.totals, LINK_TOTALS_KEYS);
+  check.ok(`envelope of ${name}`, typeof answer.partial === 'boolean', `partial is ${show(answer.partial)}`);
+  if (asked.query) check.ok(`mode of ${name}`, answer.mode === 'hybrid' || answer.mode === 'keyword', `mode is ${show(answer.mode)}`);
+  else check.ok(`mode of ${name}`, !('mode' in answer), `mode is ${show(answer.mode)} without a query`);
+  for (const [way, hits] of [['outgoing', answer.outgoing], ['backlinks', answer.backlinks]] as const) {
+    const label = `${way} of ${name}`;
+    check.ok(label, hits.length <= asked.limit, `${hits.length} hits for a limit of ${asked.limit}`);
+    let hubSeen = false;
+    let before: LinkHit | null = null;
+    for (const hit of hits) {
+      check.keysOnly(label, hit, LINK_HIT_KEYS);
+      for (const key of ['path', 'title', 'link'] as const) check.ok(label, typeof hit[key] === 'string' && hit[key] !== '', `${key} is ${show(hit[key])}`);
+      check.ok(label, !/\.md|\[\[|\]\]|\|/i.test(hit.link), `${show(hit.link)} holds '.md', brackets or '|'`);
+      check.ok(label, hit.path.toLowerCase().endsWith('.md'), `${show(hit.path)} is no Markdown note`);
+      check.ok(label, !isExcludedPath(fixture, hit.path), `names the excluded note ${show(hit.path)}`);
+      check.ok(label, Number.isInteger(hit.mentions) && hit.mentions >= 1, `mentions is ${show(hit.mentions)}`);
+      check.ok(label, Number.isInteger(hit.degree) && hit.degree >= 0, `degree is ${show(hit.degree)}`);
+      check.equal(`hub of ${label}`, hit.hub, hit.degree >= HUB_DEGREE);
+      if (hit.score !== undefined) {
+        check.ok(label, asked.query && hit.score > 0 && hit.score <= 1, `score ${show(hit.score)} (query ${asked.query})`);
+      }
+      check.ok(label, !hubSeen || hit.hub, `a hub comes before ${show(hit.path)}`);
+      hubSeen ||= hit.hub;
+      if (!asked.query && before && before.hub === hit.hub) {
+        check.ok(label, before.mentions >= hit.mentions, `${show(before.path)} (${before.mentions}) before ${show(hit.path)} (${hit.mentions})`);
+      }
+      before = hit;
+    }
+    check.ok(label, answer.totals[way] >= hits.length, `total ${answer.totals[way]} below ${hits.length} hits`);
+  }
+  check.ok(`unresolved of ${name}`, answer.unresolved.length <= asked.limit, `${answer.unresolved.length} texts for a limit of ${asked.limit}`);
+  check.ok(`unresolved of ${name}`, answer.totals.unresolved >= answer.unresolved.length, 'the total is below the list');
+  for (const text of answer.unresolved) check.keysOnly(`unresolved of ${name}`, text, UNRESOLVED_KEYS);
+}
+
+const linkGraph: Group = {
+  name: 'link-graph',
+  needs: ['links'],
+  async run(context) {
+    const { v1, check, has } = context;
+    if (!has('links')) return;
+    const pairs = (hits: readonly LinkHit[]): (string | number)[][] => hits.map((hit) => [hit.path, hit.mentions]);
+
+    const all = await v1.links(LAKEHOUSE);
+    checkLinksAnswer(context, 'the lakehouse note', all, { limit: 20, query: false });
+    // The excluded note, the attachment and the note itself are no neighbours; the notes that link the note are.
+    check.equal('outgoing neighbours of the lakehouse note', pairs(all.outgoing), [[PIPELINE, 2], [PLAIN, 1]]);
+    check.equal('outgoing total of the lakehouse note', all.totals.outgoing, 2);
+    check.equal('backlinks of the lakehouse note', all.backlinks.map((hit) => hit.path).sort(), [GERMAN, PIPELINE, PLAN].sort());
+    check.equal('backlink total of the lakehouse note', all.totals.backlinks, 3);
+    check.equal('the pipeline note links the lakehouse note once', all.backlinks.find((hit) => hit.path === PIPELINE)?.mentions, 1);
+    check.equal(
+      'unresolved link texts',
+      all.unresolved,
+      [{ text: 'Missing page', mentions: 2 }, { text: 'Other gap', mentions: 1 }],
+    );
+    check.equal('unresolved total', all.totals.unresolved, 2);
+    check.ok('an attachment', !JSON.stringify(all).includes(DIAGRAM) && !JSON.stringify(all).includes('diagram'), 'the attachment is named');
+    check.ok('the note itself', [...all.outgoing, ...all.backlinks].every((hit) => hit.path !== LAKEHOUSE), 'it is its own neighbour');
+    check.ok('an excluded note', !JSON.stringify(all).includes('Secret'), 'the excluded note is named');
+
+    // A note linked both ways is one hit in each direction, and its degree counts distinct in-scope notes.
+    const pipeline = await v1.links(PIPELINE);
+    check.equal('the lakehouse note as a neighbour of the pipeline note', pairs(pipeline.outgoing), [[LAKEHOUSE, 1]]);
+    check.equal('degree of the lakehouse note', pipeline.outgoing[0]?.degree, 4);
+    check.equal('backlinks of the pipeline note', pairs(pipeline.backlinks), [[LAKEHOUSE, 2], [PLAN, 1]]);
+
+    // Directions and limits.
+    const into = await v1.links(LAKEHOUSE, { direction: 'in', limit: 1 });
+    checkLinksAnswer(context, 'a limit of 1 and direction in', into, { limit: 1, query: false });
+    check.equal('direction in: no outgoing', [into.outgoing, into.totals.outgoing, into.unresolved, into.totals.unresolved], [[], 0, [], 0]);
+    check.equal('direction in: one backlink', into.backlinks.length, 1);
+    check.equal('direction in: all backlinks counted', into.totals.backlinks, 3);
+    const out = await v1.links(LAKEHOUSE, { direction: 'out', limit: 1 });
+    checkLinksAnswer(context, 'a limit of 1 and direction out', out, { limit: 1, query: false });
+    check.equal('direction out: no backlinks', [out.backlinks, out.totals.backlinks], [[], 0]);
+    check.equal('direction out: the most mentioned', pairs(out.outgoing), [[PIPELINE, 2]]);
+    check.equal('direction out: all counted', [out.totals.outgoing, out.totals.unresolved, out.unresolved.length], [2, 2, 1]);
+
+    // A query only orders.
+    for (const query of ['pipeline', 'warehouse platform', 'quokka']) {
+      const asked = await v1.links(LAKEHOUSE, { query });
+      checkLinksAnswer(context, `the query '${query}'`, asked, { limit: 20, query: true });
+      for (const way of ['outgoing', 'backlinks'] as const) {
+        check.equal(
+          `${way} neighbours with the query '${query}'`,
+          asked[way].map((hit) => hit.path).sort(),
+          all[way].map((hit) => hit.path).sort(),
+        );
+        check.equal(`${way} degrees with the query '${query}'`, asked[way].map((hit) => [hit.path, hit.degree]).sort(), all[way].map((hit) => [hit.path, hit.degree]).sort());
+      }
+      check.equal(`totals with the query '${query}'`, asked.totals, all.totals);
+      check.equal(`unresolved with the query '${query}'`, asked.unresolved, all.unresolved);
+    }
+
+    // `where` and a search scope narrow the neighbours and their totals, not the link texts.
+    const narrowed = await v1.links(LAKEHOUSE, { where: { folder: 'Projects' } });
+    checkLinksAnswer(context, 'a folder filter', narrowed, { limit: 20, query: false });
+    check.equal('a folder filter: backlinks', pairs(narrowed.backlinks), [[PLAN, 1]]);
+    check.equal('a folder filter: totals', [narrowed.totals.outgoing, narrowed.totals.backlinks, narrowed.totals.unresolved], [0, 1, 2]);
+    const owned = await v1.links(LAKEHOUSE, { direction: 'in', where: { property: 'owner', op: 'eq', value: 'team-b' } });
+    check.equal('a property filter: backlinks', pairs(owned.backlinks), [[PLAN, 1]]);
+    if (has('scopes')) {
+      const scoped = await v1.links(LAKEHOUSE, { scope: SCOPE_PROJECTS });
+      check.equal('a scope: backlinks', pairs(scoped.backlinks), [[PLAN, 1]]);
+      check.equal('a scope: totals', [scoped.totals.outgoing, scoped.totals.backlinks], [0, 1]);
+      const none = await v1.links(LAKEHOUSE, { scope: SCOPE_PRIVATE });
+      check.equal('a scope over the excluded folder', [none.outgoing, none.backlinks, none.totals.outgoing, none.totals.backlinks], [[], [], 0, 0]);
+      await check.rejects('an unusable scope', () => v1.links(LAKEHOUSE, { scope: SCOPE_DONE }), 'invalid-argument', ['status', 'done']);
+      await check.rejects('an unknown scope', () => v1.links(LAKEHOUSE, { scope: 'Quokka scope' }), 'invalid-argument', ['Quokka']);
+    }
+
+    // The source: excluded, missing, no note.
+    await check.rejects('an excluded source', () => v1.links(SECRET), 'excluded', [SECRET, 'Secret']);
+    await check.rejects('a missing note', () => v1.links('Notes/Nowhere.md'), 'not-found', ['Nowhere']);
+    await check.rejects('an attachment as the source', () => v1.links(DIAGRAM), 'not-found', ['diagram']);
+
+    // Invalid arguments never repeat what was sent.
+    const invalid = (name: string, call: () => Promise<unknown>, inputs: readonly string[]): Promise<void> =>
+      check.rejects(name, call, 'invalid-argument', inputs);
+    await invalid('an empty path', () => v1.links(''), []);
+    await invalid('an unknown direction', () => v1.links(LAKEHOUSE, { direction: 'sideways' as 'out' }), ['sideways']);
+    await invalid('limit 0', () => v1.links(LAKEHOUSE, { limit: 0 }), [LAKEHOUSE]);
+    await invalid('limit 101', () => v1.links(LAKEHOUSE, { limit: 101 }), [LAKEHOUSE]);
+    await invalid('limit 1.5', () => v1.links(LAKEHOUSE, { limit: 1.5 }), [LAKEHOUSE]);
+    await invalid('an empty query', () => v1.links(LAKEHOUSE, { query: '  ' }), [LAKEHOUSE]);
+    const long = 'q'.repeat(1001);
+    await invalid('a query of 1,001 characters', () => v1.links(LAKEHOUSE, { query: long }), [long.slice(0, 20)]);
+    await invalid('a property that is not returnable', () => v1.links(LAKEHOUSE, { where: { property: 'status', op: 'exists' } }), ['status']);
+    const stopped = new AbortController();
+    stopped.abort();
+    await check.rejects('an aborted signal', () => v1.links(LAKEHOUSE, { signal: stopped.signal }), 'aborted', [LAKEHOUSE]);
+
+    // A changed answer changes nothing of the next.
+    const first = await v1.links(LAKEHOUSE);
+    (first.outgoing as LinkHit[]).length = 0;
+    (first.totals as { outgoing: number }).outgoing = 99;
+    (first.unresolved[0] as { text: string }).text = 'changed';
+    check.equal('a changed answer', await v1.links(LAKEHOUSE), all);
+  },
+};
+
 const events: Group = {
   name: 'events',
   needs: ['events', 'set-note'],
@@ -532,6 +703,7 @@ const unload: Group = {
     if (has('read-section')) await refused('readSection', () => v1.readSection({ path: GERMAN }));
     if (has('settle')) await refused('settle', () => v1.settle([GERMAN]));
     if (has('scopes')) await refused('scopes', () => v1.scopes());
+    if (has('links')) await refused('links', () => v1.links(GERMAN));
     check.equal('status', v1.status().state, 'starting');
     // A change after the unload, when the backend can still make one.
     await control?.setNote?.(PLAIN, 'Changed after the unload.\n');
@@ -539,7 +711,7 @@ const unload: Group = {
   },
 };
 
-const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, scopes, events, unload];
+const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, scopes, linkGraph, events, unload];
 
 function contextFor(
   group: string,
@@ -557,6 +729,7 @@ function contextFor(
     'read-section': () => (v1.supports('read-section') ? null : "supports('read-section')"),
     settle: () => (v1.supports('settle') ? null : "supports('settle')"),
     scopes: () => (v1.supports('scopes') ? null : "supports('scopes')"),
+    links: () => (v1.supports('links') ? null : "supports('links')"),
   };
   return {
     v1,

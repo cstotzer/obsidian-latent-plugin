@@ -17,13 +17,14 @@ function apiSetup({
   readSection = async () => ({ locator: { path: 'a.md' }, text: '', stale: false }),
   settle = async () => ({ settled: true, pending: [], notes: 0, timedOut: false }),
   scopes = () => [],
+  links = async () => ({ outgoing: [], backlinks: [], totals: { outgoing: 0, backlinks: 0, unresolved: 0 }, unresolved: [], partial: false }),
   state = 'ready',
   progress,
   stats = { notes: 0, sections: 0 },
   started = true,
   linkText = (path, headings) => [path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''), ...(headings ?? [])].join('#'),
 } = {}) {
-  const calls = { search: [], related: [], readSection: [], settle: [], scopes: [] };
+  const calls = { search: [], related: [], readSection: [], settle: [], scopes: [], links: [] };
   const record = (name, work) => (...args) => {
     calls[name].push(args);
     return work(...args);
@@ -44,6 +45,7 @@ function apiSetup({
     sections: { readSection: record('readSection', readSection) },
     settle: { settle: record('settle', settle) },
     scopes: { list: record('scopes', scopes) },
+    links: { links: record('links', links) },
     vaultIndex: {
       status: () => ({ state: core.state, ...(core.progress ? { progress: core.progress } : {}), counts: { notes: 0, sections: 0 } }),
       subscribe: (listener) => add(statusListeners, listener),

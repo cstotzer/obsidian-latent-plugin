@@ -120,18 +120,26 @@ export function checkWhere(filter: unknown, isReturnable: (name: string) => bool
   return [...kinds].sort();
 }
 
+/** `limit`, `where` and `scope`, as every ranked request and a links call take them. */
+function checkNarrowed(
+  { limit, where, scope }: { limit: number; where?: Filter; scope?: unknown },
+  rules: RequestRules,
+): { limit: number; where: Filter | undefined; scoped: boolean; filterKinds: string[] } {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) refuse();
+  const filterKinds = where === undefined ? [] : checkWhere(where, rules.isReturnable);
+  if (scope === undefined) return { limit, where, scoped: false, filterKinds };
+  // The scope's filter was checked on its own, against the same limits; `all` above two checked filters is not checked again.
+  const scopeFilter = rules.scopeFilter(scope);
+  return { limit, where: where === undefined ? scopeFilter : { all: [scopeFilter, where] }, scoped: true, filterKinds };
+}
+
 /** `limit`, `level`, `where` and `scope`, as every ranked request takes them. */
 function checkRanked(
   { limit = DEFAULT_LIMIT, level, where, scope }: { limit?: number; level: SearchLevel; where?: Filter; scope?: unknown },
   rules: RequestRules,
 ): { limit: number; level: SearchLevel; where: Filter | undefined; scoped: boolean; filterKinds: string[] } {
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) refuse();
   if (!LEVELS.includes(level)) refuse();
-  const filterKinds = where === undefined ? [] : checkWhere(where, rules.isReturnable);
-  if (scope === undefined) return { limit, level, where, scoped: false, filterKinds };
-  // The scope's filter was checked on its own, against the same limits; `all` above two checked filters is not checked again.
-  const scopeFilter = rules.scopeFilter(scope);
-  return { limit, level, where: where === undefined ? scopeFilter : { all: [scopeFilter, where] }, scoped: true, filterKinds };
+  return { ...checkNarrowed({ limit, where, scope }, rules), level };
 }
 
 export function validateRequest(query: unknown, options: unknown, rules: RequestRules): SearchRequest {
@@ -174,6 +182,54 @@ export interface RelatedRequest {
   readonly scoped: boolean;
   readonly signal: AbortSignal | undefined;
   readonly filterKinds: string[];
+}
+
+export type LinkDirection = 'out' | 'in' | 'both';
+
+export interface LinksOptions {
+  /** Only orders the neighbours; never adds or drops one. */
+  readonly query?: string;
+  /** Default `both`. */
+  readonly direction?: LinkDirection;
+  /** Per direction; 1 to 100, default 20. */
+  readonly limit?: number;
+  readonly where?: Filter;
+  /** The name of a search scope: its filter and `where` must both match. */
+  readonly scope?: string;
+  readonly signal?: AbortSignal;
+}
+
+export interface LinksRequest {
+  readonly path: string;
+  /** Trimmed; null without one. */
+  readonly query: string | null;
+  readonly direction: LinkDirection;
+  readonly limit: number;
+  /** The scope's filter AND the caller's `where`. */
+  readonly where: Filter | undefined;
+  /** Whether a scope applied, for the log. */
+  readonly scoped: boolean;
+  readonly signal: AbortSignal | undefined;
+  /** The kinds the caller's filter uses, for the log; no values. */
+  readonly filterKinds: string[];
+}
+
+export const LINK_DIRECTIONS: readonly LinkDirection[] = ['out', 'in', 'both'];
+export const DEFAULT_LINKS_LIMIT = 20;
+
+/** Link-graph design Q5, Q7: what a links call takes; the messages hold no path, query, scope name or filter value. */
+export function validateLinks(path: unknown, options: unknown, rules: RequestRules): LinksRequest {
+  if (!isText(path) || path === '') refuse();
+  if (options !== undefined && !isObject(options)) refuse();
+  const { query, direction = 'both', limit = DEFAULT_LINKS_LIMIT, where, scope, signal } = (options ?? {}) as LinksOptions;
+  if (!LINK_DIRECTIONS.includes(direction)) refuse();
+  let trimmed: string | null = null;
+  if (query !== undefined) {
+    if (!isText(query) || query.trim() === '') refuse();
+    trimmed = query.trim();
+    if (trimmed.length > MAX_QUERY_LENGTH) refuse(QUERY_TOO_LONG_MESSAGE);
+  }
+  return { path, query: trimmed, direction, ...checkNarrowed({ limit, where, scope }, rules), signal };
 }
 
 export interface ReadSectionOptions {

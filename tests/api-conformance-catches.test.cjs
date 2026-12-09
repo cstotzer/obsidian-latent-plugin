@@ -6,6 +6,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const { createFakeLatent, runConformance } = loadSource('../packages/obsidian-latent/src/testing/index.ts');
 const { createLatentError, isLatentError } = loadSource('../packages/obsidian-latent/src/errors.ts');
+const { fakeLinksOf } = require('./helpers/fake-links.cjs');
 
 const SECRET = 'Private/Secret.md';
 
@@ -18,6 +19,7 @@ const backend =
       excluded: fixture.excluded,
       returnableProperties: fixture.returnableProperties,
       scopes: fixture.scopes,
+      links: fakeLinksOf(fixture),
     });
     return { v1: { ...made.v1, ...wrap(made.v1) }, ...(control ? { control: made.control } : {}) };
   };
@@ -280,4 +282,93 @@ test('a backend without scopes that lists it is skipped with the reason', async 
 test('a backend without scopes that does not list it fails and says what to list', async () => {
   const { failures } = await collect(backend(noScopes));
   assert.match(failures.scopes, /^scopes \/ needs: .*scopes.*; list 'scopes' in unsupported$/);
+});
+
+// --- link graph (link-graph design Q8) ------------------------------------------------------------------
+
+const LAKE = 'Notes/Lakehouse.md';
+
+test('a backlink total that counts the excluded note fails link-graph and says which total', () =>
+  failsOnly(
+    (v1) => ({
+      async links(path, options) {
+        const answer = await v1.links(path, options);
+        return path === LAKE && !options?.where && !options?.scope && !options?.limit
+          ? { ...answer, totals: { ...answer.totals, backlinks: answer.totals.backlinks + 1 } }
+          : answer;
+      },
+    }),
+    'link-graph',
+    /^link-graph \/ backlink total[^:]*: expected 3, got 4/,
+  ));
+
+test('an excluded neighbour in a backlink fails link-graph and names the path', () =>
+  failsOnly(
+    (v1) => ({
+      async links(path, options) {
+        const answer = await v1.links(path, options);
+        if (path !== LAKE) return answer;
+        const leak = { path: SECRET, title: 'Secret', link: 'Private/Secret', mentions: 1, degree: 1, hub: false };
+        return { ...answer, backlinks: [...answer.backlinks, leak] };
+      },
+    }),
+    'link-graph',
+    /^link-graph \/ [^:]*: .*Private\/Secret\.md/,
+  ));
+
+test('an extra key on a link hit fails link-graph', () =>
+  failsOnly(
+    (v1) => ({
+      async links(path, options) {
+        const answer = await v1.links(path, options);
+        return { ...answer, outgoing: answer.outgoing.map((hit) => ({ ...hit, chunkId: 7 })) };
+      },
+    }),
+    'link-graph',
+    /^link-graph \/ [^:]*: .*chunkId/,
+  ));
+
+test('a query that drops a neighbour fails link-graph', () =>
+  failsOnly(
+    (v1) => ({
+      async links(path, options) {
+        const answer = await v1.links(path, options);
+        return options?.query ? { ...answer, outgoing: answer.outgoing.slice(0, 1) } : answer;
+      },
+    }),
+    'link-graph',
+    /^link-graph \/ [^:]*query[^:]*: /,
+  ));
+
+test('a hub that comes before a note that is no hub fails link-graph', () =>
+  failsOnly(
+    (v1) => ({
+      async links(path, options) {
+        const answer = await v1.links(path, options);
+        if (path !== LAKE || options?.limit || options?.where) return answer;
+        const [first, second] = answer.outgoing;
+        return { ...answer, outgoing: [{ ...first, hub: true, degree: 30 }, second] };
+      },
+    }),
+    'link-graph',
+    /^link-graph \/ [^:]*: /,
+  ));
+
+const noLinks = (v1) => ({
+  supports: (feature) => feature !== 'links' && v1.supports(feature),
+  links: async () => {
+    throw createLatentError('internal');
+  },
+});
+
+test('a backend without links that lists it is skipped with the reason', async () => {
+  const { names, failures } = await collect(backend(noLinks), { unsupported: ['links'] });
+  assert.deepEqual(failures, {});
+  assert.ok(names.some((name) => /^skipped: x: link-graph \(.*links.*\)$/.test(name)));
+});
+
+test('a backend without links that does not list it fails and says what to list', async () => {
+  const { failures } = await collect(backend(noLinks));
+  assert.match(failures['link-graph'], /^link-graph \/ needs: .*links.*; list 'links' in unsupported$/);
+  assert.match(failures.surface, /^surface \/ needs: .*links.*; list 'links' in unsupported$/);
 });

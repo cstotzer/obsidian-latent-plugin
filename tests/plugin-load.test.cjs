@@ -705,6 +705,33 @@ test('related: offered only on a Markdown note; the services start with the layo
   }
 });
 
+test('links: the service starts with the layout, reads nothing of the link graph at load', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  const created = countWorkers();
+  try {
+    const reads = [];
+    const { app, plugin, ready } = await loadPlugin({});
+    // Defined after the load: the test's own app spreads what it is given.
+    Object.defineProperty(app.metadataCache, 'resolvedLinks', { get: () => { reads.push('resolvedLinks'); return {}; } });
+    Object.defineProperty(app.metadataCache, 'unresolvedLinks', { get: () => { reads.push('unresolvedLinks'); return {}; } });
+    const reason = (expected) => (error) => error.reason === expected;
+    await assert.rejects(plugin.linksService.links('a.md'), reason('starting'));
+    ready();
+    for (let i = 0; i < 20; i++) await settle();
+    // Started: this fake app cannot say what Obsidian excludes, so every note is out (ADR 0004), before the graph is read.
+    await assert.rejects(plugin.linksService.links('a.md'), (error) => error.code === 'excluded');
+    assert.deepEqual(reads, []);
+    assert.deepEqual(created, []);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.Worker;
+    delete globalThis.indexedDB;
+  }
+});
+
 test('the API: offered before the layout is ready, with the ready event; gone after unload; logged', async () => {
   const { plugin, app, adapter, ready, layoutReady, triggered } = await loadPlugin({});
   assert.deepEqual(plugin.api.versions, [1]);

@@ -33,8 +33,8 @@ test('a caller finds the fake with getAPI and whenReady, and searches it', async
   assert.equal(getAPI(app, 1), v1);
   assert.equal(await whenReady(app, 1), v1);
   assert.equal(v1.apiVersion, '1.0.0');
-  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'].every((feature) => v1.supports(feature)));
-  assert.ok(!v1.supports('links'));
+  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links'].every((feature) => v1.supports(feature)));
+  assert.ok(!v1.supports('outline'));
 
   const response = await v1.search('lakehouse advantages');
   assertPlain(response);
@@ -382,4 +382,157 @@ test('scopes: failNext fails it once, and unload rejects it', async () => {
   assert.equal((await v1.scopes()).length, 1);
   control.unload();
   await rejects(v1.scopes(), 'not-ready', 'unloaded');
+});
+
+// --- links (public-api spec, "The fake answers links"; link-graph design Q8) -------------------------
+
+const A = 'Notes/A.md';
+const B = 'Notes/B.md';
+const C = 'Notes/C.md';
+const HUBBED = 'Notes/Index.md';
+const linkNotes = () => ({ [A]: '# A\n\nAbout apples.', [B]: '# B\n\nAbout pears and apples.', [C]: '# C\n\nAbout nothing.', [SECRET]: '# Secret\n\nzebra' });
+const withLinks = (links, over) => createFakeLatent({ notes: linkNotes(), excluded: ['Private/'], returnableProperties: ['Owner'], links, ...over });
+const hitsOf = (hits) => hits.map((hit) => [hit.path, hit.mentions]);
+
+test('a caller tests its link walking against the fake', async () => {
+  const { v1, control } = withLinks({ [A]: { out: { [B]: 2 }, unresolved: { Gap: 1 } } });
+  const out = await v1.links(A);
+  assertPlain(out);
+  assert.deepEqual(out, {
+    outgoing: [{ path: B, title: 'B', link: 'Notes/B', mentions: 2, degree: 1, hub: false }],
+    backlinks: [],
+    totals: { outgoing: 1, backlinks: 0, unresolved: 1 },
+    unresolved: [{ text: 'Gap', mentions: 1 }],
+    partial: false,
+  });
+  const back = await v1.links(B, { direction: 'in' });
+  assert.deepEqual(hitsOf(back.backlinks), [[A, 2]]);
+  assert.equal(back.totals.backlinks, 1);
+  assert.deepEqual(back.outgoing, []);
+  assert.equal(back.totals.outgoing, 0);
+  control.setLinks({});
+  const none = await v1.links(A);
+  assert.deepEqual([none.outgoing, none.backlinks, none.unresolved], [[], [], []]);
+});
+
+test('links: notes only, a self-link left out, an attachment or a missing note is no neighbour', async () => {
+  const { v1 } = withLinks({ [A]: { out: { [A]: 3, [B]: 1, 'Notes/diagram.png': 1, 'Notes/Gone.md': 1 } } });
+  assert.deepEqual(hitsOf((await v1.links(A)).outgoing), [[B, 1]]);
+  assert.equal((await v1.links(A)).totals.outgoing, 1);
+});
+
+test('links: a note linked both ways is one hit in each direction', async () => {
+  const { v1 } = withLinks({ [A]: { out: { [B]: 1 } }, [B]: { out: { [A]: 4 } } });
+  const answer = await v1.links(A);
+  assert.deepEqual([hitsOf(answer.outgoing), hitsOf(answer.backlinks)], [[[B, 1]], [[B, 4]]]);
+  assert.equal(answer.outgoing[0].degree, 1);
+});
+
+test('links: order by mentions then path, a limit per direction, totals of all', async () => {
+  const { v1 } = withLinks({ [A]: { out: { [B]: 2, [C]: 2, [SECRET]: 9 }, unresolved: { Zed: 1, Alpha: 1, Big: 3 } } });
+  const answer = await v1.links(A);
+  assert.deepEqual(hitsOf(answer.outgoing), [[B, 2], [C, 2]]);
+  assert.deepEqual(answer.unresolved.map((link) => link.text), ['Big', 'Alpha', 'Zed']);
+  const cut = await v1.links(A, { limit: 1 });
+  assert.deepEqual(hitsOf(cut.outgoing), [[B, 2]]);
+  assert.equal(cut.totals.outgoing, 2);
+  assert.deepEqual(cut.unresolved.map((link) => link.text), ['Big']);
+  assert.equal(cut.totals.unresolved, 3);
+  assert.deepEqual((await v1.links(A, { direction: 'in' })).unresolved, []);
+});
+
+test('links: an excluded note is in no hit, no total and no degree; an excluded or missing source is refused', async () => {
+  const { v1 } = withLinks({ [A]: { out: { [SECRET]: 1, [B]: 1 } }, [SECRET]: { out: { [A]: 1, [B]: 1 } }, [C]: { out: { [B]: 1 } } });
+  const answer = await v1.links(A);
+  assert.deepEqual(hitsOf(answer.outgoing), [[B, 1]]);
+  assert.deepEqual(answer.backlinks, []);
+  assert.deepEqual(answer.totals, { outgoing: 1, backlinks: 0, unresolved: 0 });
+  assert.equal(answer.outgoing[0].degree, 2, 'A and C, not the excluded note');
+  assert.doesNotMatch(JSON.stringify(answer), /Secret/);
+  await rejects(v1.links(SECRET), 'excluded');
+  await rejects(v1.links('Private/New.md'), 'excluded');
+  await rejects(v1.links('Notes/Nowhere.md'), 'not-found');
+  await rejects(v1.links('Notes/diagram.png'), 'not-found');
+  await rejects(v1.links('Private/picture.png'), 'not-found');
+});
+
+test('links: a hub has 30 or more neighbours and comes last', async () => {
+  const sources = Array.from({ length: 29 }, (_, i) => `Many/${String(i).padStart(2, '0')}.md`);
+  const manyNotes = Object.fromEntries(sources.map((path) => [path, `# ${path}`]));
+  const links = { [A]: { out: { [HUBBED]: 9, [B]: 1 } }, ...Object.fromEntries(sources.map((path) => [path, { out: { [HUBBED]: 1 } }])) };
+  const run = createFakeLatent({ notes: { ...linkNotes(), [HUBBED]: '# Index', ...manyNotes }, links });
+  // Index: A and 29 more notes link it: 30 neighbours.
+  const answer = await run.v1.links(A, { direction: 'out' });
+  assert.deepEqual(answer.outgoing.map((hit) => [hit.path, hit.degree, hit.hub]), [[B, 1, false], [HUBBED, 30, true]]);
+  // One less is no hub, and then the order is by mentions.
+  run.control.setNote(sources[0], null);
+  const fewer = await run.v1.links(A, { direction: 'out' });
+  assert.deepEqual(fewer.outgoing.map((hit) => [hit.path, hit.degree, hit.hub]), [[HUBBED, 29, false], [B, 1, false]]);
+});
+
+test('links: a query orders by its words, never drops a neighbour, and says what ran', async () => {
+  const { v1 } = withLinks({ [A]: { out: { [B]: 1, [C]: 5 } } });
+  const plain = await v1.links(A);
+  assert.deepEqual(plain.outgoing.map((hit) => hit.path), [C, B]);
+  assert.equal('mode' in plain, false);
+  assert.ok(plain.outgoing.every((hit) => !('score' in hit)));
+  const asked = await v1.links(A, { query: 'pears' });
+  assert.deepEqual(asked.outgoing.map((hit) => hit.path), [B, C]);
+  assert.equal(asked.mode, 'hybrid');
+  assert.ok(asked.outgoing[0].score > 0 && asked.outgoing[0].score <= 1);
+  assert.equal('score' in asked.outgoing[1], false);
+  assert.deepEqual(asked.totals, plain.totals);
+  const keyword = await withLinks({ [A]: { out: { [B]: 1 } } }, { semantic: false }).v1.links(A, { query: 'pears' });
+  assert.equal(keyword.mode, 'keyword');
+});
+
+test('links: where and scope narrow the neighbours and their totals, not the unresolved texts', async () => {
+  const { v1 } = withLinks(
+    { [A]: { out: { [B]: 1, 'Wiki/W.md': 1 }, unresolved: { Gap: 1 } } },
+    { notes: { ...linkNotes(), 'Wiki/W.md': '# W' }, scopes: [{ name: 'Wiki', where: { folder: 'Wiki' } }] },
+  );
+  const narrowed = await v1.links(A, { where: { folder: 'Wiki' } });
+  assert.deepEqual(hitsOf(narrowed.outgoing), [['Wiki/W.md', 1]]);
+  assert.equal(narrowed.totals.outgoing, 1);
+  assert.equal(narrowed.unresolved.length, 1);
+  assert.deepEqual(hitsOf((await v1.links(A, { scope: 'wiki' })).outgoing), [['Wiki/W.md', 1]]);
+  await rejects(v1.links(A, { scope: 'nowhere' }), 'invalid-argument');
+  await rejects(v1.links(A, { where: { property: 'salary', op: 'exists' } }), 'invalid-argument');
+});
+
+test('links: invalid arguments, a pre-aborted signal, failNext and unload', async () => {
+  const { v1, control } = withLinks({});
+  for (const [path, options] of [['', undefined], [A, { direction: 'x' }], [A, { limit: 0 }], [A, { limit: 101 }], [A, { query: '  ' }], [A, 'out']]) {
+    await rejects(v1.links(path, options), 'invalid-argument');
+  }
+  const aborted = new AbortController();
+  aborted.abort();
+  await rejects(v1.links(A, { signal: aborted.signal }), 'aborted');
+  control.failNext('internal');
+  await rejects(v1.links(A), 'internal');
+  assert.ok(await v1.links(A));
+  control.unload();
+  await rejects(v1.links(A), 'not-ready', 'unloaded');
+});
+
+test('links: partial follows the status; a removed note drops out; a given map is not kept by reference', async () => {
+  const given = { [A]: { out: { [B]: 1 } } };
+  const { v1, control } = withLinks(given);
+  given[A].out[C] = 1;
+  assert.equal((await v1.links(A)).outgoing.length, 1);
+  control.setStatus({ state: 'indexing' });
+  assert.equal((await v1.links(A)).partial, true);
+  control.setNote(B, null);
+  assert.deepEqual((await v1.links(A)).outgoing, []);
+  const answer = await v1.links(A);
+  answer.totals.outgoing = 5;
+  assert.equal((await v1.links(A)).totals.outgoing, 0);
+});
+
+test('links: control.setLinks replaces the links and does not keep the given map', async () => {
+  const { v1, control } = withLinks({ [A]: { out: { [B]: 1 } } });
+  const next = { [A]: { out: { [C]: 2 } } };
+  control.setLinks(next);
+  next[A].out[B] = 7;
+  assert.deepEqual(hitsOf((await v1.links(A)).outgoing), [[C, 2]]);
 });
