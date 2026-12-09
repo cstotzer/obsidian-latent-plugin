@@ -33,6 +33,8 @@ function recordingSetting() {
           /** Types text (no event) like a user before leaving the field. */
           type(value) { text.inputEl.value = value; },
           dispatch(type) { for (const handler of listeners[type] ?? []) handler(); },
+          focused: false,
+          focus() { text.inputEl.focused = true; },
         },
         setPlaceholder(value) { text.placeholder = value; return text; },
         setValue(value) { text.inputEl.value = value; return text; },
@@ -46,6 +48,8 @@ function recordingSetting() {
       const listeners = {};
       const classes = [];
       const area = {
+        placeholder: '',
+        setPlaceholder(value) { area.placeholder = value; return area; },
         classes,
         inputEl: {
           value: '',

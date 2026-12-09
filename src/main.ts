@@ -64,6 +64,7 @@ import type { CopyLogOutcome, IndexActions, OpenFolderOutcome, SettingsContext }
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
 import { embeddingGroup } from './ui/settings/embedding-group';
 import { indexScopeGroup } from './ui/settings/index-scope-group';
+import { searchScopesGroup } from './ui/settings/search-scopes-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
 import { vaultIndexGroup } from './ui/settings/vault-index-group';
 import { BuildNotice } from './ui/vault-index/build-notice';
@@ -86,7 +87,7 @@ const sections: SectionList<Values> = {
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
-const groups = [embeddingGroup, indexScopeGroup, vaultIndexGroup, diagnosticsGroup];
+const groups = [embeddingGroup, indexScopeGroup, vaultIndexGroup, searchScopesGroup, diagnosticsGroup];
 
 const LOG_FOLDER_NAME = 'logs';
 
@@ -250,6 +251,11 @@ export default class LatentPlugin extends Plugin {
         count: () => indexScope.count(),
         obsidianExcludedFilesAvailable: () => indexScope.obsidianExcludedFilesAvailable(),
         subscribe: (listener) => indexScope.subscribe(listener),
+      },
+      searchScopes: {
+        get: () => store.get('searchScopes').searchScopes,
+        issues: () => searchScopes.issues(),
+        save: (scopes) => searchScopes.save(scopes),
       },
       index: this.indexActions(vaultIndex, indexSync),
       pickFiles: (doc) => pickFiles(doc, timers),
