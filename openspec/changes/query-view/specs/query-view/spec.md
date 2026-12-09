@@ -18,11 +18,11 @@ Latent SHALL offer a search panel in the right sidebar, opened by a ribbon icon 
 - **THEN** it opens in the right drawer
 
 ### Requirement: The panel searches as the user types
-The panel SHALL search the text in its search box with `api.v1.search` 250 ms after the last keystroke, for at most 20 hits, at section level with the default mode. Only the newest query's answer SHALL be shown: a query typed while an earlier one runs SHALL stop the earlier call through its signal, and an answer that arrives for an older query SHALL be ignored. The search box SHALL accept at most 1,000 characters.
+The panel SHALL search the text in its search box with `api.v1.search` after a pause following the last keystroke, the same pause as the "Search notes" dialog's, for at most 20 hits, at section level with the default mode. Only the newest query's answer SHALL be shown: a query typed while an earlier one runs SHALL stop the earlier call through its signal, and an answer that arrives for an older query SHALL be ignored. The search box SHALL accept at most 1,000 characters.
 
 #### Scenario: A pause before searching
 - **WHEN** the user types `lakehouse` and stops
-- **THEN** one search for `lakehouse` runs 250 ms after the last keystroke, and none runs before
+- **THEN** one search for `lakehouse` runs once the pause after the last keystroke has passed, and none runs before
 
 #### Scenario: The newest query wins
 - **GIVEN** a search for `lake` is running
@@ -76,7 +76,7 @@ A chip SHALL count once its value is confirmed (Enter or leaving the field) and 
 - **THEN** the search runs at once with the tag filter
 
 ### Requirement: A refused filter is shown at its chip
-When a search is refused with the code `invalid-argument` while chips or a scope are set, the panel SHALL show no hits, SHALL mark the chip or the scope that the refusal concerns with a short reason (for a property: that it is not one of the returnable properties, or the value does not fit the operator), and SHALL keep the notes found by name. Finding the refused chip SHALL use only `api.v1`.
+When a search is refused with the code `invalid-argument` while chips or a scope are set, the panel SHALL show no hits, SHALL mark the chip or the scope that the refusal concerns with a short reason (for a property chip: not one of the returnable properties, or true or false compared with `lt`, `lte`, `gt` or `gte`), and SHALL keep the notes found by name. Finding the refused chip SHALL use only `api.v1`.
 
 #### Scenario: A property that is not returnable
 - **GIVEN** "Returnable properties" does not list `salary`, and the search box holds `budget`
@@ -105,7 +105,7 @@ When `api.v1.scopes()` lists at least one search scope, the panel SHALL show a s
 - **THEN** the panel shows no scope picker
 
 ### Requirement: Notes named like the query are shown above the hits
-For each query, the panel SHALL also ask `api.v1.findNote` for at most 3 notes and SHALL show them in a group "Notes named like this" above the search hits, each with its title and, when the alias matched, that alias. A click or Enter on one SHALL open the note at its top. The group SHALL be shown also while the index is starting or building, without the model, and when the search fails; it SHALL be hidden when no note matches. Only the newest query's answer SHALL be shown, as for the search.
+For each query, the panel SHALL ask `api.v1.findNote` for at most 3 notes, shown in a group "Notes named like this" above the search hits, each with its title and, when the alias matched, that alias; a click or Enter opens the note at its top. The group SHALL show also while the index starts or builds, without the model or when search fails, and hide when no note matches. Only the newest query's names SHALL be shown; chips and scope SHALL NOT change, hide or stop the name lookup.
 
 #### Scenario: A typo of a title
 - **GIVEN** a note `Lakehouse Architecture.md`
@@ -120,10 +120,15 @@ For each query, the panel SHALL also ask `api.v1.findNote` for at most 3 notes a
 #### Scenario: Search not ready
 - **GIVEN** the index is starting and search answers `not-ready`
 - **WHEN** the user types a note's title
-- **THEN** the note is shown under "Notes named like this" and the search hits show the not-ready text
+- **THEN** the note is shown under "Notes named like this", and in place of the search hits a text says the index is starting
+
+#### Scenario: A chip change keeps the names
+- **GIVEN** the search box holds `lakehouse` and the name lookup for it has not answered yet
+- **WHEN** the user confirms a tag chip `project`
+- **THEN** the search runs again with the tag filter, and the notes found by name for `lakehouse` still arrive and are shown, unchanged by the chip
 
 ### Requirement: Search hits show where they are
-Each search hit SHALL show the note's title, the heading path (headings joined by ` › `), the snippet as the API returns it, and a score bar whose length is the hit's score divided by the best hit's score of the same answer. The score SHALL NOT be shown as a number. An answer with no hits SHALL show "No matching notes.".
+Each search hit SHALL show the note's title, the heading path (the hit's headings in order, joined by a separator), the snippet as the API returns it, and a score bar whose length is the hit's score divided by the best hit's score of the same answer. The score SHALL NOT be shown as a number. An answer with no hits SHALL show a text that no note matches.
 
 #### Scenario: Hits with score bars
 - **GIVEN** a search answers three hits with the scores 0.8, 0.4 and 0.2
@@ -131,7 +136,7 @@ Each search hit SHALL show the note's title, the heading path (headings joined b
 
 #### Scenario: No hits
 - **WHEN** a search answers no hits
-- **THEN** the panel shows "No matching notes."
+- **THEN** the panel shows a text that no note matches
 
 ### Requirement: A hit opens at its section
 A click or Enter on a search hit SHALL open the note at the first line of the section, as the "Search notes" dialog does; Mod-click or Mod-Enter SHALL open it in a new tab.
@@ -145,23 +150,23 @@ A click or Enter on a search hit SHALL open the note at the first line of the se
 - **THEN** the note opens in a new tab at the section
 
 ### Requirement: A line flags keyword-only and partial answers
-A line above the hits SHALL say "Keyword search only." when the answer's mode is `keyword`, and "Partial: some notes are not indexed yet." when the answer is partial; otherwise it SHALL be hidden.
+A line above the hits SHALL say that only keyword search is available when the answer's mode is `keyword`, and that some notes are not indexed yet when the answer is partial; otherwise it SHALL be hidden.
 
 #### Scenario: Keyword only
 - **GIVEN** the embedding model is not on this device
 - **WHEN** a search answers with mode `keyword`
-- **THEN** the line "Keyword search only." is shown above the hits
+- **THEN** a line above the hits says that only keyword search is available
 
 ### Requirement: The status line shows what the index is doing
-The panel SHALL show a status line at its bottom from `api.v1.status()`: "Starting…" for `starting` and for any state it does not know, "Indexing: done of total notes" for `indexing` (or "Indexing…" without progress), "Ready: N notes, M sections" for `ready`, and "Index error. The log has the details." for `error`. When search by meaning is not available (`semantic` false) after the start, the line SHALL add "Keyword search only.".
+The panel SHALL show a status line at its bottom from `api.v1.status()`, saying: for `starting` and any unknown state, that the index is starting; for `indexing`, that it is indexing, with notes done and total when given; for `ready`, the number of notes and sections; for `error`, that the index failed and the log has the details. When `semantic` is false after the start, it SHALL add that only keyword search is available.
 
 #### Scenario: Ready
 - **GIVEN** the index is ready with 120 notes and 860 sections and search by meaning works
-- **THEN** the status line reads "Ready: 120 notes, 860 sections"
+- **THEN** the status line says the index is ready with 120 notes and 860 sections
 
 #### Scenario: Keyword only after the start
 - **GIVEN** the index is ready with 120 notes and 860 sections and the model is not on this device
-- **THEN** the status line reads "Ready: 120 notes, 860 sections. Keyword search only."
+- **THEN** the status line says the index is ready with 120 notes and 860 sections, and that only keyword search is available
 
 ### Requirement: The status line follows changes while the panel is open
 The panel SHALL update the status line on every status change reported through `onStatusChange` while it is open, and SHALL stop listening when it closes.
@@ -169,7 +174,7 @@ The panel SHALL update the status line on every status change reported through `
 #### Scenario: Progress while indexing
 - **GIVEN** the panel is open
 - **WHEN** the status changes to `indexing` with 40 of 120 notes done
-- **THEN** the status line reads "Indexing: 40 of 120 notes" without the panel being reopened
+- **THEN** the status line says it is indexing, 40 of 120 notes, without the panel being reopened
 
 #### Scenario: Closed
 - **WHEN** the panel closes
@@ -192,22 +197,22 @@ The panel SHALL show only what `api.v1` returns: it SHALL read no tags, folders,
 - **THEN** `Private/Lakehouse.md` appears neither under "Notes named like this" nor in the search hits
 
 ### Requirement: Errors are shown by their code
-The panel SHALL turn a failed call into text only by the error's `code`, checked with `isLatentError`: `not-ready` shows "The index is starting. Try again in a moment."; `invalid-argument` follows the refused-filter requirement; `aborted` shows nothing; every other code shows "Search failed. The log has the details.". A failed name lookup SHALL hide the name group without a text.
+The panel SHALL turn a failed call into text only by the error's `code`, checked with `isLatentError`: `not-ready` shows a text that the index is starting and to try again in a moment; `invalid-argument` follows the refused-filter requirement; `aborted` shows nothing; every other code shows a text that the search failed and the log has the details. A failed name lookup SHALL hide the name group without a text.
 
 #### Scenario: Not ready
 - **WHEN** a search is refused with the code `not-ready`
-- **THEN** the panel shows "The index is starting. Try again in a moment." in place of the hits
+- **THEN** the panel shows, in place of the hits, a text that the index is starting and to try again in a moment
 
 #### Scenario: An unexpected failure
 - **WHEN** a search fails with the code `internal`
-- **THEN** the panel shows "Search failed. The log has the details."
+- **THEN** the panel shows a text that the search failed and the log has the details
 
 ### Requirement: The panel logs unexpected failures only
-The panel SHALL log under the source `query-view`, and only one warn line "Query view call failed" per failed API call whose code is not `aborted`, `not-ready` or `invalid-argument`, with the call's name and the error's code as details. No log line of the panel SHALL carry a query, a filter value, a property name, a scope name, a path, a title, an alias or a snippet, at any level.
+The panel SHALL log under the source `query-view`, and only one warn line per failed API call whose code is not `aborted`, `not-ready` or `invalid-argument`, with the call's name (`call`) and the error's code (`code`) as details. No log line of the panel SHALL carry a query, a filter value, a property name, a scope name, a path, a title, an alias or a snippet, at any level.
 
 #### Scenario: An internal failure
 - **WHEN** a search fails with the code `internal`
-- **THEN** one warn line "Query view call failed" with the source `query-view`, the call `search` and the code `internal` is logged, and it holds no query, filter value or path
+- **THEN** one warn line with the source `query-view`, the call `search` and the code `internal` is logged, and it holds no query, filter value or path
 
 #### Scenario: An aborted call
 - **WHEN** a search is stopped because the user typed on
