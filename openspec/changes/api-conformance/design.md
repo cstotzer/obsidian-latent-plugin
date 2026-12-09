@@ -172,7 +172,7 @@ ADR 0010 item 6 already names the suite as the behavioural guard, and `openspec/
 
 **Status while it finishes**: the run stays `indexing` (no new state, no new field); the progress notice of a build by hand ends as for any cancel. The API's `status()` then answers `ready` with the keyword index's counts: D5's rule holds unchanged.
 
-**Spec**: the rule is an ADDED `vault-index` requirement "A cancel lets keyword search read the vault first" (with the scenarios "Cancel the first run after a start" and "Pause during the first run after a start"), because "A build can be cancelled" (474 characters) cannot take it under 500; that MODIFIED requirement keeps its text and its first two scenarios word for word, and "Cancel a run that started on its own" adds that the keyword index holds every note in scope.
+**Spec**: the rule is an ADDED `vault-index` requirement "A cancel lets keyword search read the vault first" (with the scenarios "Cancel the first run after a start" and "Pause during the first run after a start"), its own requirement next to "A build can be cancelled" (474 characters, so it cannot take the rule under 500), which stays as it is with its three scenarios: the delta modifies no `vault-index` requirement.
 
 **Cost**: the extra read after a cancel costs note reads, never model work; it happens at most once per session (after it the keyword index is built).
 
@@ -255,7 +255,7 @@ None: no stored data, no setting. Callers that do not import the testing entry s
 | Latent's backend and the fake pass the conformance suite | `tests/api-conformance.test.cjs` (built-in hybrid and keyword-only, the fake with and without meaning, the log check) in CI on three OS |
 | The test tools stay out of the plugins that use the API | `tests/bundle.test.cjs` (no `testing/` input in `main.js`), `tests/architecture-rules.test.cjs` (an import of the testing entry from `src/` is reported), lint on the package (no `obsidian`, Node), `npm run api:check` (main report unchanged) |
 | The status says what works on this device (MODIFIED) | `tests/api-status.test.cjs`, `tests/api-v1.test.cjs`, the load-to-reconcile sequence test (D5), the load-cancel sequence test (task 4.3) |
-| vault-index: A cancel lets keyword search read the vault first (ADDED); A build can be cancelled (MODIFIED) | the vault-index cancel tests of task 4.2 (device off and on, cancel after the keyword index was built, pause, scope change, device off and dispose, out of scope and `pending`, no new log line), the sequence test in `tests/api-status.test.cjs` (task 4.3), manual check 6.1 (d) |
+| vault-index: A cancel lets keyword search read the vault first (ADDED) | the vault-index cancel tests of task 4.2 (device off and on, cancel after the keyword index was built, pause, scope change, device off and dispose, out of scope and `pending`, no new log line), the sequence test in `tests/api-status.test.cjs` (task 4.3), manual check 6.1 (d) |
 
 ## Findings for later changes
 
