@@ -65,6 +65,7 @@ import type { DesktopLogging } from './adapters/desktop';
 import { DownloadNotice } from './ui/embedding/download-notice';
 import { pickFiles } from './ui/embedding/file-picker';
 import { RelatedModal } from './ui/search/related-modal';
+import { QueryView, VIEW_TYPE as SEARCH_VIEW_TYPE } from './ui/query-view/query-view';
 import { SearchModal } from './ui/search/search-modal';
 import { confirmInModal } from './ui/settings/confirm-modal';
 import type { CopyLogOutcome, IndexActions, OpenFolderOutcome, SettingsContext } from './ui/settings/context';
@@ -289,6 +290,7 @@ export default class LatentPlugin extends Plugin {
     this.registerPauseIndexing(indexSync);
     this.registerSearch(searchService);
     this.registerRelated();
+    this.registerQueryView(logger);
     // The services exist: offer the API now, so other plugins can subscribe before the index starts.
     this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope, scopes: searchScopes }, indexSync);
     // Once the layout is ready (before that, Obsidian reports every file as created): watch the
@@ -478,6 +480,29 @@ export default class LatentPlugin extends Plugin {
       name: 'Search notes',
       callback: () => {
         new SearchModal(this.app, { service: searchService, timers }).open();
+      },
+    });
+  }
+
+  /**
+   * The search panel (query-view): the view in the right sidebar (the right drawer on a phone), its ribbon
+   * icon and the command. It gets `api.v1` as other plugins do, through a getter, so it runs nothing once the
+   * API is gone; the plugin keeps no reference to the view and leaves its leaves where they are on unload.
+   */
+  private registerQueryView(logger: Logger): void {
+    const deps = { api: () => this.api?.v1 ?? null, timers, log: logger.forSource('query-view') };
+    this.registerView(SEARCH_VIEW_TYPE, (leaf) => new QueryView(leaf, deps));
+    const activate = async (): Promise<void> => {
+      await this.app.workspace.ensureSideLeaf(SEARCH_VIEW_TYPE, 'right', { active: true, reveal: true });
+    };
+    this.addRibbonIcon('scan-search', 'Open Latent search', () => {
+      void activate();
+    });
+    this.addCommand({
+      id: 'open-search-view',
+      name: 'Open search view',
+      callback: () => {
+        void activate();
       },
     });
   }
