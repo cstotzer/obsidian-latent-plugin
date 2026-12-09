@@ -24,8 +24,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## 4. Docs
 
-- [ ] 4.1 `docs/api.md` (design Q10): the section "Links" (example with `supports('links')` and `links(path, { direction: 'out', query })`, `outgoing`/`backlinks`/`unresolved`/`totals`/`partial`/`mode`, order rules and hubs last, a query only orders and may load the model, excluded neighbours in no count, `links` versus `related`, the fake's `links` and `control.setLinks`). Read the example against `v1.ts` (names, options, result fields).
-- [ ] 4.2 `AGENTS.md` (status line with `link-graph`; a pitfall line for `resolvedLinks`/`unresolvedLinks` only in `src/adapters/obsidian/link-graph.ts`, re-checked with `tests/obsidian-link-graph.test.cjs` and the dev vault after an Obsidian update; "never counted" in the privacy boundary) and `docs/architecture.md` (the port and adapter rows, `links.ts` in the retrieval table, the API row, the "Today" line, `main.ts`'s wiring).
+- [x] 4.1 `docs/api.md` (design Q10): the section "Links" (example with `supports('links')` and `links(path, { direction: 'out', query })`, `outgoing`/`backlinks`/`unresolved`/`totals`/`partial`/`mode`, order rules and hubs last, a query only orders and may load the model, excluded neighbours in no count, `links` versus `related`, the fake's `links` and `control.setLinks`). Read the example against `v1.ts` (names, options, result fields).
+- [x] 4.2 `AGENTS.md` (status line with `link-graph`; a pitfall line for `resolvedLinks`/`unresolvedLinks` only in `src/adapters/obsidian/link-graph.ts`, re-checked with `tests/obsidian-link-graph.test.cjs` and the dev vault after an Obsidian update; "never counted" in the privacy boundary) and `docs/architecture.md` (the port and adapter rows, `links.ts` in the retrieval table, the API row, the "Today" line, `main.ts`'s wiring).
 
 ## 5. Manual checks (run in VERIFY)
 

@@ -1,6 +1,6 @@
 # Latent's API for plugins
 
-How another Obsidian plugin uses Latent: search, related notes, reading a section, waiting for notes you wrote, search scopes, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
+How another Obsidian plugin uses Latent: search, related notes, reading a section, a note's links, waiting for notes you wrote, search scopes, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
 
 Latent returns only notes the user's index rules allow. Treat everything you get back as note content: if you pass it to a language model or a server, the user's text leaves the device through your plugin.
 
@@ -32,7 +32,7 @@ onload() {
 
 Latent can be disabled or updated while your plugin runs. A kept object then rejects every call with `not-ready`, reason `unloaded`, and calls no listener again. So call `getAPI` when you need it instead of keeping the object, and to subscribe again after a reload listen to the workspace event `LATENT_API_READY_EVENT` (`latent:api-ready`).
 
-`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle` and `scopes` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
+`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle`, `scopes` and `links` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
 
 ## search
 
@@ -85,6 +85,30 @@ const section = await latent.readSection(hit.locator, { maxChars: 4000 });
 ```
 
 Returns the heading with everything under it, as the note is now, without frontmatter and comments. A locator without `headings` reads the whole note; an empty list reads the text before the first heading. The section is found by heading texts and ordinals, never by line numbers. `maxChars` is 20,000 by default and at most 100,000.
+
+## Links
+
+```ts
+if (latent.supports('links')) {
+  const { outgoing, backlinks, unresolved, totals, partial } = await latent.links('Projects/Plan.md', {
+    direction: 'out',
+    query: 'storage',
+    limit: 10,
+  });
+  // outgoing: the notes Plan links to. unresolved: link texts that open no file.
+}
+```
+
+`links(path, options)` returns a note's link neighbours as Obsidian's link graph holds them: `outgoing` (the notes it links to), `backlinks` (the notes that link to it) and `unresolved` (link texts written in it that resolve to no file, each `{ text, mentions }`). The options are `direction` (`out`, `in` or `both`, `both` by default), `limit` (1 to 100, 20 by default, for each list), `query`, `where`, `scope` (a [search scope](#search-scopes)) and `signal`.
+
+- A hit has `path`, `title`, `link`, `mentions` (how often the link is written; embeds count), `degree` (how many distinct notes it is linked with) and `hub`, true from 30 neighbours. Hubs, such as index notes, come after every other neighbour.
+- Without a `query` the order is most mentioned first. With a `query` the neighbours it finds come first, ranked as a search at note level ranks notes (`score` is set on those, `mode` says `hybrid` or `keyword`), then the others by `mentions`. The query only orders: it never adds or drops a neighbour or changes a total. It loads the embedding model as a search does; leave it out to touch no model.
+- `totals` counts the neighbours of each list before `limit`, after `where` and `scope`. `unresolved` is not narrowed by `where` or `scope`.
+- A note the user excluded, or that is not decided yet, is in no hit, no total and no `degree`. If the asked note itself is excluded or not decided yet, the call rejects `excluded` (also for a path with no file); a path that is no Markdown note is `not-found`.
+- `partial` is true while Obsidian has not read the metadata of every note, so the graph may be incomplete. The call works while the index is still building and on a device without the model.
+- `links` answers what is linked, `related` what is about the same thing. They are different questions: use both.
+
+The fake does not read links from your Markdown. It takes `links` in its options, by source note `{ out: { 'Target.md': 2 }, unresolved: { 'Missing page': 1 } }` (each count is how often the link is written; a target that is no held note is left out), and `fake.control.setLinks(links)` to change them. Backlinks are the other way round.
 
 ## Waiting for notes you wrote
 
@@ -284,7 +308,7 @@ runConformance(
 );
 ```
 
-The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`, `scopes`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
+The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`, `scopes`, `links`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
 
 Not checked: which hit ranks first, scores across calls, snippet text, the exact link text and timing.
 
@@ -295,4 +319,6 @@ Not checked: which hit ranks first, scores across calls, snippet text, the exact
 - `settle`: waits until notes you wrote are indexed, see [Waiting for notes you wrote](#waiting-for-notes-you-wrote).
 - `scopes`: lists the user's search scopes, and the `scope` option of `search` and `related` uses one, see [Search scopes](#search-scopes).
 
-Planned the same way: a note's links and backlinks, finding a note by name, a note's outline, metadata fields in results, and links relative to a source note or in Markdown form.
+- `links`: a note's links, backlinks and unresolved link texts, see [Links](#links).
+
+Planned the same way: finding a note by name, a note's outline, metadata fields in results, and links relative to a source note or in Markdown form.
