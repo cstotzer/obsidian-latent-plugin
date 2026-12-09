@@ -169,28 +169,144 @@ function stripHeadingForLink(heading) {
 }
 
 // A DOM element as Obsidian extends it, as far as the code under test uses it: `createDiv`,
-// `createEl`, `setText`, `before`, `toggle`. `texts()` is everything written into it.
+// `createEl`, `createSpan`, `setText`, `empty`, `before`, `toggle`, the class helpers, `setAttr`,
+// `setCssProps`, events (`addEventListener`, and `trigger` for a test) and `focus`. `texts()` is
+// everything written into it. `fakeElement.focused` is the element that was focused last.
 function fakeElement(tag = 'div', options = {}) {
   const element = {
     tag,
     cls: options.cls ?? '',
     text: options.text ?? '',
+    value: options.value ?? '',
+    type: options.type,
+    placeholder: options.placeholder,
+    title: options.title,
+    // The DOM turns every attribute value into text.
+    attr: Object.fromEntries(Object.entries(options.attr ?? {}).map(([name, value]) => [name, String(value)])),
+    css: {},
+    classes: new Set(String(options.cls ?? '').split(/\s+/).filter(Boolean)),
     children: [],
+    parent: null,
     shown: true,
     siblingsBefore: [],
+    handlers: {},
     createDiv: (childOptions) => element.createEl('div', childOptions),
+    createSpan: (childOptions) => element.createEl('span', childOptions),
     createEl(childTag, childOptions) {
       const child = fakeElement(childTag, childOptions);
+      child.parent = element;
       element.children.push(child);
       return child;
     },
     setText(text) { element.text = text; },
+    empty() { element.children.splice(0); element.text = ''; },
+    remove() {
+      if (!element.parent) return;
+      const at = element.parent.children.indexOf(element);
+      if (at >= 0) element.parent.children.splice(at, 1);
+      element.parent = null;
+    },
     before(...nodes) { element.siblingsBefore.push(...nodes); },
     toggle(show) { element.shown = show; },
+    addClass(...names) { for (const name of names) element.classes.add(name); element.cls = [...element.classes].join(' '); },
+    removeClass(...names) { for (const name of names) element.classes.delete(name); element.cls = [...element.classes].join(' '); },
+    toggleClass(name, on) { if (on) element.addClass(name); else element.removeClass(name); },
+    hasClass: (name) => element.classes.has(name),
+    setAttr(name, value) { if (value === null) delete element.attr[name]; else element.attr[name] = String(value); },
+    getAttr: (name) => element.attr[name] ?? null,
+    setCssProps(props) { Object.assign(element.css, props); },
+    addEventListener(type, handler) { (element.handlers[type] ??= []).push(handler); },
+    removeEventListener(type, handler) { element.handlers[type] = (element.handlers[type] ?? []).filter((held) => held !== handler); },
+    /** Runs the listeners of an event as the browser would; returns the event object (`defaultPrevented` tells). */
+    trigger(type, extra = {}) {
+      const event = { type, target: element, defaultPrevented: false, preventDefault() { event.defaultPrevented = true; }, stopPropagation() {}, ...extra };
+      for (const handler of [...(element.handlers[type] ?? [])]) handler(event);
+      return event;
+    },
+    focus() { fakeElement.focused = element; },
+    contains: (node) => node === element || element.children.some((child) => child.contains(node)),
+    /** Every descendant, depth first. */
+    all: () => element.children.flatMap((child) => [child, ...child.all()]),
     texts: () => [element.text, ...element.children.flatMap((child) => child.texts())].filter(Boolean),
   };
   return element;
 }
+fakeElement.focused = null;
+
+// An ItemView: a container with a header and a content element (`contentEl`), the registered cleanups
+// and events, and a leaf. `close()` runs `onClose` and then the registered cleanups, as Obsidian does.
+class ItemView {
+  constructor(leaf) {
+    this.leaf = leaf;
+    this.app = leaf.app;
+    this.containerEl = fakeElement();
+    this.containerEl.createDiv({ cls: 'view-header' });
+    this.contentEl = this.containerEl.createDiv({ cls: 'view-content' });
+    this.registered = [];
+    this.events = [];
+  }
+  register(cleanup) { this.registered.push(cleanup); }
+  registerEvent(ref) { this.events.push(ref); }
+  getState() { return {}; }
+  async setState() {}
+  async onOpen() {}
+  async onClose() {}
+  async open() { await this.onOpen(); }
+  async close() {
+    await this.onClose();
+    for (const cleanup of this.registered.splice(0)) cleanup();
+  }
+}
+
+function setIcon(element, icon) { element.icon = icon; }
+
+// A menu: items with a title and a click callback; `showAtMouseEvent` and `showAtPosition` record it in `Menu.shown`.
+class Menu {
+  constructor() { this.items = []; }
+  addItem(configure) {
+    const item = {
+      title: '',
+      callback: null,
+      setTitle(title) { item.title = title; return item; },
+      setIcon(icon) { item.icon = icon; return item; },
+      onClick(callback) { item.callback = callback; return item; },
+      click() { item.callback?.({}); },
+    };
+    configure(item);
+    this.items.push(item);
+    return this;
+  }
+  addSeparator() { return this; }
+  showAtMouseEvent() { Menu.shown.push(this); return this; }
+  showAtPosition() { Menu.shown.push(this); return this; }
+}
+Menu.shown = [];
+
+// The modifier test of Obsidian: a new tab when Ctrl (or Cmd on a Mac) is held.
+const Keymap = { isModEvent: (event) => (event && (event.ctrlKey || event.metaKey) ? 'tab' : false) };
+
+// A drop-down over a `<select>`: options with `disabled`, a value, and the change handler (`changed(value)` runs it).
+class DropdownComponent {
+  constructor(containerEl) {
+    this.selectEl = containerEl.createEl('select');
+    // As on a real <select>: the options in order, live.
+    Object.defineProperty(this.selectEl, 'options', { get: () => this.selectEl.children.filter((child) => child.tag === 'option') });
+    this.handler = null;
+    DropdownComponent.created.push(this);
+  }
+  addOption(value, display) {
+    const option = this.selectEl.createEl('option', { value, text: display });
+    option.disabled = false;
+    return this;
+  }
+  setValue(value) { this.selectEl.value = value; return this; }
+  getValue() { return this.selectEl.value; }
+  setDisabled(disabled) { this.selectEl.disabled = disabled; return this; }
+  onChange(handler) { this.handler = handler; return this; }
+  /** What a person choosing `value` does. */
+  changed(value) { this.selectEl.value = value; this.handler?.(value); }
+}
+DropdownComponent.created = [];
 
 // A suggestion dialog: the test calls `getSuggestions` as typing does.
 class SuggestModal extends Modal {
@@ -209,4 +325,4 @@ class SuggestModal extends Modal {
 }
 SuggestModal.opened = [];
 
-module.exports = { stripHeadingForLink, SuggestModal, fakeElement, parseFrontMatterAliases, prepareFuzzySearch, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+module.exports = { ItemView, setIcon, Menu, Keymap, DropdownComponent, stripHeadingForLink, SuggestModal, fakeElement, parseFrontMatterAliases, prepareFuzzySearch, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
