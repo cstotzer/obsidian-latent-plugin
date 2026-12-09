@@ -29,7 +29,7 @@ None.
 ### Modified Capabilities
 
 - `public-api`: ADDED requirements for the fake, the conformance suite, the backends that pass it, and keeping the test tools out of Latent's bundle; MODIFIED "The status says what works on this device" (the `starting` state lasts until the keyword index has read the vault after a start).
-- `vault-index`: ADDED "A cancel lets keyword search read the vault first"; MODIFIED "A build can be cancelled" (its scenario "Cancel a run that started on its own" adds that the keyword index holds every note in scope). The rule did not fit the MODIFIED requirement under 500 characters, so it is its own requirement (D12).
+- `vault-index`: ADDED "A cancel lets keyword search read the vault first" (D12), its own requirement next to "A build can be cancelled", which stays as it is.
 
 No delta for `retrieval` or `diagnostics-logging`: the status fix only reads a flag the keyword index already keeps, and no log line changes.
 
