@@ -306,6 +306,42 @@ test('the extra keyword read skips a note out of scope and a note whose metadata
   assert.ok(!run.reader.reads.includes('Private/x.md'));
 });
 
+test('a cancel during the metadata wait of the first run waits for the metadata, then the keyword read finishes', async () => {
+  for (const embed of [true, false]) {
+    const run = setup({ files: notes(3) });
+    run.reader.ready = false;
+    const pending = embed ? run.index.build() : run.index.reconcile('device-off', false);
+    await settle();
+    run.index.cancel();
+    await settle();
+    assert.deepEqual(run.reader.reads, [], `nothing read before the metadata (embed ${embed})`);
+    run.reader.ready = true;
+    run.reader.resolve();
+    const result = await pending;
+    assert.equal(result.outcome, 'cancelled');
+    assert.deepEqual(sorted(run.keywords.paths()), Object.keys(notes(3)));
+    assert.equal(run.keywords.reconciles, 1);
+    assert.deepEqual(run.embedder.batches, []);
+    assert.equal(run.store.paths().length, 0);
+    assert.equal(run.line('Index build cancelled').details[0].by, 'user');
+    assert.equal(run.all('Index build started').length, 1, 'no run starts at once');
+  }
+});
+
+test('a pause during the metadata wait of the first run ends the wait at once', async () => {
+  const run = setup({ files: notes(3) });
+  run.reader.ready = false;
+  const pending = run.index.reconcile('device-off', false);
+  await settle();
+  run.index.cancel();
+  run.index.stop('pause');
+  assert.equal((await pending).outcome, 'cancelled');
+  assert.deepEqual(run.reader.reads, []);
+  assert.equal(run.keywords.puts.length, 0);
+  assert.equal(run.keywords.reconciles, 0);
+  assert.equal(run.timers.pendingCount, 0);
+});
+
 test('a cancel that lets the keyword read finish writes no new log line', async () => {
   const run = setup({ files: notes(3) });
   run.keywords.onPut = () => run.index.cancel();
