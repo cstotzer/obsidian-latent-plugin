@@ -739,9 +739,9 @@ const findNote: Group = {
     }
 
     // Aliases are names, not returnable properties: a search hit of the same note shows none, and a filter on them is refused.
-    const found = await v1.search('budget platform project', { level: 'note' });
-    check.ok('a search hit of the aliased note', found.results.some((hit) => hit.locator.path === PLAN), 'the plan is not found by its words');
-    check.ok('a search hit shows no alias', !JSON.stringify(found).includes(PLAN_ALIAS), 'the alias is in a search answer');
+    const searched = await v1.search('budget platform project', { level: 'note' });
+    check.ok('a search hit of the aliased note', searched.results.some((hit) => hit.locator.path === PLAN), 'the plan is not found by its words');
+    check.ok('a search hit shows no alias', !JSON.stringify(searched).includes(PLAN_ALIAS), 'the alias is in a search answer');
 
     // Refusals: nothing the caller sent comes back in a message.
     const invalid = (name: string, call: () => Promise<unknown>, inputs: readonly string[]): Promise<void> =>

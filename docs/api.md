@@ -32,7 +32,7 @@ onload() {
 
 Latent can be disabled or updated while your plugin runs. A kept object then rejects every call with `not-ready`, reason `unloaded`, and calls no listener again. So call `getAPI` when you need it instead of keeping the object, and to subscribe again after a reload listen to the workspace event `LATENT_API_READY_EVENT` (`latent:api-ready`).
 
-`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle`, `scopes` and `links` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
+`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle`, `scopes`, `links`, `find-note` and `outline` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
 
 ## search
 
@@ -85,6 +85,44 @@ const section = await latent.readSection(hit.locator, { maxChars: 4000 });
 ```
 
 Returns the heading with everything under it, as the note is now, without frontmatter and comments. A locator without `headings` reads the whole note; an empty list reads the text before the first heading. The section is found by heading texts and ordinals, never by line numbers. `maxChars` is 20,000 by default and at most 100,000.
+
+### The outline of a note
+
+```ts
+if (latent.supports('outline')) {
+  const { outline } = await latent.readSection({ path: 'Projects/Plan.md' }, { outline: true });
+  // outline: [{ level: 1, heading: 'Plan', line: 0, locator: { path, headings: ['Plan'], lines: [0, 12] } }, …]
+  const second = await latent.readSection(outline[1].locator);
+}
+```
+
+With `outline: true` the answer also has `outline`: the headings of the **whole note**, in document order, also when the locator names one section. Each entry is `{ level, heading, line, locator }`: `level` 1 to 6, `heading` the heading's own text, `line` the heading's line from 0, and `locator` the section under that heading, ready to pass to `readSection` as it is (heading texts, `headingOrdinals` where a name repeats, and the current lines). It is the locator a read of that section returns, so it reads back with `stale: false`.
+
+- The text before the first heading has no entry (read it with `headings: []`); a note without headings has `outline: []`.
+- `maxChars` cuts the text, never the outline. Without the option, or with `false`, the answer has no `outline` key.
+- The note is excluded or not decided yet: the call rejects `excluded`, with or without `outline`. A section that is not found is `not-found` and gives no outline. An `outline` that is not a boolean rejects `invalid-argument`.
+- The fake lists the outline from the Markdown it holds, so your test can read it too.
+
+## Find a note
+
+```ts
+if (latent.supports('find-note')) {
+  const { results } = await latent.findNote('q3 roadmap', { limit: 5 });
+  // results[0]: { path: 'Projects/Plan.md', title: 'Plan', link: 'Plan', matchedOn: 'alias', alias: 'Q3 roadmap' }
+  const { outline } = await latent.readSection({ path: results[0].path }, { outline: true });
+}
+```
+
+`findNote(query, { limit, signal })` turns a half-remembered name into a path. It matches the query, as Obsidian's quick switcher does (so a typo or an abbreviation still finds the note), against each note's **title** (the file name without `.md`), its **aliases** (the frontmatter `aliases`) and its **path** (without `.md`, so a folder name finds the notes in it). The query is 1 to 1,000 characters; `limit` is 1 to 50, 10 by default.
+
+- A hit has `path`, `title`, `link` (as on every hit), `matchedOn` and `alias`. `matchedOn` is `title`, `alias` or `path`: the name that matched best (an open enum: treat a value you do not know like `path`). `alias` is there only when `matchedOn` is `alias`, and is the alias as the note writes it.
+- Each note appears once. The best match comes first; on a tie a title comes before an alias before a path, then the paths in order. There is **no score**: the order is all you get.
+- **Aliases are names, so they are always searched and shown**, also when `aliases` is not on the user's "Returnable properties" list ([ADR 0012](adr/0012-aliases-are-names-not-properties.md)). Nothing else of a note's frontmatter is returned, and a filter on the property `aliases` is still refused like any property that is not returnable.
+- It needs no index: it works while the index is building, without the embedding model and on every device. Nothing found is `{ results: [] }`, not an error.
+- A note the user excluded, or that is not decided yet, is never found, whatever its title, alias or path, and is in no count. An empty query, a query of more than 1,000 characters or a bad `limit` rejects `invalid-argument`; an aborted `signal` rejects `aborted`; before Latent has started it rejects `not-ready`, reason `starting`.
+- `findNote` answers a different question than `search`: it finds a note by its name, `search` by what it says.
+
+The fake finds notes by the same rules with its own simple matcher (letters in order, case and accents folded); its order beyond "an exact name first" differs from Obsidian's. It reads `aliases` from the frontmatter of the Markdown you give it, as a list or as a comma-separated text.
 
 ## Links
 
@@ -308,7 +346,7 @@ runConformance(
 );
 ```
 
-The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`, `scopes`, `links`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
+The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`, `scopes`, `links`, `find-note`, `outline`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
 
 Not checked: which hit ranks first, scores across calls, snippet text, the exact link text and timing.
 
@@ -320,5 +358,7 @@ Not checked: which hit ranks first, scores across calls, snippet text, the exact
 - `scopes`: lists the user's search scopes, and the `scope` option of `search` and `related` uses one, see [Search scopes](#search-scopes).
 
 - `links`: a note's links, backlinks and unresolved link texts, see [Links](#links).
+- `find-note`: finds a note by a half-remembered title, alias or path, see [Find a note](#find-a-note).
+- `outline`: the `outline` option of `readSection`, the headings of a note with ready locators, see [The outline of a note](#the-outline-of-a-note).
 
-Planned the same way: finding a note by name, a note's outline, metadata fields in results, and links relative to a source note or in Markdown form.
+Planned the same way: metadata fields in results, and links relative to a source note or in Markdown form.
