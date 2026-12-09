@@ -151,6 +151,8 @@ interface Run extends Waiter {
   /** Notes read from the vault. */
   read: number;
   cancelled: CancelledBy | null;
+  /** A user cancel of a reconcile lets the keyword index finish reading the vault first (D12). */
+  finishKeywords: boolean;
   /** The index is being deleted: no save at the end. */
   deleting: boolean;
   /** Every note is split again, because the chunker or the indexed properties changed. */
@@ -323,14 +325,16 @@ export class VaultIndex {
 
   /** Stops the running run after the batch in flight, whoever started it, and drops what is queued. */
   cancel(): void {
-    this.stop('user');
+    this.stop('user', true);
   }
 
   /**
    * `user` and `pause` stop any run and drop what is queued; `device-off` only what runs on its own;
-   * `scope-change` stops the running run and keeps what is queued.
+   * `scope-change` stops the running run and keeps what is queued. A cancel of a reconcile while the
+   * keyword index has not read the vault since the start (`readKeywords`, from `cancel()` only) lets
+   * that read finish; any other stop that comes meanwhile ends it at once.
    */
-  stop(by: CancelledBy): void {
+  stop(by: CancelledBy, readKeywords = false): void {
     if (by === 'user' || by === 'pause') {
       this.dropSync();
       this.dropReconcile();
@@ -339,8 +343,18 @@ export class VaultIndex {
       if (this.nextReconcile?.reason !== 'user') this.dropReconcile();
     }
     const run = this.run;
-    if (!run || run.cancelled || (by === 'device-off' && run.reason === 'user')) return;
+    if (!run) return;
+    if (run.cancelled) {
+      if (run.finishKeywords && !readKeywords && !(by === 'device-off' && run.reason === 'user')) {
+        run.finishKeywords = false;
+        if (by !== 'user') run.cancelled = by;
+        run.wake?.();
+      }
+      return;
+    }
+    if (by === 'device-off' && run.reason === 'user') return;
     run.cancelled = by;
+    run.finishKeywords = readKeywords && by === 'user' && run.kind === 'reconcile' && !this.deps.keywords.isBuilt();
     run.wake?.();
   }
 
@@ -377,6 +391,7 @@ export class VaultIndex {
       applied: spec.applied,
       read: 0,
       cancelled: null,
+      finishKeywords: false,
       wake: null,
       deleting: false,
       resplit: false,
@@ -561,6 +576,16 @@ export class VaultIndex {
     return this.disposed || run.cancelled !== null;
   }
 
+  /** Like `stopped`, but a user cancel that is letting the keyword index read the vault does not count. */
+  private halted(run: Run): boolean {
+    return this.disposed || (run.cancelled !== null && !run.finishKeywords);
+  }
+
+  /** Where a note is read: a run that embeds stops at once, one that only reads keywords finishes its read. */
+  private cutOff(run: Run): boolean {
+    return run.embed ? this.stopped(run) : this.halted(run);
+  }
+
   private set(change: Partial<IndexStatus>): void {
     if (this.disposed) return;
     const { store } = this.deps;
@@ -743,6 +768,7 @@ export class VaultIndex {
     const { deps } = this;
     const reconcile = run.kind === 'reconcile';
     // A sync takes each note as it is: one without metadata is read at its `changed` event.
+    // Before Obsidian's metadata is ready no note can be read, so a cancel ends this wait at once.
     if (reconcile && !this.stopped(run)) await this.waitForMetadata(run);
     if (this.stopped(run)) return;
     run.total = reconcile ? deps.scope.count().inScope : run.paths.length;
@@ -762,16 +788,16 @@ export class VaultIndex {
     if (run.embed) {
       await this.keywordPass(run, paths);
       // The keyword index has read every note now: reported before the embedding, not after it.
-      if (reconcile && !this.stopped(run)) deps.keywords.reconciled();
+      if (reconcile && !this.halted(run)) deps.keywords.reconciled();
     }
     const queue: QueuedText[] = [];
     for (const path of paths) {
-      if (this.stopped(run)) return;
+      if (this.cutOff(run)) return;
       await this.indexNote(run, path, queue);
       while (queue.length >= BATCH_SIZE && !this.stopped(run)) await this.embedBatch(run, queue);
     }
     while (queue.length > 0 && !this.stopped(run)) await this.embedBatch(run, queue);
-    if (!reconcile || this.stopped(run)) return;
+    if (!reconcile || this.cutOff(run)) return;
     // Only a re-split that reached its end has split every note with the new values.
     if (run.resplit) deps.store.markBuiltWith(builtNow.chunker, builtNow.properties);
     if (!run.embed) deps.keywords.reconciled();
@@ -786,7 +812,7 @@ export class VaultIndex {
     const { scope, reader, keywords, store } = this.deps;
     let put = 0;
     for (const path of paths) {
-      if (this.stopped(run)) return;
+      if (this.halted(run)) return;
       if (!scope.decide(path).inScope) continue;
       const stamp = reader.stamp(path);
       if (sameStamp(keywords.stampOf(path), stamp)) continue;
@@ -798,7 +824,7 @@ export class VaultIndex {
       } catch {
         continue;
       }
-      if (this.stopped(run)) return;
+      if (this.halted(run)) return;
       if (!this.putKeywords(path, split)) continue;
       put++;
       if (run.carried.size < BATCH_SIZE && (run.resplit || !sameStamp(store.stampOf(path), stamp))) run.carried.set(path, split);
@@ -891,10 +917,10 @@ export class VaultIndex {
       try {
         read = await deps.reader.read(path);
       } catch {
-        if (!this.stopped(run)) this.noteFailed(run, path, 'read-failed');
+        if (!this.cutOff(run)) this.noteFailed(run, path, 'read-failed');
         return;
       }
-      if (this.stopped(run)) return;
+      if (this.cutOff(run)) return;
       if (read.kind !== 'note') {
         if (read.kind === 'no-metadata') {
           run.skipped.noMetadata++;
