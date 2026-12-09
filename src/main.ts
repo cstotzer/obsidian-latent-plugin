@@ -35,6 +35,7 @@ import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import { KeywordIndex } from './core/retrieval/keyword-index';
 import { QueryEmbedder } from './core/retrieval/query-embedder';
+import { searchScopesSection, type SearchScopeSettings } from './core/retrieval/settings';
 import { SectionReader } from './core/retrieval/read-section';
 import { RelatedService } from './core/retrieval/related';
 import { SearchService } from './core/retrieval/search';
@@ -74,11 +75,13 @@ interface Values {
   diagnostics: DiagnosticsSettings;
   embedding: EmbeddingSettings;
   indexScope: IndexScopeSettings;
+  searchScopes: SearchScopeSettings;
 }
 const sections: SectionList<Values> = {
   diagnostics: diagnosticsSection,
   embedding: embeddingSection,
   indexScope: indexScopeSection,
+  searchScopes: searchScopesSection,
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
