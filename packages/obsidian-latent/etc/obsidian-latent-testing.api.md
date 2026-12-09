@@ -26,7 +26,7 @@ export interface ConformanceFixture {
 }
 
 // @public
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle';
 
 // @public
 export interface ConformanceOptions {
@@ -41,6 +41,8 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent;
 // @public
 export interface FakeControl {
     failNext(code: LatentErrorCode, reason?: NotReadyReason): void;
+    holdSettle(paths: readonly string[]): void;
+    releaseSettle(paths: readonly string[]): void;
     setNote(path: string, note: FakeNote | null): void;
     setStatus(status: Partial<IndexStatus>): void;
     unload(): void;
@@ -69,7 +71,7 @@ export type FakeNote = string | {
 };
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | (string & {});
 
 // @public
 export type Filter = {
@@ -146,6 +148,7 @@ export interface LatentV1 {
     readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
     related(target: RelatedTarget, options?: RelatedOptions): Promise<SearchResponse>;
     search(query: string, options?: SearchOptions): Promise<SearchResponse>;
+    settle(paths: readonly string[], options?: SettleOptions): Promise<SettleResult>;
     status(): IndexStatus;
     supports(feature: Feature): boolean;
 }
@@ -219,6 +222,18 @@ export interface SectionText {
     readonly stale: boolean;
     readonly text: string;
     readonly truncated?: true;
+}
+
+// @public
+export interface SettleOptions {
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+}
+
+// @public
+export interface SettleResult {
+    readonly pending: readonly string[];
+    readonly settled: boolean;
 }
 
 // @public

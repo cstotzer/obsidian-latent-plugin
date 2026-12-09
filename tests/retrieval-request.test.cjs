@@ -226,3 +226,53 @@ test('not-found and excluded are codes of their own, with fixed messages', () =>
   assert.equal(isSearchError({ code: 'excluded' }), true);
   assert.equal(new SearchError('aborted').reason, undefined);
 });
+
+// --- settle (public-api spec "Settle checks its arguments and can be stopped"; index-settle design Q3) ----
+
+const { validateSettle } = loadSource('core/retrieval/request.ts');
+
+test('settle: defaults, duplicates kept, extra option keys ignored', () => {
+  assert.deepEqual(validateSettle(['a.md', 'a.md', 'b.md']), {
+    paths: ['a.md', 'a.md', 'b.md'],
+    timeoutMs: 10000,
+    signal: undefined,
+  });
+  assert.deepEqual(validateSettle([]).paths, []);
+  const signal = new AbortController().signal;
+  assert.equal(validateSettle(['a.md'], { timeoutMs: 0, signal, other: 1 }).timeoutMs, 0);
+  assert.equal(validateSettle(['a.md'], { signal }).signal, signal);
+  assert.equal(validateSettle(['a.md'], { timeoutMs: 60000 }).timeoutMs, 60000);
+  assert.equal(validateSettle(['a.md'], undefined).timeoutMs, 10000);
+});
+
+test('settle: the limits hold on both sides', () => {
+  const paths = (count) => Array.from({ length: count }, (_, i) => `N/${i}.md`);
+  assert.equal(validateSettle(paths(1000)).paths.length, 1000);
+  refusedBy(() => validateSettle(paths(1001)));
+  assert.equal(validateSettle(['a'.repeat(4096)]).paths.length, 1);
+  refusedBy(() => validateSettle(['a'.repeat(4097)]));
+  refusedBy(() => validateSettle(['']));
+  for (const timeoutMs of [-1, 60001, NaN, Infinity, '10', null, {}, true]) {
+    refusedBy(() => validateSettle(['a.md'], { timeoutMs }));
+  }
+  assert.equal(validateSettle(['a.md'], { timeoutMs: 1.5 }).timeoutMs, 1.5);
+});
+
+test('settle: not an array, not a string, bad options or signal', () => {
+  for (const bad of [undefined, null, 'a.md', 3, {}, { length: 1, 0: 'a.md' }]) refusedBy(() => validateSettle(bad));
+  for (const entry of [3, null, undefined, {}, ['a.md']]) refusedBy(() => validateSettle(['a.md', entry]));
+  for (const options of [3, 'x', null, [], true]) refusedBy(() => validateSettle(['a.md'], options));
+  for (const signal of [3, 'x', true, null]) refusedBy(() => validateSettle(['a.md'], { signal }));
+});
+
+test('settle: the messages hold no path', () => {
+  refusedBy(() => validateSettle(['Geheim/x.md', 3]), /Geheim/);
+  refusedBy(() => validateSettle(['Geheim/x.md'], { timeoutMs: -5 }), /Geheim|-5/);
+  const long = `Geheim/${'a'.repeat(5000)}`;
+  refusedBy(() => validateSettle([long]), /Geheim/);
+  const messages = [];
+  for (const attempt of [() => validateSettle('x'), () => validateSettle(['a.md'], { timeoutMs: -1 })]) {
+    try { attempt(); } catch (error) { messages.push(error.message); }
+  }
+  assert.deepEqual(messages, ['The paths are not valid (0 to 1,000 vault paths).', 'The timeout is not valid (0 to 60,000 ms).']);
+});

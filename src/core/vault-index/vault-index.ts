@@ -513,6 +513,18 @@ export class VaultIndex {
     return { reads, removed, moved };
   }
 
+  /**
+   * Whether the note is indexed as it is now (index-settle design Q1): its current file stamp equals the
+   * keyword index's and, with `withVectors`, the stored index's. A note that is gone counts once neither
+   * index holds it. Reads the stamp only, never the note's text.
+   */
+  holdsAsNow(path: string, withVectors: boolean): boolean {
+    const { store, keywords, reader } = this.deps;
+    const stamp = reader.stamp(path);
+    if (!stamp) return !this.holds(path);
+    return sameStamp(keywords.stampOf(path), stamp) && (!withVectors || sameStamp(store.stampOf(path), stamp));
+  }
+
   /** The held notes that wait for Obsidian's metadata. */
   undecided(): string[] {
     return [...this.kept].filter((path) => this.holds(path));

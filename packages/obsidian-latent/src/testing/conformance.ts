@@ -25,7 +25,7 @@ export interface ConformanceBackend {
 }
 
 /** Something a backend cannot do, so that the cases which need it are skipped. */
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle';
 
 /** How `runConformance` reaches the test runner. */
 export interface ConformanceOptions {
@@ -37,13 +37,14 @@ export interface ConformanceOptions {
   readonly unsupported?: readonly ConformanceGap[];
 }
 
-const FEATURES = ['search', 'related', 'read-section', 'events', 'link'];
+const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle'];
 const MEMBERS = ['supports', 'status', 'search', 'related', 'readSection', 'onStatusChange', 'onIndexChange'] as const;
 const STATUS_KEYS = ['state', 'progress', 'counts', 'updatedAt', 'error', 'semantic'];
 const RESPONSE_KEYS = ['results', 'partial', 'mode'];
 const HIT_KEYS = ['locator', 'title', 'link', 'snippet', 'score'];
 const LOCATOR_KEYS = ['path', 'headings', 'headingOrdinals', 'lines'];
 const SECTION_KEYS = ['locator', 'link', 'text', 'stale', 'truncated'];
+const SETTLE_KEYS = ['settled', 'pending'];
 const MODES: readonly string[] = ['hybrid', 'semantic', 'keyword'];
 const LEVELS: readonly SearchLevel[] = ['section', 'note'];
 
@@ -106,7 +107,7 @@ const surface: Group = {
     check.ok('apiVersion', /^1\.\d+\.\d+$/.test(v1.apiVersion), `${show(v1.apiVersion)} is not a 1.x.y version`);
     for (const member of MEMBERS) check.ok('members', typeof v1[member] === 'function', `${member} is no function`);
     for (const feature of FEATURES) {
-      if ((feature === 'related' || feature === 'read-section' || feature === 'events') && !has(feature)) continue;
+      if ((feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle') && !has(feature)) continue;
       check.equal(`supports '${feature}'`, v1.supports(feature), true);
     }
     for (const unknown of ['', 'conformance-unknown-feature']) check.equal(`supports '${unknown}'`, v1.supports(unknown), false);
@@ -372,6 +373,52 @@ const privacy: Group = {
   },
 };
 
+/** Every call passes `timeoutMs: 0`, so no backend can hang the suite and no case depends on timing. */
+const settle: Group = {
+  name: 'settle',
+  needs: ['settle'],
+  async run({ v1, control, check, has, fixture }) {
+    if (!has('settle')) return;
+    const now = { timeoutMs: 0 };
+    const inputs = [SECRET, 'Secret', SECRET_WORD];
+    const answer = await v1.settle([LAKEHOUSE, PLAIN], now);
+    check.plain('answer', answer);
+    check.keysOnly('keys', answer, SETTLE_KEYS);
+    check.ok('shape', typeof answer.settled === 'boolean', `settled is ${show(answer.settled)}`);
+    check.ok('shape', Array.isArray(answer.pending) && answer.pending.every((path) => typeof path === 'string'), `pending is ${show(answer.pending)}`);
+    check.equal('settled follows pending', answer.settled, answer.pending.length === 0);
+    check.equal('an empty list', await v1.settle([]), { settled: true, pending: [] });
+    const indexed = Object.keys(fixture.notes).filter((path) => !isExcludedPath(fixture, path));
+    check.equal('the fixture notes, indexed', await v1.settle(indexed, now), { settled: true, pending: [] });
+    const missing = await v1.settle(['Notes/Quokka.md'], now);
+    check.equal('a path that is no note', missing, { settled: true, pending: [] });
+    for (const names of [fixture.excluded, [...fixture.excluded, LAKEHOUSE, ...fixture.excluded]]) {
+      const named = await v1.settle(names, now);
+      check.ok('an excluded path', !named.pending.some((path) => isExcludedPath(fixture, path)), `pending names ${show(named.pending)}`);
+      check.equal('an excluded path answers as a missing one', named, missing);
+    }
+    const kept: unknown = JSON.parse(JSON.stringify(answer));
+    const changed = answer as { settled: boolean; pending: string[] };
+    changed.settled = !changed.settled;
+    changed.pending.push('changed.md');
+    check.equal('a changed answer', await v1.settle([LAKEHOUSE, PLAIN], now), kept);
+    const stopped = new AbortController();
+    stopped.abort();
+    await check.rejects('an aborted signal', () => v1.settle([LAKEHOUSE], { signal: stopped.signal }), 'aborted', [LAKEHOUSE]);
+    const many = Array.from({ length: 1001 }, (_, i) => `Notes/Quokka${i}.md`);
+    await check.rejects('1,001 paths', () => v1.settle(many), 'invalid-argument', [many[0]]);
+    await check.rejects('a timeout below zero', () => v1.settle([SECRET], { timeoutMs: -1 }), 'invalid-argument', inputs);
+    await check.rejects('a path that is no string', () => v1.settle([SECRET, 7 as unknown as string]), 'invalid-argument', inputs);
+    if (has('set-note')) {
+      await control?.setNote?.(PLAIN, `A note changed for settle, about the kookaburra.\n`);
+      const settled = await v1.settle([PLAIN], now);
+      check.equal('a note changed with setNote', settled, { settled: true, pending: [] });
+      const { results } = await v1.search('kookaburra', { level: 'note' });
+      check.ok('a note changed with setNote', results.some((hit) => hit.locator.path === PLAIN), `search found ${show(results.map((hit) => hit.locator.path))}`);
+    }
+  },
+};
+
 const events: Group = {
   name: 'events',
   needs: ['events', 'set-note'],
@@ -412,6 +459,7 @@ const unload: Group = {
     await refused('search', () => v1.search('lakehouse'));
     if (has('related')) await refused('related', () => v1.related({ path: GERMAN }));
     if (has('read-section')) await refused('readSection', () => v1.readSection({ path: GERMAN }));
+    if (has('settle')) await refused('settle', () => v1.settle([GERMAN]));
     check.equal('status', v1.status().state, 'starting');
     // A change after the unload, when the backend can still make one.
     await control?.setNote?.(PLAIN, 'Changed after the unload.\n');
@@ -419,7 +467,7 @@ const unload: Group = {
   },
 };
 
-const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, events, unload];
+const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, events, unload];
 
 function contextFor(
   group: string,
@@ -435,6 +483,7 @@ function contextFor(
     events: () => (v1.supports('events') ? null : "supports('events')"),
     related: () => (v1.supports('related') ? null : "supports('related')"),
     'read-section': () => (v1.supports('read-section') ? null : "supports('read-section')"),
+    settle: () => (v1.supports('settle') ? null : "supports('settle')"),
   };
   return {
     v1,

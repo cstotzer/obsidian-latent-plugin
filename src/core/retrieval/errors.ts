@@ -12,7 +12,7 @@ export type SearchErrorCode =
   | 'excluded';
 
 /** Why a search, a related call or a section read is `not-ready`. */
-export type NotReadyReason = 'starting' | 'loading' | 'no-vectors' | 'source-not-indexed' | 'model-missing';
+export type NotReadyReason = 'starting' | 'loading' | 'no-vectors' | 'source-not-indexed' | 'model-missing' | 'unloaded';
 
 const MESSAGES: Record<SearchErrorCode, string> = {
   'not-ready': 'The index is not ready for this search.',

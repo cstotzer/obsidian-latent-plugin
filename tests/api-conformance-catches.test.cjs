@@ -202,3 +202,33 @@ test('an unload that changes nothing fails unload', async () => {
   assert.deepEqual(Object.keys(failures), ['unload']);
   assert.match(failures.unload, /^unload \/ search: expected a rejection/);
 });
+
+test('an excluded path in pending fails settle and names the path', () =>
+  failsOnly(
+    (v1) => ({
+      async settle(paths, options) {
+        const answer = await v1.settle(paths, options);
+        return paths.includes(SECRET) ? { settled: false, pending: [...answer.pending, SECRET] } : answer;
+      },
+    }),
+    'settle',
+    /^settle \/ an excluded path: .*Private\/Secret\.md/,
+  ));
+
+const noSettle = (v1) => ({
+  supports: (feature) => feature !== 'settle' && v1.supports(feature),
+  settle: async () => {
+    throw createLatentError('internal');
+  },
+});
+
+test('a backend without settle that lists it is skipped with the reason', async () => {
+  const { names, failures } = await collect(backend(noSettle), { unsupported: ['settle'] });
+  assert.deepEqual(failures, {});
+  assert.ok(names.some((name) => /^skipped: x: settle \(.*settle.*\)$/.test(name)));
+});
+
+test('a backend without settle that does not list it fails and says what to list', async () => {
+  const { failures } = await collect(backend(noSettle));
+  assert.match(failures.settle, /^settle \/ needs: .*settle.*; list 'settle' in unsupported$/);
+});

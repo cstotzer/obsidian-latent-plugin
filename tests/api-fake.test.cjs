@@ -33,7 +33,7 @@ test('a caller finds the fake with getAPI and whenReady, and searches it', async
   assert.equal(getAPI(app, 1), v1);
   assert.equal(await whenReady(app, 1), v1);
   assert.equal(v1.apiVersion, '1.0.0');
-  assert.ok(['search', 'related', 'read-section', 'events', 'link'].every((feature) => v1.supports(feature)));
+  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle'].every((feature) => v1.supports(feature)));
   assert.ok(!v1.supports('links'));
 
   const response = await v1.search('lakehouse advantages');
@@ -194,6 +194,53 @@ test('setNote adds, changes and removes, and names the path to index listeners',
   stop();
   control.setNote(OTHER, 'x');
   assert.equal(heard.length, 3);
+});
+
+test('settle: settled at once, in plain data, whatever the paths', async () => {
+  const { v1 } = fake();
+  const answer = await v1.settle([LAKE, 'Nowhere/y.md', SECRET, LAKE]);
+  assertPlain(answer);
+  assert.deepStrictEqual(answer, { settled: true, pending: [] });
+  assert.deepStrictEqual(await v1.settle([]), { settled: true, pending: [] });
+  await rejects(v1.settle(new Array(1001).fill('a.md')), 'invalid-argument');
+  await rejects(v1.settle([LAKE], { timeoutMs: -1 }), 'invalid-argument');
+});
+
+test('settle: a held note is pending, in the caller order, whatever the timeoutMs, until released or written', async () => {
+  const { v1, control } = fake();
+  control.holdSettle([OTHER, LAKE]);
+  assert.deepStrictEqual(await v1.settle([LAKE, 'Notes/Free.md', OTHER, LAKE]), { settled: false, pending: [LAKE, OTHER] });
+  assert.deepStrictEqual(await v1.settle([OTHER], { timeoutMs: 0 }), { settled: false, pending: [OTHER] });
+  assert.deepStrictEqual(await v1.settle([OTHER], { timeoutMs: 60_000 }), { settled: false, pending: [OTHER] });
+  control.setNote(OTHER, 'text');
+  assert.deepStrictEqual(await v1.settle([LAKE, OTHER]), { settled: false, pending: [LAKE] });
+  control.releaseSettle([LAKE]);
+  assert.deepStrictEqual(await v1.settle([LAKE, OTHER]), { settled: true, pending: [] });
+});
+
+test('settle: a held excluded note is settled, like a missing one', async () => {
+  const { v1, control } = fake();
+  control.holdSettle([SECRET, 'Nowhere/y.md']);
+  assert.deepStrictEqual(await v1.settle([SECRET]), { settled: true, pending: [] });
+  assert.deepStrictEqual(await v1.settle([SECRET, LAKE]), { settled: true, pending: [] });
+});
+
+test('settle: a pre-aborted signal, failNext and unload apply', async () => {
+  const { v1, control } = fake();
+  await rejects(v1.settle([LAKE], { signal: AbortSignal.abort() }), 'aborted');
+  control.failNext('backend-failed');
+  await rejects(v1.settle([LAKE]), 'backend-failed');
+  assert.deepStrictEqual(await v1.settle([LAKE]), { settled: true, pending: [] });
+  control.unload();
+  await rejects(v1.settle([LAKE]), 'not-ready', 'unloaded');
+});
+
+test('settle: a changed answer does not change the next', async () => {
+  const { v1, control } = fake();
+  control.holdSettle([LAKE]);
+  const first = await v1.settle([LAKE]);
+  first.pending.push('x');
+  assert.deepStrictEqual(await v1.settle([LAKE]), { settled: false, pending: [LAKE] });
 });
 
 test('failNext fails one call, whichever comes next', async () => {

@@ -47,6 +47,8 @@ export class IndexSync {
   private readonly due = new Map<string, number>();
   /** The new path of a renamed note among them, with the path the index has it under. */
   private readonly renames = new Map<string, string>();
+  /** The notes a caller asked to bring in (`hurry`) that have not been taken yet: a later event keeps their deadline. */
+  private readonly hurried = new Set<string>();
   private timer: unknown = null;
   private scopeTimer: unknown = null;
   private intervalTimer: unknown = null;
@@ -128,6 +130,27 @@ export class IndexSync {
     this.clearInterval();
     this.due.clear();
     this.renames.clear();
+    this.hurried.clear();
+  }
+
+  /**
+   * Moves the named notes past the 2 s wait (index-settle design Q2): the deadline of a due note becomes
+   * now, a note with no deadline yet (its event has not arrived) is queued, and a later event does not
+   * push either back until it is taken. The caller passes notes in scope that are behind. Nothing while
+   * paused, disposed or before the saved index is loaded (the start reconcile brings them in).
+   */
+  hurry(paths: readonly string[]): void {
+    if (this.disposed || !this.loaded || this.paused) return;
+    let moved = 0;
+    for (const path of new Set(paths)) {
+      this.due.set(path, this.deps.now());
+      this.hurried.add(path);
+      moved++;
+    }
+    if (moved === 0) return;
+    this.deps.log.debug('Index sync hurried', { notes: moved });
+    this.clearTimer();
+    this.arm();
   }
 
   /** Whether a run may start on its own and read notes. */
@@ -135,8 +158,8 @@ export class IndexSync {
     return !this.paused;
   }
 
-  /** Whether such a run may embed. */
-  private embedAllowed(): boolean {
+  /** Whether a run that starts now embeds: "Index on this device" on, not paused, the model there. */
+  embeds(): boolean {
     return this.deviceIndexing() && !this.paused && !this.deps.vaultIndex.status().modelMissing;
   }
 
@@ -147,7 +170,7 @@ export class IndexSync {
 
   private startOnItsOwn(reason: RunReason): void {
     if (this.disposed || !this.loaded || !this.readAllowed()) return;
-    void this.deps.vaultIndex.reconcile(reason, this.embedAllowed());
+    void this.deps.vaultIndex.reconcile(reason, this.embeds());
   }
 
   private onStatus(status: IndexStatus): void {
@@ -206,6 +229,7 @@ export class IndexSync {
     const origin = this.renames.get(oldPath) ?? oldPath;
     this.renames.delete(oldPath);
     this.due.delete(oldPath);
+    this.hurried.delete(oldPath);
     // A rename that was waiting for this path leaves its old note behind: look at that one.
     const replaced = this.renames.get(path);
     if (replaced !== undefined && replaced !== origin) this.wait(replaced);
@@ -222,6 +246,7 @@ export class IndexSync {
 
   /** Starts the note's wait anew. */
   private wait(path: string): void {
+    if (this.hurried.has(path) && this.due.has(path)) return;
     this.due.set(path, this.deps.now() + (this.deps.delayMs ?? SYNC_DELAY_MS));
     this.arm();
   }
@@ -258,6 +283,7 @@ export class IndexSync {
     for (const path of paths) {
       this.due.delete(path);
       this.renames.delete(path);
+      this.hurried.delete(path);
     }
     this.arm();
     if (paths.length > 0) void this.apply(paths, renames);
@@ -269,6 +295,6 @@ export class IndexSync {
     if (this.disposed) return;
     log.debug('Index sync due', { notes: paths.length, reads: applied.reads.length });
     // Not allowed to read now: nothing is queued, the next reconcile finds them by their stamps.
-    if (applied.reads.length > 0 && this.readAllowed()) await vaultIndex.sync(applied.reads, applied, this.embedAllowed());
+    if (applied.reads.length > 0 && this.readAllowed()) await vaultIndex.sync(applied.reads, applied, this.embeds());
   }
 }

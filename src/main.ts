@@ -38,6 +38,7 @@ import { QueryEmbedder } from './core/retrieval/query-embedder';
 import { SectionReader } from './core/retrieval/read-section';
 import { RelatedService } from './core/retrieval/related';
 import { SearchService } from './core/retrieval/search';
+import { SettleService } from './core/retrieval/settle';
 import { IndexScope } from './core/index-scope/scope';
 import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
 import type { LogSink } from './core/ports/log-sink';
@@ -252,7 +253,7 @@ export default class LatentPlugin extends Plugin {
     this.registerSearch(searchService);
     this.registerRelated();
     // The services exist: offer the API now, so other plugins can subscribe before the index starts.
-    this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope });
+    this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope }, indexSync);
     // Once the layout is ready (before that, Obsidian reports every file as created): watch the
     // vault, load the saved index in the background and bring it up to date.
     this.app.workspace.onLayoutReady(() => {
@@ -390,13 +391,17 @@ export default class LatentPlugin extends Plugin {
   /** `api.v1` (public-api) over the retrieval services; it answers `starting` until they start. */
   private registerPublicApi(
     logger: Logger,
-    index: Pick<Parameters<typeof createLatentV1>[0], 'vaultIndex' | 'keywords' | 'scope'>,
+    index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope'> & { vaultIndex: VaultIndex },
+    indexSync: IndexSync,
   ): void {
     const { searchService, relatedService, sectionReader } = this;
     if (!searchService || !relatedService || !sectionReader) throw new Error('The retrieval services are created first.');
     const log = logger.forSource('public-api');
-    const handle = createLatentV1({
+    // Settle (index-settle) waits on the vault index and moves notes forward in the sync; it is disposed with the API.
+    const settle = new SettleService({ scope: index.scope, index: index.vaultIndex, sync: indexSync, timers });
+    const created = createLatentV1({
       ...index,
+      settle,
       search: searchService,
       related: relatedService,
       sections: sectionReader,
@@ -405,6 +410,13 @@ export default class LatentPlugin extends Plugin {
       now: () => performance.now(),
       log,
     });
+    const handle = {
+      v1: created.v1,
+      dispose: () => {
+        created.dispose();
+        settle.dispose();
+      },
+    };
     this.unregisterApi = registerApi(this, handle, this.app.workspace, log);
   }
 

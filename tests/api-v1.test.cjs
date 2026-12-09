@@ -27,7 +27,7 @@ const noContent = (entries) => {
 test('apiVersion and supports', () => {
   const { v1 } = apiSetup();
   assert.equal(v1.apiVersion, '1.0.0');
-  for (const feature of ['search', 'related', 'read-section', 'events', 'link']) assert.equal(v1.supports(feature), true, feature);
+  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle']) assert.equal(v1.supports(feature), true, feature);
   for (const feature of ['links', 'x', '', undefined, 5]) assert.equal(v1.supports(feature), false, String(feature));
 });
 
@@ -120,7 +120,8 @@ test('a disposed object: calls reject unloaded without reaching core, status is 
   await assert.rejects(run.v1.search('Geheimwort'), unloaded);
   await assert.rejects(run.v1.related({ path: 'a.md' }), unloaded);
   await assert.rejects(run.v1.readSection({ path: 'a.md' }), unloaded);
-  assert.deepEqual([run.calls.search.length, run.calls.related.length, run.calls.readSection.length], [0, 0, 0]);
+  await assert.rejects(run.v1.settle(['a.md']), unloaded);
+  assert.deepEqual([run.calls.search.length, run.calls.related.length, run.calls.readSection.length, run.calls.settle.length], [0, 0, 0, 0]);
   assert.deepStrictEqual(run.v1.status(), { state: 'starting', counts: { notes: 0, sections: 0 }, semantic: false });
 });
 
@@ -128,6 +129,59 @@ test('a call in flight when Latent unloads returns nothing', async () => {
   let release;
   const run = apiSetup({ search: () => new Promise((resolve) => { release = () => resolve(response); }) });
   const call = run.v1.search('Geheimwort');
+  run.dispose();
+  release();
+  await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });
+});
+
+// --- settle (index-settle design Q1; public-api spec "A caller can wait until named notes are indexed") ----
+
+test('settle is a feature and the version stays 1.0.0', () => {
+  const { v1 } = apiSetup();
+  assert.equal(v1.supports('settle'), true);
+  assert.equal(v1.apiVersion, '1.0.0');
+});
+
+test('settle passes its arguments to core untouched and maps the answer to a new plain object', async () => {
+  const core = { settled: false, pending: ['Notes/b.md'], notes: 2, timedOut: true };
+  const run = apiSetup({ settle: async () => core });
+  const paths = ['Notes/a.md', 'Notes/b.md'];
+  const options = { timeoutMs: 500, extra: 1 };
+  const answer = await run.v1.settle(paths, options);
+  assert.equal(run.calls.settle[0][0], paths);
+  assert.equal(run.calls.settle[0][1], options);
+  assert.deepStrictEqual(answer, { settled: false, pending: ['Notes/b.md'] });
+  assertPlain(answer);
+  answer.pending.push('Notes/x.md');
+  answer.settled = true;
+  assert.deepEqual(core.pending, ['Notes/b.md'], 'a changed result does not change core');
+  assert.equal(core.settled, false);
+});
+
+test('settle writes one debug line with counts and times, and no path', async () => {
+  const run = apiSetup({ settle: async () => ({ settled: false, pending: ['Privat/Geheimnis.md'], notes: 2, timedOut: true }) });
+  await run.v1.settle(['Privat/Geheimnis.md', 'Privat/Vertraulich.md']);
+  assert.deepEqual(lines(run.entries), [['debug', 'API call', { call: 'settle', ms: 5, notes: 2, pending: 1, timedOut: true }]]);
+  noContent(run.entries);
+});
+
+test('settle: a refusal is a debug line, an unloaded call rejects, codes are kept', async () => {
+  const run = apiSetup({ settle: async () => { throw new SearchError('invalid-argument'); } });
+  await assert.rejects(run.v1.settle(['Privat/Geheimnis.md']), { name: 'LatentError', code: 'invalid-argument' });
+  const aborted = apiSetup({ settle: async () => { throw new SearchError('aborted'); } });
+  await assert.rejects(aborted.v1.settle([]), { name: 'LatentError', code: 'aborted' });
+  assert.deepEqual(lines(run.entries), [['debug', 'API call', { call: 'settle', ms: 5, code: 'invalid-argument' }]]);
+  noContent(run.entries);
+  const broken = apiSetup({ settle: async () => { throw new TypeError('Privat/Geheimnis.md'); } });
+  await assert.rejects(broken.v1.settle(['a.md']), { code: 'internal' });
+  assert.equal(lines(broken.entries)[1][0], 'warn');
+  noContent(broken.entries);
+});
+
+test('a settle in flight when Latent unloads rejects unloaded', async () => {
+  let release;
+  const run = apiSetup({ settle: () => new Promise((resolve) => { release = () => resolve({ settled: true, pending: [], notes: 1, timedOut: false }); }) });
+  const call = run.v1.settle(['a.md']);
   run.dispose();
   release();
   await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });

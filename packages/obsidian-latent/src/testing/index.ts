@@ -32,5 +32,7 @@ export type {
   SearchOptions,
   SearchResponse,
   SectionText,
+  SettleOptions,
+  SettleResult,
   Unsubscribe,
 } from '../v1';

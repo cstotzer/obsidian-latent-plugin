@@ -638,3 +638,103 @@ test('the end of a reconcile: debug when only keywords changed, info when the sa
   assert.equal(run.line('Index build finished').level, 'info');
   assert.doesNotMatch(JSON.stringify(run.entries.filter((e) => e.level !== 'debug')), /N\//);
 });
+
+// --- hurry (spec: "A note a caller settles skips the two-second wait"; index-settle design Q2) ---------
+
+test('a due note is hurried: it is synced at once, not 2 s later', async () => {
+  const run = await started({ files: { 'a.md': 'a', 'b.md': 'b' } });
+  run.edit('a.md', 'Alpha neu');
+  run.edit('b.md', 'Beta neu');
+  run.sync.hurry(['a.md']);
+  await run.advance(0);
+  assert.deepEqual(run.reader.reads, ['a.md']);
+  assert.equal(run.store.hasNote('a.md'), true);
+  await run.advance(SYNC_DELAY_MS - 1);
+  assert.deepEqual(run.reader.reads, ['a.md'], 'the note nobody settles still waits its 2 s');
+  await run.advance(1);
+  assert.deepEqual(run.reader.reads, ['a.md', 'b.md']);
+});
+
+test('a behind note with no event yet is queued and synced at once', async () => {
+  const run = await started({ files: { 'a.md': 'a' } });
+  run.put('a.md', 'Alpha neu'); // changed on disk, the event has not arrived
+  run.sync.hurry(['a.md']);
+  await run.advance(0);
+  assert.deepEqual(run.reader.reads, ['a.md']);
+  assert.equal(run.embedder.texts().at(-1).includes('Alpha neu'), true);
+});
+
+test('the vault event after a hurry does not push the note back to 2 s', async () => {
+  const run = await started({ files: { 'a.md': 'a' } });
+  run.put('a.md', 'Alpha neu');
+  run.sync.hurry(['a.md']);
+  run.events.changed('a.md'); // the caller's own write arrives right after settle
+  await run.advance(0);
+  assert.deepEqual(run.reader.reads, ['a.md']);
+});
+
+test('once taken, a note is waited for again after its next event', async () => {
+  const run = await started({ files: { 'a.md': 'a' } });
+  run.put('a.md', 'Alpha neu');
+  run.sync.hurry(['a.md']);
+  await run.advance(0);
+  run.edit('a.md', 'Alpha noch neuer');
+  await run.advance(SYNC_DELAY_MS - 1);
+  assert.deepEqual(run.reader.reads, ['a.md']);
+  await run.advance(1);
+  assert.deepEqual(run.reader.reads, ['a.md', 'a.md']);
+});
+
+test('a hurried rename is applied as a rename', async () => {
+  const run = await started({ files: { 'Lakehouse.md': sectioned(3) } });
+  const texts = run.embedder.texts().length;
+  run.rename('Lakehouse.md', 'Data Lakehouse.md');
+  run.sync.hurry(['Data Lakehouse.md']);
+  await run.advance(0);
+  assert.deepEqual(run.store.paths(), ['Data Lakehouse.md']);
+  assert.equal(run.embedder.texts().length - texts, 3);
+});
+
+test('nothing is hurried while paused, before the load or after dispose', async () => {
+  const before = syncSetup({ files: { 'a.md': 'a' } });
+  before.sync.hurry(['a.md']);
+  assert.equal(before.timers.pendingCount, 0);
+
+  const run = await started({ files: { 'a.md': 'a' } });
+  run.sync.pause();
+  run.put('a.md', 'Alpha neu');
+  run.sync.hurry(['a.md']);
+  await run.advance(0);
+  assert.deepEqual(run.reader.reads, []);
+  assert.equal(run.all('Index sync hurried').length, 0);
+
+  const gone = await started({ files: { 'a.md': 'a' } });
+  gone.sync.dispose();
+  gone.put('a.md', 'Alpha neu');
+  gone.sync.hurry(['a.md']);
+  assert.equal(gone.timers.pendingCount, 0);
+});
+
+test('hurry logs one debug line with the count, none for nothing, and no path', async () => {
+  const run = await started({ files: { 'a.md': 'a', 'b.md': 'b' } });
+  run.sync.hurry([]);
+  assert.equal(run.all('Index sync hurried').length, 0);
+  run.put('a.md', 'Alpha neu');
+  run.edit('b.md', 'Beta neu');
+  run.sync.hurry(['a.md', 'b.md']);
+  const lines = run.all('Index sync hurried');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].level, 'debug');
+  assert.deepEqual(lines[0].details, [{ notes: 2 }]);
+  assert.doesNotMatch(JSON.stringify(run.entries), /a\.md|b\.md/);
+});
+
+test('embeds() says whether a run would embed now', async () => {
+  const run = await started({ files: { 'a.md': 'a' } });
+  assert.equal(run.sync.embeds(), true);
+  run.sync.pause();
+  assert.equal(run.sync.embeds(), false);
+  run.sync.resume();
+  run.sync.setDeviceIndexing(false);
+  assert.equal(run.sync.embeds(), false);
+});

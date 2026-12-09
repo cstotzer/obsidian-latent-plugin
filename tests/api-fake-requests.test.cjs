@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { checkSearch, checkRelated, checkReadSection, throwIfAborted, compileFilter } = loadSource(
+const { checkSearch, checkRelated, checkReadSection, checkSettle, throwIfAborted, compileFilter } = loadSource(
   '../packages/obsidian-latent/src/testing/requests.ts',
 );
 const { isLatentError } = loadSource('../packages/obsidian-latent/src/errors.ts');
@@ -67,6 +67,20 @@ test('readSection: maxChars 1 to 100,000, and a well formed locator', () => {
     { path: 'a.md', lines: [3, 2] },
   ];
   for (const locator of bad) refused(() => checkReadSection(locator));
+});
+
+test('settle: 0 to 1,000 paths of 1 to 4,096 characters, timeoutMs 0 to 60,000', () => {
+  assert.deepEqual(checkSettle(['a.md', 'a.md']), { paths: ['a.md', 'a.md'], timeoutMs: 10_000, signal: undefined });
+  assert.deepEqual(checkSettle([]).paths, []);
+  assert.equal(checkSettle(['a.md'], { timeoutMs: 0 }).timeoutMs, 0);
+  assert.equal(checkSettle(['a.md'], { timeoutMs: 60_000, other: 1 }).timeoutMs, 60_000);
+  assert.equal(checkSettle(Array.from({ length: 1000 }, (_, i) => `${i}.md`)).paths.length, 1000);
+  refused(() => checkSettle(Array.from({ length: 1001 }, (_, i) => `${i}.md`)));
+  refused(() => checkSettle(['a'.repeat(4097)]));
+  assert.equal(checkSettle(['a'.repeat(4096)]).paths.length, 1);
+  for (const bad of [undefined, null, 'a.md', {}, [''], [3], [MARK, 3]]) refused(() => checkSettle(bad));
+  for (const timeoutMs of [-1, 60_001, NaN, Infinity, '5', null]) refused(() => checkSettle(['a.md'], { timeoutMs }));
+  refused(() => checkSettle(['a.md'], 3));
 });
 
 test('an aborted signal', () => {

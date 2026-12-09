@@ -11,6 +11,7 @@ import type {
   Locator,
   SearchResponse,
   SectionText,
+  SettleResult,
   Unsubscribe,
 } from '../v1';
 import { filled, parseNote, tokenize, type HeadingStep, type Lines, type ParsedNote, type Section } from './markdown';
@@ -18,12 +19,14 @@ import {
   checkReadSection,
   checkRelated,
   checkSearch,
+  checkSettle,
   compileFilter,
   throwIfAborted,
   type RankedRequest,
   type ReadRequest,
   type RelatedRequest,
   type SearchRequest,
+  type SettleRequest,
 } from './requests';
 
 /** A note of the fake: its Markdown, or the Markdown with the time it was last modified. */
@@ -56,7 +59,11 @@ export interface FakeControl {
   setStatus(status: Partial<IndexStatus>): void;
   /** Adds or changes a note, or removes it with null; calls the index listeners unless it is excluded. */
   setNote(path: string, note: FakeNote | null): void;
-  /** Makes the next `search`, `related` or `readSection` reject with this code, once. */
+  /** Holds these paths: `settle` names them in `pending` until they are released, whatever its `timeoutMs`; excluded paths are never named. */
+  holdSettle(paths: readonly string[]): void;
+  /** Releases held paths; `setNote` releases its path too. */
+  releaseSettle(paths: readonly string[]): void;
+  /** Makes the next `search`, `related`, `readSection` or `settle` reject with this code, once. */
   failNext(code: LatentErrorCode, reason?: NotReadyReason): void;
   /** As when Latent is disabled: every later call rejects `not-ready`, reason `unloaded`. */
   unload(): void;
@@ -72,7 +79,7 @@ export interface FakeLatent {
   readonly control: FakeControl;
 }
 
-const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link'];
+const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle'];
 const SNIPPET_LENGTH = 160;
 
 interface HeldNote {
@@ -171,6 +178,8 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     [...notes].filter(([path]) => !isExcluded(path)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
   let unloaded = false;
+  /** The paths `settle` keeps pending. */
+  const held = new Set<string>();
   let overrides: Partial<IndexStatus> = { ...options.status };
   let failure: LatentError | null = null;
   const statusListeners = listenerSet<IndexStatus>();
@@ -283,6 +292,12 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     };
   }
 
+  /** The named paths that are held and not excluded: each once, in the caller's order. */
+  function settle({ paths }: SettleRequest): SettleResult {
+    const pending = [...new Set(paths)].filter((path) => held.has(path) && !isExcluded(path));
+    return { settled: pending.length === 0, pending };
+  }
+
   const checkLoaded = (): void => {
     if (unloaded) throw createLatentError('not-ready', 'unloaded');
   };
@@ -305,6 +320,7 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     search: (query, searchOptions) => answer(() => checkSearch(query, searchOptions, isReturnable), search),
     related: (target, relatedOptions) => answer(() => checkRelated(target, relatedOptions, isReturnable), related),
     readSection: (locator, readOptions) => answer(() => checkReadSection(locator, readOptions), readSection),
+    settle: (paths, settleOptions) => answer(() => checkSettle(paths, settleOptions), settle),
     onStatusChange: (listener) => (unloaded ? () => {} : statusListeners.add(listener)),
     onIndexChange: (listener) => (unloaded ? () => {} : indexListeners.add(listener)),
   };
@@ -314,8 +330,15 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
       overrides = { ...overrides, ...next };
       statusListeners.emit(status);
     },
+    holdSettle(paths) {
+      for (const path of paths) held.add(path);
+    },
+    releaseSettle(paths) {
+      for (const path of paths) held.delete(path);
+    },
     setNote(path, note) {
       if (!isMarkdown(path)) return;
+      held.delete(path);
       if (note !== null) hold(path, note);
       else if (!notes.delete(path)) return;
       if (!isExcluded(path)) indexListeners.emit(() => ({ paths: [path] }));

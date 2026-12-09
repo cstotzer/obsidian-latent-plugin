@@ -13,7 +13,7 @@ export interface AppLike {
 }
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | (string & {});
 
 // @public
 export type Filter = {
@@ -106,6 +106,7 @@ export interface LatentV1 {
     readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
     related(target: RelatedTarget, options?: RelatedOptions): Promise<SearchResponse>;
     search(query: string, options?: SearchOptions): Promise<SearchResponse>;
+    settle(paths: readonly string[], options?: SettleOptions): Promise<SettleResult>;
     status(): IndexStatus;
     supports(feature: Feature): boolean;
 }
@@ -176,6 +177,18 @@ export interface SectionText {
     readonly stale: boolean;
     readonly text: string;
     readonly truncated?: true;
+}
+
+// @public
+export interface SettleOptions {
+    readonly signal?: AbortSignal;
+    readonly timeoutMs?: number;
+}
+
+// @public
+export interface SettleResult {
+    readonly pending: readonly string[];
+    readonly settled: boolean;
 }
 
 // @public
