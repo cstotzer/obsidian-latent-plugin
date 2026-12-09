@@ -38,12 +38,17 @@ A find-note answer SHALL hold `results`, a list of hits, best first, and nothing
 - **THEN** the call rejects with an error that `isLatentError` recognises, code `excluded`
 
 ### Requirement: The fake finds notes
-The fake SHALL answer `findNote` as Latent does: titles, aliases (from the notes' frontmatter `aliases`, a list or a comma-separated text) and paths without `.md`, one hit per note with its best name, the tie rules, `limit`, the same refusals, `failNext` and `unload`, and never an excluded note. Its matcher SHALL be its own (case-insensitive, the query's letters in order, an exact name best), so its order MAY differ from Latent's except where this spec fixes it.
+The fake SHALL answer `findNote` as Latent does: titles, aliases (as Obsidian reads them: key `aliases`, any case; a list's strings, or a text as one alias, not split at commas; not `alias`) and paths without `.md`, one hit per note with its best name, the tie rules, `limit`, the same refusals, `failNext`, `unload`, never an excluded note. Its matcher SHALL be its own (case-insensitive, letters in order, an exact name best), so its order MAY differ from Latent's except where this spec fixes it.
 
 #### Scenario: A caller tests its name lookup against the fake
 - **GIVEN** a fake with the note `Notes/Lakehouse.md` whose frontmatter has `aliases: [Datenplattform]`
 - **WHEN** the caller's code calls `findNote('datenplattform')` and `findNote('lakehouse')`
 - **THEN** the first answer's hit has `matchedOn` `alias` and `alias` `Datenplattform`, and the second's has `matchedOn` `title`
+
+#### Scenario: A comma text is one alias
+- **GIVEN** a fake with the note `a.md` whose frontmatter has `Aliases: Q3, roadmap` and the note `b.md` whose frontmatter has only `alias: Other`
+- **WHEN** the caller calls `findNote('q3, roadmap')` and `findNote('other')`
+- **THEN** the first answer's hit has `matchedOn` `alias` and `alias` `Q3, roadmap`, and the second answer has no hits
 
 ### Requirement: The fake lists outlines
 The fake SHALL answer `readSection` with `outline: true` with the headings of its own Markdown model, each entry's locator read back by its `readSection`.
