@@ -283,7 +283,7 @@ test('loading the plugin requests no file and opens no IndexedDB; the tab has "E
       assert.deepEqual(obsidianStub.requestUrl.calls, [], `no request at load (desktop: ${desktop})`);
       assert.equal(indexedDbReads, 0, `no IndexedDB access at load (desktop: ${desktop})`);
       const groups = tabs[0].getSettingDefinitions().filter((d) => d.type === 'group');
-      assert.deepEqual(groups.map((g) => g.heading), ['Embedding model', 'Index scope', 'Index', 'Diagnostics']);
+      assert.deepEqual(groups.map((g) => g.heading), ['Embedding model', 'Index scope', 'Index', 'Search scopes', 'Diagnostics']);
       assert.equal(plugin.downloads.state().kind, 'checking', 'the cache is not even read');
       plugin.onunload();
       await plugin.diagnostics.close();
@@ -430,7 +430,7 @@ test('index scope: the group sits between Embedding model and Diagnostics; Obsid
   const handlers = [];
   const { plugin, tabs } = await loadPlugin({ app: { vault: { getConfig: () => ['Archive'], on: (name, handler) => { handlers.push({ name, handler }); return { name }; } } } });
   const ids = tabs[0].getSettingDefinitions().filter((d) => d.type === 'group').map((d) => d.id);
-  assert.deepEqual(ids, ['embedding-model', 'index-scope', 'vault-index', 'diagnostics-logging']);
+  assert.deepEqual(ids, ['embedding-model', 'index-scope', 'vault-index', 'search-scopes', 'diagnostics-logging']);
   assert.deepEqual(handlers.map((h) => h.name), ['config-changed']);
   assert.equal(plugin.events?.length, 1, 'registered through the plugin, so Obsidian ends it');
   const causes = [];
