@@ -27,8 +27,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## 5. Docs
 
-- [ ] 5.1 `docs/api.md`: the section "Waiting for notes you wrote" (example: `supports('settle')`, write, `settle([path])`, `search`; `pending`; timeout resolves; only notes you wrote; excluded and missing answer settled; the fake's `holdSettle`), and "Not in 1.0 / Planned for `1.1`" reworded to additions behind `supports()` with `apiVersion` `1.0.0` until Latent 1.0.0 ([ADR 0011](../../../docs/adr/0011-api-version-stays-1-0-0-until-latent-1-0-0.md)). Read the example against `v1.ts` (names, option, result fields).
-- [ ] 5.2 `AGENTS.md` (status line with `index-settle`; the pitfall "The public API is a contract": no `apiVersion` bump before Latent 1.0.0, a new call gets a `supports()` feature, ADR 0011) and `docs/architecture.md` (`settle.ts` in the retrieval table, `holdsAsNow` and `hurry` in the vault-index table, the API row, the "Today" line).
+- [x] 5.1 `docs/api.md`: the section "Waiting for notes you wrote" (example: `supports('settle')`, write, `settle([path])`, `search`; `pending`; timeout resolves; only notes you wrote; excluded and missing answer settled; the fake's `holdSettle`), and "Not in 1.0 / Planned for `1.1`" reworded to additions behind `supports()` with `apiVersion` `1.0.0` until Latent 1.0.0 ([ADR 0011](../../../docs/adr/0011-api-version-stays-1-0-0-until-latent-1-0-0.md)). Read the example against `v1.ts` (names, option, result fields).
+- [x] 5.2 `AGENTS.md` (status line with `index-settle`; the pitfall "The public API is a contract": no `apiVersion` bump before Latent 1.0.0, a new call gets a `supports()` feature, ADR 0011) and `docs/architecture.md` (`settle.ts` in the retrieval table, `holdsAsNow` and `hurry` in the vault-index table, the API row, the "Today" line).
 
 ## 6. Manual checks (run in VERIFY)
 

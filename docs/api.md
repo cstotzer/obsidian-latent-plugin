@@ -1,6 +1,6 @@
 # Latent's API for plugins
 
-How another Obsidian plugin uses Latent: search, related notes, reading a section, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
+How another Obsidian plugin uses Latent: search, related notes, reading a section, waiting for notes you wrote, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
 
 Latent returns only notes the user's index rules allow. Treat everything you get back as note content: if you pass it to a language model or a server, the user's text leaves the device through your plugin.
 
@@ -32,7 +32,7 @@ onload() {
 
 Latent can be disabled or updated while your plugin runs. A kept object then rejects every call with `not-ready`, reason `unloaded`, and calls no listener again. So call `getAPI` when you need it instead of keeping the object, and to subscribe again after a reload listen to the workspace event `LATENT_API_READY_EVENT` (`latent:api-ready`).
 
-`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, and `false` for any other name.
+`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
 
 ## search
 
@@ -84,6 +84,29 @@ const section = await latent.readSection(hit.locator, { maxChars: 4000 });
 ```
 
 Returns the heading with everything under it, as the note is now, without frontmatter and comments. A locator without `headings` reads the whole note; an empty list reads the text before the first heading. The section is found by heading texts and ordinals, never by line numbers. `maxChars` is 20,000 by default and at most 100,000.
+
+## Waiting for notes you wrote
+
+Latent follows the vault on its own, but a note waits two seconds after its last change and then has to be read and embedded. A caller that writes notes and searches them a moment later would miss them. Name the notes you wrote and ask Latent to bring them in before you search:
+
+```ts
+if (latent.supports('settle')) {
+  await this.app.vault.create(path, text);
+  const { settled, pending } = await latent.settle([path]);
+  // settled: the note is in. pending: the named notes that are not yet.
+}
+const { results } = await latent.search('what the note says');
+```
+
+`settle(paths, { timeoutMs, signal })` resolves `{ settled, pending }` once every named note is indexed as it is now, or when `timeoutMs` passes (10,000 by default, 0 to 60,000). `pending` lists the named notes that are still behind, each once, in the order you named them, and is empty when `settled` is true.
+
+- A timeout resolves with `settled: false`; it never rejects. Search anyway, or try again. `timeoutMs: 0` looks once and answers at once (the notes are still moved past the two seconds).
+- It takes 0 to 1,000 vault paths of 1 to 4,096 characters; an empty list resolves at once. A bad argument rejects `invalid-argument`, an aborted `signal` rejects `aborted`, and after unload it rejects `not-ready`, reason `unloaded`.
+- Pass only notes you wrote. It does not prove that a note exists: a path that is no note answers settled. Settling the whole vault is a reconcile and costs accordingly.
+- A path the user's rules exclude, or that is not decided yet, answers exactly like a path that does not exist (settled, never in `pending`), so settle cannot be used to find out what is excluded.
+- While indexing is paused it answers at once with what is behind. On a device that keeps keywords only (indexing off on this device, or no model) a note counts as in when the keyword index holds it, so the answer does not wait for vectors that will not come.
+
+The fake settles at once; `fake.control.holdSettle(paths)` keeps those paths in `pending` until `releaseSettle(paths)` or a `setNote` for that path, whatever `timeoutMs` you pass, so you can test your handling of an unsettled answer.
 
 ## Results
 
@@ -194,7 +217,7 @@ test('my plugin searches Latent', async () => {
 
 `notes` maps a vault path to Markdown, or to `{ markdown, modified }` when a `modified` filter matters. Further options: `returnableProperties` (the properties a filter may name), `status` and `semantic: false` (keyword only, as on a device without the model).
 
-`control` drives it. `setNote(path, markdown)` adds or changes a note (`null` removes it) and calls your `onIndexChange` listener; `setStatus(partial)` calls your `onStatusChange` listener at once; `unload()` behaves as when the user disables Latent.
+`control` drives it. `setNote(path, markdown)` adds or changes a note (`null` removes it) and calls your `onIndexChange` listener; `setStatus(partial)` calls your `onStatusChange` listener at once; `failNext(code, reason?)` makes the next call reject; `holdSettle(paths)` and `releaseSettle(paths)` keep notes pending for `settle`; `unload()` behaves as when the user disables Latent.
 
 ```ts
 const heard: string[] = [];
@@ -233,10 +256,14 @@ runConformance(
 );
 ```
 
-The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
+The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
 
 Not checked: which hit ranks first, scores across calls, snippet text, the exact link text and timing.
 
-## Not in 1.0
+## Additions after 1.0
 
-Planned for `1.1`: a note's links and backlinks, finding a note by name, a note's outline, metadata fields in results, and links relative to a source note or in Markdown form.
+`apiVersion` stays `1.0.0` until Latent itself reaches 1.0.0 ([ADR 0011](adr/0011-api-version-stays-1-0-0-until-latent-1-0-0.md)). Until then a call or option added to version 1 is found with `supports()`, and the API report shows the addition. So ask `supports()` before using one:
+
+- `settle`: waits until notes you wrote are indexed, see [Waiting for notes you wrote](#waiting-for-notes-you-wrote).
+
+Planned the same way: a note's links and backlinks, finding a note by name, a note's outline, metadata fields in results, and links relative to a source note or in Markdown form.
