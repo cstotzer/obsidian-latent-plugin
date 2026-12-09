@@ -108,10 +108,11 @@ export class SearchService {
     const modeAsked = SEARCH_MODES.includes(asked as SearchMode) ? (asked as SearchMode) : 'invalid';
     try {
       if (!this.started) throw new SearchError('not-ready', undefined, 'starting');
-      return await this.run(validateRequest(query, options, {
-          isReturnable: (name) => this.deps.scope.isReturnable(name),
-          scopeFilter: (name) => this.deps.scopes.filterOf(name),
-        }));
+      const request = validateRequest(query, options, {
+        isReturnable: (name) => this.deps.scope.isReturnable(name),
+        scopeFilter: (name) => this.deps.scopes.filterOf(name),
+      });
+      return await this.run(request);
     } catch (error) {
       const failure = isSearchError(error) ? error : new SearchError('internal');
       if (failure.code === 'internal' || failure.code === 'backend-failed') {
