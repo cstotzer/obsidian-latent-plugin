@@ -279,7 +279,7 @@ export default class LatentPlugin extends Plugin {
     this.registerSearch(searchService);
     this.registerRelated();
     // The services exist: offer the API now, so other plugins can subscribe before the index starts.
-    this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope }, indexSync);
+    this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope, scopes: searchScopes }, indexSync);
     // Once the layout is ready (before that, Obsidian reports every file as created): watch the
     // vault, load the saved index in the background and bring it up to date.
     this.app.workspace.onLayoutReady(() => {
@@ -417,7 +417,7 @@ export default class LatentPlugin extends Plugin {
   /** `api.v1` (public-api) over the retrieval services; it answers `starting` until they start. */
   private registerPublicApi(
     logger: Logger,
-    index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope'> & { vaultIndex: VaultIndex },
+    index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope' | 'scopes'> & { vaultIndex: VaultIndex },
     indexSync: IndexSync,
   ): void {
     const { searchService, relatedService, sectionReader } = this;

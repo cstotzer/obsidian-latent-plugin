@@ -10,7 +10,7 @@ import type { LatentErrorCode } from './errors';
  * A feature of the API, for `supports`. An open enum: ask `supports` before using a feature that is
  * newer than 1.0.
  */
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | (string & {});
 
 /** What a hit stands for: one section of a note, or a whole note. */
 export type SearchLevel = 'section' | 'note';
@@ -45,6 +45,15 @@ export interface SearchOptions {
   readonly mode?: SearchMode;
   /** Only notes that match. */
   readonly where?: Filter;
+  /**
+   * The name of one of the user's search scopes (see `scopes()`): only notes that match the scope's
+   * filter and `where` both are returned. Matched ignoring case and surrounding spaces. Rejects
+   * `invalid-argument` when no scope has this name, when the scope cannot be used (its filter or name
+   * needs fixing in Latent's settings) and when it is not a non-empty string. A scope only narrows a
+   * search inside what the user allows Latent to index; it is not access control. Check
+   * `supports('scopes')` first.
+   */
+  readonly scope?: string;
   /** Stops the call, which then rejects with `aborted`. */
   readonly signal?: AbortSignal;
 }
@@ -57,6 +66,15 @@ export interface RelatedOptions {
   readonly level?: SearchLevel;
   /** Only notes that match. */
   readonly where?: Filter;
+  /**
+   * The name of one of the user's search scopes (see `scopes()`): only notes that match the scope's
+   * filter and `where` both are returned. Matched ignoring case and surrounding spaces. Rejects
+   * `invalid-argument` when no scope has this name, when the scope cannot be used (its filter or name
+   * needs fixing in Latent's settings) and when it is not a non-empty string. A scope only narrows a
+   * search inside what the user allows Latent to index; it is not access control. Check
+   * `supports('scopes')` first.
+   */
+  readonly scope?: string;
   /** Stops the call, which then rejects with `aborted`. */
   readonly signal?: AbortSignal;
 }
@@ -67,6 +85,14 @@ export interface ReadSectionOptions {
   readonly maxChars?: number;
   /** Stops the call, which then rejects with `aborted`. */
   readonly signal?: AbortSignal;
+}
+
+/** One of the user's named search scopes, as `scopes()` lists it. */
+export interface SearchScope {
+  /** The name to pass as `scope`: trimmed, as the user typed it. */
+  readonly name: string;
+  /** False when its filter or name needs fixing in Latent's settings; naming it rejects `invalid-argument`. */
+  readonly usable: boolean;
 }
 
 /** The options of `settle`. */
@@ -220,6 +246,15 @@ export interface LatentV1 {
    * @param options - see `ReadSectionOptions`.
    */
   readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
+
+  /**
+   * The search scopes the user defined in Latent's settings, in the order of the settings. Check
+   * `supports('scopes')` first. Each has a `name` to pass as the `scope` option of `search` and
+   * `related`, and says whether it is `usable` now. The filter behind a scope is never shown. There is
+   * no change event: ask again when you need the list. A scope only narrows a search; it is not access
+   * control.
+   */
+  scopes(): Promise<readonly SearchScope[]>;
 
   /**
    * Waits until the notes you name are indexed as they are now, so a search finds what you just wrote.

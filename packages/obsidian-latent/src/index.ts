@@ -21,6 +21,7 @@ export type {
   SearchMode,
   SearchOptions,
   SearchResponse,
+  SearchScope,
   SectionText,
   SettleOptions,
   SettleResult,
