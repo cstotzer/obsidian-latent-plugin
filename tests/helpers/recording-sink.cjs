@@ -30,6 +30,7 @@ function recordingSink() {
     reconciled() {
       sink.reconciles++;
     },
+    isBuilt: () => sink.reconciles > 0,
   };
   return sink;
 }
