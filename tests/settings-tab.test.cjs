@@ -223,3 +223,15 @@ test('the five index scope keys are read and saved through the indexScope sectio
   assert.deepEqual(store.storage.data.excludeRules, [{ kind: 'folder', value: 'Private' }]);
   assert.equal(store.storage.data.settingsVersion, 1);
 });
+
+test('a group can ask the tab to read its definitions again through the view (search-scopes design Q4)', () => {
+  let view = null;
+  const group = { info: { id: 'rows', heading: 'Rows', order: 100 }, definitions: (_context, tabView) => { view = tabView; return []; } };
+  const { tab } = makeTab({}, { groups: [group] });
+  tab.getSettingDefinitions();
+  assert.equal(tab.updates, 0);
+  view.update();
+  assert.equal(tab.updates, 1);
+  view.update();
+  assert.equal(tab.updates, 2);
+});
