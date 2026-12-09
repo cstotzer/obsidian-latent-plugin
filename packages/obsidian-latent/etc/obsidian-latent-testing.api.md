@@ -21,6 +21,10 @@ export interface ConformanceControl {
 export interface ConformanceFixture {
     readonly excluded: readonly string[];
     readonly excludedFolder: string;
+    readonly links: {
+        readonly resolved: Readonly<Record<string, Readonly<Record<string, number>>>>;
+        readonly unresolved: Readonly<Record<string, Readonly<Record<string, number>>>>;
+    };
     readonly notes: Readonly<Record<string, string>>;
     readonly returnableProperties: readonly string[];
     readonly scopes: readonly {
@@ -30,7 +34,7 @@ export interface ConformanceFixture {
 }
 
 // @public
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links';
 
 // @public
 export interface ConformanceOptions {
@@ -47,6 +51,7 @@ export interface FakeControl {
     failNext(code: LatentErrorCode, reason?: NotReadyReason): void;
     holdSettle(paths: readonly string[]): void;
     releaseSettle(paths: readonly string[]): void;
+    setLinks(links: FakeLinks): void;
     setNote(path: string, note: FakeNote | null): void;
     setScopes(scopes: readonly FakeScope[]): void;
     setStatus(status: Partial<IndexStatus>): void;
@@ -63,12 +68,19 @@ export interface FakeLatent {
 // @public
 export interface FakeLatentOptions {
     readonly excluded?: readonly string[];
+    readonly links?: FakeLinks;
     readonly notes: Readonly<Record<string, FakeNote>>;
     readonly returnableProperties?: readonly string[];
     readonly scopes?: readonly FakeScope[];
     readonly semantic?: boolean;
     readonly status?: Partial<IndexStatus>;
 }
+
+// @public
+export type FakeLinks = Readonly<Record<string, {
+    readonly out?: Readonly<Record<string, number>>;
+    readonly unresolved?: Readonly<Record<string, number>>;
+}>>;
 
 // @public
 export type FakeNote = string | {
@@ -83,7 +95,7 @@ export interface FakeScope {
 }
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | (string & {});
 
 // @public
 export type Filter = {
@@ -155,6 +167,7 @@ export type LatentErrorCode = 'not-ready' | 'invalid-argument' | 'not-found' | '
 // @public
 export interface LatentV1 {
     readonly apiVersion: string;
+    links(path: string, options?: LinksOptions): Promise<LinksResponse>;
     onIndexChange(listener: (change: IndexChange) => void): Unsubscribe;
     onStatusChange(listener: (status: IndexStatus) => void): Unsubscribe;
     readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
@@ -164,6 +177,44 @@ export interface LatentV1 {
     settle(paths: readonly string[], options?: SettleOptions): Promise<SettleResult>;
     status(): IndexStatus;
     supports(feature: Feature): boolean;
+}
+
+// @public
+export type LinkDirection = 'out' | 'in' | 'both';
+
+// @public
+export interface LinkHit {
+    readonly degree: number;
+    readonly hub: boolean;
+    readonly link: string;
+    readonly mentions: number;
+    readonly path: string;
+    readonly score?: number;
+    readonly title: string;
+}
+
+// @public
+export interface LinksOptions {
+    readonly direction?: LinkDirection;
+    readonly limit?: number;
+    readonly query?: string;
+    readonly scope?: string;
+    readonly signal?: AbortSignal;
+    readonly where?: Filter;
+}
+
+// @public
+export interface LinksResponse {
+    readonly backlinks: readonly LinkHit[];
+    readonly mode?: SearchMode;
+    readonly outgoing: readonly LinkHit[];
+    readonly partial: boolean;
+    readonly totals: {
+        readonly outgoing: number;
+        readonly backlinks: number;
+        readonly unresolved: number;
+    };
+    readonly unresolved: readonly UnresolvedLink[];
 }
 
 // @public
@@ -255,6 +306,12 @@ export interface SettleOptions {
 export interface SettleResult {
     readonly pending: readonly string[];
     readonly settled: boolean;
+}
+
+// @public
+export interface UnresolvedLink {
+    readonly mentions: number;
+    readonly text: string;
 }
 
 // @public

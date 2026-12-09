@@ -13,6 +13,7 @@ import type { Timers } from '../core/embedding/model-files';
 import type { IndexScope } from '../core/index-scope/scope';
 import type { LinkText } from '../core/ports/link-text';
 import type { KeywordIndex } from '../core/retrieval/keyword-index';
+import type { LinksService } from '../core/retrieval/links';
 import type { SectionReader } from '../core/retrieval/read-section';
 import type { RelatedService } from '../core/retrieval/related';
 import type { SearchScopes } from '../core/retrieval/search-scopes';
@@ -21,18 +22,19 @@ import type { SettleService } from '../core/retrieval/settle';
 import type { VaultIndex } from '../core/vault-index/vault-index';
 import { toLatentError } from './errors';
 import { createApiEvents } from './events';
-import { mapResponse, mapSection } from './mapping';
+import { mapLinks, mapResponse, mapSection } from './mapping';
 import { mapStatus } from './status';
 
 export const API_VERSION = '1.0.0';
 /** `apiVersion` stays `1.0.0` until Latent 1.0.0 (ADR 0011): a call added since is found with `supports()`. */
-const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'];
+const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links'];
 
 export interface LatentV1Deps {
   readonly search: Pick<SearchService, 'search' | 'keywordOnlyReason' | 'isStarted'>;
   readonly related: Pick<RelatedService, 'related'>;
   readonly sections: Pick<SectionReader, 'readSection'>;
   readonly settle: Pick<SettleService, 'settle'>;
+  readonly links: Pick<LinksService, 'links'>;
   /** The user's search scopes, listed by name and usability; never their filters. */
   readonly scopes: Pick<SearchScopes, 'list'>;
   readonly vaultIndex: Pick<VaultIndex, 'status' | 'subscribe' | 'subscribeChanges'>;
@@ -50,10 +52,10 @@ export interface LatentV1Handle {
   readonly dispose: () => void;
 }
 
-type CallName = 'search' | 'related' | 'readSection' | 'settle' | 'scopes';
+type CallName = 'search' | 'related' | 'readSection' | 'settle' | 'scopes' | 'links';
 
 export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
-  const { search, related, sections, settle, scopes, vaultIndex, keywords, scope, linkText, timers, now, log } = deps;
+  const { search, related, sections, settle, links, scopes, vaultIndex, keywords, scope, linkText, timers, now, log } = deps;
   let disposed = false;
 
   const status = (): IndexStatus =>
@@ -137,6 +139,12 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
         // New plain objects with the two public keys, whatever core holds.
         async () => scopes.list().map(({ name, usable }) => ({ name, usable })),
         (list) => ({ scopes: list.length }),
+      ),
+    links: (path, options) =>
+      answer(
+        'links',
+        async () => mapLinks(await links.links(path, options), linkText),
+        (result) => ({ outgoing: result.outgoing.length, backlinks: result.backlinks.length, unresolved: result.unresolved.length }),
       ),
     onStatusChange: (listener) => events.onStatusChange(listener),
     onIndexChange: (listener) => events.onIndexChange(listener),

@@ -2,8 +2,9 @@
 // a field added in core never reaches a caller unless it is mapped here, and a caller who changes a
 // result changes nothing of Latent's. Absent keys are left out. The link is added here, from the port.
 
-import type { Hit, Locator, SearchResponse, SectionText } from '../../packages/obsidian-latent/src';
+import type { Hit, LinkHit, LinksResponse, Locator, SearchResponse, SectionText } from '../../packages/obsidian-latent/src';
 import type { LinkText } from '../core/ports/link-text';
+import type { LinkHit as CoreLinkHit, LinksResponse as CoreLinksResponse } from '../core/retrieval/links';
 import type { SectionText as CoreSectionText } from '../core/retrieval/read-section';
 import type { Locator as CoreLocator, SearchHit, SearchResponse as CoreSearchResponse } from '../core/retrieval/search';
 
@@ -28,4 +29,20 @@ export function mapResponse({ results, partial, mode }: CoreSearchResponse, link
 
 export function mapSection({ locator, text, stale, truncated }: CoreSectionText, links: LinkText): SectionText {
   return { locator: mapLocator(locator), link: linkFor(locator, links), text, stale, ...(truncated ? { truncated } : {}) };
+}
+
+function mapLinkHit({ path, title, mentions, degree, hub, score }: CoreLinkHit, links: LinkText): LinkHit {
+  return { path, title, link: links.linkText(path), mentions, degree, hub, ...(score === undefined ? {} : { score }) };
+}
+
+/** A links answer field by field: no field core adds later reaches a caller unless it is named here. */
+export function mapLinks({ outgoing, backlinks, totals, unresolved, partial, mode }: CoreLinksResponse, links: LinkText): LinksResponse {
+  return {
+    outgoing: outgoing.map((hit) => mapLinkHit(hit, links)),
+    backlinks: backlinks.map((hit) => mapLinkHit(hit, links)),
+    totals: { outgoing: totals.outgoing, backlinks: totals.backlinks, unresolved: totals.unresolved },
+    unresolved: unresolved.map(({ text, mentions }) => ({ text, mentions })),
+    partial,
+    ...(mode ? { mode } : {}),
+  };
 }

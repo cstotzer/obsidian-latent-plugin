@@ -13,7 +13,7 @@ export interface AppLike {
 }
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | (string & {});
 
 // @public
 export type Filter = {
@@ -101,6 +101,7 @@ export type LatentErrorCode = 'not-ready' | 'invalid-argument' | 'not-found' | '
 // @public
 export interface LatentV1 {
     readonly apiVersion: string;
+    links(path: string, options?: LinksOptions): Promise<LinksResponse>;
     onIndexChange(listener: (change: IndexChange) => void): Unsubscribe;
     onStatusChange(listener: (status: IndexStatus) => void): Unsubscribe;
     readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
@@ -110,6 +111,44 @@ export interface LatentV1 {
     settle(paths: readonly string[], options?: SettleOptions): Promise<SettleResult>;
     status(): IndexStatus;
     supports(feature: Feature): boolean;
+}
+
+// @public
+export type LinkDirection = 'out' | 'in' | 'both';
+
+// @public
+export interface LinkHit {
+    readonly degree: number;
+    readonly hub: boolean;
+    readonly link: string;
+    readonly mentions: number;
+    readonly path: string;
+    readonly score?: number;
+    readonly title: string;
+}
+
+// @public
+export interface LinksOptions {
+    readonly direction?: LinkDirection;
+    readonly limit?: number;
+    readonly query?: string;
+    readonly scope?: string;
+    readonly signal?: AbortSignal;
+    readonly where?: Filter;
+}
+
+// @public
+export interface LinksResponse {
+    readonly backlinks: readonly LinkHit[];
+    readonly mode?: SearchMode;
+    readonly outgoing: readonly LinkHit[];
+    readonly partial: boolean;
+    readonly totals: {
+        readonly outgoing: number;
+        readonly backlinks: number;
+        readonly unresolved: number;
+    };
+    readonly unresolved: readonly UnresolvedLink[];
 }
 
 // @public
@@ -198,6 +237,12 @@ export interface SettleOptions {
 export interface SettleResult {
     readonly pending: readonly string[];
     readonly settled: boolean;
+}
+
+// @public
+export interface UnresolvedLink {
+    readonly mentions: number;
+    readonly text: string;
 }
 
 // @public

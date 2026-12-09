@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { checkSearch, checkRelated, checkReadSection, checkSettle, throwIfAborted, compileFilter, isUsableFilter } = loadSource(
+const { checkSearch, checkRelated, checkReadSection, checkSettle, checkLinks, throwIfAborted, compileFilter, isUsableFilter } = loadSource(
   '../packages/obsidian-latent/src/testing/requests.ts',
 );
 const { isLatentError } = loadSource('../packages/obsidian-latent/src/errors.ts');
@@ -195,4 +195,35 @@ test('isUsableFilter: the same checks as a caller\'s where, without throwing', (
   for (const filter of [{ property: 'salary', op: 'exists' }, { tag: 'a', folder: 'b' }, null, 'text', [], {}]) {
     assert.equal(isUsableFilter(filter, returnable), false, JSON.stringify(filter));
   }
+});
+
+// --- links (link-graph design Q8): the checks of Latent's links call ------------------------------------
+
+const links = (path, options) => checkLinks(path, options, returnable, scopeFilter);
+
+test('links: defaults, directions, limits, query', () => {
+  assert.deepEqual(links('a.md'), { path: 'a.md', query: null, direction: 'both', limit: 20, where: undefined, signal: undefined });
+  for (const direction of ['out', 'in', 'both']) assert.equal(links('a.md', { direction }).direction, direction);
+  for (const direction of ['sideways', '', null, 3]) refused(() => links('a.md', { direction }));
+  for (const limit of [0, 101, 1.5, '5', null, NaN]) refused(() => links('a.md', { limit }));
+  assert.equal(links('a.md', { limit: 100 }).limit, 100);
+  assert.equal(links('a.md', { query: ' pear ' }).query, 'pear');
+  for (const query of ['', '  ', 'a'.repeat(1001), 4, null]) refused(() => links('a.md', { query }));
+  assert.equal(links('a.md', { query: 'a'.repeat(1000) }).query.length, 1000);
+  for (const path of ['', undefined, null, 4]) refused(() => links(path));
+  refused(() => links('a.md', 'out'));
+});
+
+test('links: where and scope are checked as for a search, and ANDed', () => {
+  assert.deepEqual(links('a.md', { where: { tag: 'x' } }).where, { tag: 'x' });
+  assert.deepEqual(links('a.md', { scope: 'wiki' }).where, { folder: 'Wiki' });
+  assert.deepEqual(links('a.md', { scope: 'wiki', where: { tag: 'x' } }).where, { all: [{ folder: 'Wiki' }, { tag: 'x' }] });
+  refused(() => links('a.md', { scope: 'nowhere' }));
+  refused(() => links('a.md', { where: { property: 'salary', op: 'exists' } }));
+  refused(() => links('a.md', { scope: 'wiki', where: { author: 'x' } }));
+});
+
+test('links: the signal is passed on and further keys are ignored', () => {
+  const { signal } = new AbortController();
+  assert.equal(links('a.md', { signal, level: 'section', mode: 'keyword' }).signal, signal);
 });

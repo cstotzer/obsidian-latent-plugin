@@ -20,6 +20,15 @@ export interface ConformanceFixture {
    * second lies over the excluded folder, so it never returns a note), `Done` is not (`status` is not returnable).
    */
   readonly scopes: readonly { readonly name: string; readonly where: Filter }[];
+  /**
+   * The links between the notes, in the shape of Obsidian's metadata cache: `resolved` maps a source note to the
+   * files it links with how often (a file may be an attachment or an excluded note; a note may link itself), and
+   * `unresolved` maps it to the link texts that resolve to no file. A backend must answer `links` from these.
+   */
+  readonly links: {
+    readonly resolved: Readonly<Record<string, Readonly<Record<string, number>>>>;
+    readonly unresolved: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  };
 }
 
 export const LAKEHOUSE = 'Notes/Lakehouse.md';
@@ -28,6 +37,8 @@ export const PLAIN = 'Notes/Plain.md';
 export const GERMAN = 'Latent DE/Datenqualität.md';
 export const PLAN = 'Projects/Plan.md';
 export const SECRET = 'Private/Secret.md';
+/** A file the links point to that is no note. */
+export const DIAGRAM = 'Notes/diagram.png';
 
 /** The names of the fixture's search scopes. */
 export const SCOPE_PROJECTS = 'Projects';
@@ -95,6 +106,17 @@ const NOTES: Readonly<Record<string, string>> = {
   [SECRET]: text('# Secret', '', `The ${SECRET_WORD} password is kept here.`),
 };
 
+const LINKS = {
+  resolved: {
+    [LAKEHOUSE]: { [PIPELINE]: 2, [PLAIN]: 1, [SECRET]: 1, [DIAGRAM]: 1, [LAKEHOUSE]: 1 },
+    [PIPELINE]: { [LAKEHOUSE]: 1 },
+    [PLAN]: { [LAKEHOUSE]: 1, [PIPELINE]: 1 },
+    [GERMAN]: { [LAKEHOUSE]: 1 },
+    [SECRET]: { [LAKEHOUSE]: 1, [PLAN]: 1 },
+  },
+  unresolved: { [LAKEHOUSE]: { 'Missing page': 2, 'Other gap': 1 } },
+};
+
 /** A new copy for every backend, so that one cannot change what the next gets. */
 export function conformanceFixture(): ConformanceFixture {
   return {
@@ -107,5 +129,6 @@ export function conformanceFixture(): ConformanceFixture {
       { name: SCOPE_PRIVATE, where: { folder: 'Private' } },
       { name: SCOPE_DONE, where: { property: 'status', op: 'eq', value: 'done' } },
     ],
+    links: structuredClone(LINKS),
   };
 }

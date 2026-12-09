@@ -430,8 +430,8 @@ export default class LatentPlugin extends Plugin {
     index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope' | 'scopes'> & { vaultIndex: VaultIndex },
     indexSync: IndexSync,
   ): void {
-    const { searchService, relatedService, sectionReader } = this;
-    if (!searchService || !relatedService || !sectionReader) throw new Error('The retrieval services are created first.');
+    const { searchService, relatedService, sectionReader, linksService } = this;
+    if (!searchService || !relatedService || !sectionReader || !linksService) throw new Error('The retrieval services are created first.');
     const log = logger.forSource('public-api');
     // Settle (index-settle) waits on the vault index and moves notes forward in the sync; it is disposed with the API.
     const settle = new SettleService({ scope: index.scope, index: index.vaultIndex, sync: indexSync, timers });
@@ -441,6 +441,7 @@ export default class LatentPlugin extends Plugin {
       search: searchService,
       related: relatedService,
       sections: sectionReader,
+      links: linksService,
       linkText: new ObsidianLinkText(this.app),
       timers,
       now: () => performance.now(),
