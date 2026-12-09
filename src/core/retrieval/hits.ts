@@ -12,7 +12,7 @@ import type { SearchLevel } from './request';
 import type { Locator, SearchHit } from './search';
 import { locateAndSnip } from './snippets';
 
-const titleOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+export const titleOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 
 export interface AllowDeps {
   readonly scope: Pick<IndexScope, 'decide'>;
