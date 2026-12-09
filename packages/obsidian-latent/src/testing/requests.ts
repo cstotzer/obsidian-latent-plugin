@@ -210,6 +210,21 @@ export function checkReadSection(locator: unknown, options?: unknown): ReadReque
   return { ...checked, maxChars, signal: signal as AbortSignal | undefined };
 }
 
+export interface SettleRequest {
+  readonly paths: readonly string[];
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal | undefined;
+}
+
+/** `settle`: 0 to 1,000 paths of 1 to 4,096 characters and a `timeoutMs` of 0 to 60,000 (the fake has no clock, so it only checks it). */
+export function checkSettle(paths: unknown, options?: unknown): SettleRequest {
+  if (!Array.isArray(paths) || paths.length > 1_000) refuse();
+  if (!paths.every((path) => isText(path) && path !== '' && path.length <= 4_096)) refuse();
+  const { timeoutMs = 10_000, signal } = optionsOf(options);
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 60_000) refuse();
+  return { paths: paths as string[], timeoutMs, signal: signal as AbortSignal | undefined };
+}
+
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw createLatentError('aborted');
 }

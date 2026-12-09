@@ -12,6 +12,7 @@ const obsidianStub = require('./obsidian-stub.cjs');
 
 const { RelatedService } = loadSource('core/retrieval/related.ts');
 const { SectionReader } = loadSource('core/retrieval/read-section.ts');
+const { SettleService } = loadSource('core/retrieval/settle.ts');
 const { createLatentV1 } = loadSource('api/latent-v1.ts');
 const { ObsidianLinkText } = loadSource('adapters/obsidian/link-text.ts', { obsidian: obsidianStub });
 
@@ -62,8 +63,17 @@ function builtInBackend({ semantic, logs }) {
       log: sectionLog.log,
     });
     sections.start();
+    // Narrow on purpose (index-settle design Q5): `setNote` indexes at once, so there is nothing to hurry, and no
+    // fake timers or IndexSync can hang the suite. The real waiting is proven in tests/retrieval-settle.test.cjs.
+    const settle = new SettleService({
+      scope: run.scope,
+      index: run.index,
+      sync: { hurry() {}, isPaused: () => false, embeds: () => semantic },
+      timers: fakeTimers(),
+    });
     const handle = createLatentV1({
       search: run.service,
+      settle,
       related,
       sections,
       vaultIndex: run.index,
@@ -95,10 +105,14 @@ function builtInBackend({ semantic, logs }) {
           run.reader.stamps.set(path, { mtime: 2000 + ++changes, size: markdown.length });
           await run.index.sync([path], undefined, semantic);
         },
-        unload: () => handle.dispose(),
+        unload() {
+          handle.dispose();
+          settle.dispose();
+        },
       },
       dispose() {
         handle.dispose();
+        settle.dispose();
         run.index.dispose();
       },
     };
