@@ -355,7 +355,8 @@ export class VaultIndex {
     if (by === 'device-off' && run.reason === 'user') return;
     run.cancelled = by;
     run.finishKeywords = readKeywords && by === 'user' && run.kind === 'reconcile' && !this.deps.keywords.isBuilt();
-    run.wake?.();
+    // A run that finishes the keyword read still waits for Obsidian's metadata (bounded) before it reads.
+    if (!run.finishKeywords) run.wake?.();
   }
 
   private dropReconcile(): void {
@@ -724,7 +725,7 @@ export class VaultIndex {
     try {
       if (earlier.length > 0) {
         await Promise.all(earlier);
-        if (this.stopped(run)) return await this.end(run);
+        if (this.halted(run)) return await this.end(run);
       }
       const ready = await deps.model.isReady();
       if (this.disposed) return { outcome: 'cancelled' };
@@ -768,11 +769,11 @@ export class VaultIndex {
     const { deps } = this;
     const reconcile = run.kind === 'reconcile';
     // A sync takes each note as it is: one without metadata is read at its `changed` event.
-    // Before Obsidian's metadata is ready no note can be read, so a cancel ends this wait at once.
-    if (reconcile && !this.stopped(run)) await this.waitForMetadata(run);
-    if (this.stopped(run)) return;
+    // A cancel that lets the keyword index finish its read keeps this wait; any other stop ends it.
+    if (reconcile && !this.halted(run)) await this.waitForMetadata(run);
+    if (this.halted(run)) return;
     run.total = reconcile ? deps.scope.count().inScope : run.paths.length;
-    if (reconcile && run.embed) this.noticeIfFirstBuild(run, run.total);
+    if (reconcile && run.embed && !this.stopped(run)) this.noticeIfFirstBuild(run, run.total);
     this.progress(run);
 
     const builtNow = { chunker: CHUNKER_VERSION, properties: this.indexedProperties() };

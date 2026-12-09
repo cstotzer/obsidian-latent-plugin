@@ -179,15 +179,19 @@ test('cancel before any note was stored leaves idle', async () => {
   assert.match(statusText(index.status()), /^Cancelled after 0 of 1 note\. 1 note in scope is not indexed\.$/);
 });
 
-test('cancel ends the metadata wait', async () => {
-  const { index, reader, timers } = setup({ files: notes(2) });
+test('cancel ends the metadata wait once the keyword index has read the vault', async () => {
+  // Before that, a cancel lets the keyword read finish first (design D12, tests/vault-index-keywords.test.cjs).
+  const { index, reader, timers, keywords } = setup({ files: notes(2) });
+  await index.reconcile('load', false);
+  assert.equal(keywords.reconciles, 1);
+  const before = reader.reads.length;
   reader.ready = false;
   const build = index.build();
   await settle();
   index.cancel();
   assert.deepEqual(await build, { outcome: 'cancelled' });
   assert.equal(timers.pendingCount, 0);
-  assert.deepEqual(reader.reads, []);
+  assert.equal(reader.reads.length, before);
 });
 
 // --- failures ----------------------------------------------------------------------------------
