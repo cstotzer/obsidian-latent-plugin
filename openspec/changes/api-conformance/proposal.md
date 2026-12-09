@@ -17,6 +17,7 @@ This change is **L9b** of roadmap row L9 (split at the `public-api-v1` BRIEF; fi
 - **The suite runs in `npm test`** on every OS (`tests/api-conformance.test.cjs`): against the **built-in backend** (real core built from the fixture vault over the test fakes and fake-indexeddb, with the concept embedder, through `createLatentV1`), hybrid and keyword-only, and against the fake. A deliberately broken backend proves the cases catch what they claim to.
 - **CI**: `npm run api:check` becomes a required step (no `--if-present`).
 - **The first status after a load no longer says `ready` with counts 0/0** (pick 8): `status()` answers `starting` until the keyword index has read the vault once after a start (unless indexing is paused), because until then `counts` are not what a search can return. The cause and the fix are in design.md (D5).
+- **A cancel of the first run after a start lets keyword search read the vault first** (VERIFY-2 warning W1): today such a cancel leaves the keyword index empty and `status()` `starting` until the next reconcile, up to 30 minutes. A user cancel of a reconcile now stops the embedding as before but finishes the keyword read while the keyword index has not read the vault since the start; Pause and every other stop still stop at once (design D12).
 - **Docs**: `docs/api.md` ("Testing your plugin"), `docs/architecture.md`, `docs/ci-and-releases.md`, `AGENTS.md` (a contract change updates the fake and the suite in the same change).
 
 ## Capabilities
@@ -28,8 +29,9 @@ None.
 ### Modified Capabilities
 
 - `public-api`: ADDED requirements for the fake, the conformance suite, the backends that pass it, and keeping the test tools out of Latent's bundle; MODIFIED "The status says what works on this device" (the `starting` state lasts until the keyword index has read the vault after a start).
+- `vault-index`: ADDED "A cancel lets keyword search read the vault first"; MODIFIED "A build can be cancelled" (its scenario "Cancel a run that started on its own" adds that the keyword index holds every note in scope). The rule did not fit the MODIFIED requirement under 500 characters, so it is its own requirement (D12).
 
-No delta for `retrieval`, `vault-index` or `diagnostics-logging`: the status fix only reads a flag the keyword index already keeps, and no log line changes.
+No delta for `retrieval` or `diagnostics-logging`: the status fix only reads a flag the keyword index already keeps, and no log line changes.
 
 ## Settings, log output, public API
 
@@ -59,8 +61,8 @@ None open is touched. No new gap: anything this change cannot fix is listed in d
 ## Impact
 
 - **New code**: `packages/obsidian-latent/src/testing/` (entry, Markdown model, request checks, the fake, the fixture, checks, the suite), `packages/obsidian-latent/api-extractor.testing.json`, `packages/obsidian-latent/etc/obsidian-latent-testing.api.md`; tests `tests/api-fake*.test.cjs`, `tests/api-conformance*.test.cjs`, a helper that builds the built-in backend from the fixture.
-- **Changed code**: `src/core/retrieval/keyword-index.ts` (`isBuilt()`), `src/api/status.ts` and `src/api/latent-v1.ts` (the status fix), root `package.json` scripts (`api:check`, `api:report` run both configs), `eslint-rules/folder-boundaries.mjs` (nothing in `src/` imports the testing entry) with fixture and test lines, `tests/bundle.test.cjs`, `.github/workflows/ci.yml` (`api:check` required, two comments).
-- **Bundle**: `main.js` unchanged apart from the status fix (a few bytes); the testing entry is never imported from `src/`.
+- **Changed code**: `src/core/retrieval/keyword-index.ts` (`isBuilt()`), `src/core/vault-index/keyword-sink.ts` (`KeywordSink.isBuilt()`) and `src/core/vault-index/vault-index.ts` (a user cancel finishes the first keyword read, D12), `src/api/status.ts` and `src/api/latent-v1.ts` (the status fix), root `package.json` scripts (`api:check`, `api:report` run both configs), `eslint-rules/folder-boundaries.mjs` (nothing in `src/` imports the testing entry) with fixture and test lines, `tests/bundle.test.cjs`, `.github/workflows/ci.yml` (`api:check` required, two comments).
+- **Bundle**: `main.js` unchanged apart from the status fix and the cancel fix (a few hundred bytes); the testing entry is never imported from `src/`.
 - **Dependencies**: none added.
 - **ADRs**: none (pick 10; ADR 0010 already names the suite).
 - **Version**: `0.9.0` → `0.10.0` at ARCHIVE; BRAT beta `0.10.0-beta.N` at gate V. API version stays `1.0.0`.

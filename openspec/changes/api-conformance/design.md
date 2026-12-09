@@ -22,7 +22,7 @@ Christoph accepted picks 1 to 12 as recommended on 2026-12-08 in the api-conform
 
 | # | Pick | Accepted | Here |
 | --- | --- | --- | --- |
-| 1 | One change, about 11 tasks, `0.10.0`; above 15 tasks the status fix leaves for a fast track and the docs shrink to `docs/api.md` | 13 tasks, no split | tasks.md |
+| 1 | One change, about 11 tasks, `0.10.0`; above 15 tasks the status fix leaves for a fast track and the docs shrink to `docs/api.md` | 15 tasks, no split (13 until UPDATE-3 added 4.2 and 4.3, D12) | tasks.md |
 | 2 | A separate entry `obsidian-latent/testing` with its own report; main entry and report unchanged; imported by path until L12 | as picked | D1 |
 | 3 | `createFakeLatent({ notes, excluded?, returnableProperties?, status?, semantic? })` → `{ api, v1, control }`; sections as core, term-overlap ranking, `link` = path without `.md` + `#` + last heading, the same checks, limits and codes, `control` (`setStatus`, `setNote`, `failNext`, `unload`); no timers, I/O or dependency | as picked | D2 |
 | 4 | `runConformance(name, createBackend, { test })`, own fixture (about 6 notes), optional `control`, cases gated by `supports()` and reported as skipped, a fresh backend per case group | as picked; the options became `{ test, skip?, unsupported? }` and skips are declared up front (Christoph, APPLY-1 answer, 2026-12-08) | D3 |
@@ -37,7 +37,7 @@ Christoph accepted picks 1 to 12 as recommended on 2026-12-08 in the api-conform
 
 ## Decisions
 
-The decisions below that went beyond the accepted picks (D1 to D8; the brief's open questions Q1 to Q7 map as Q1 → D2, Q2 → D3, Q3 → D6, Q4 → D1, Q5 → D5, Q6 → D7, Q7 → D8) were accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z (message `cmsg_01JFeYtwwdns7gBVg3jASaW5VfCxLp8JcX4Xu9P2w4xXfV`; runs file `latent/runs/api-conformance.md`, row 4), with the gate P findings of UPDATE-1 folded in (D4 grouping, D6 wrappers). No decision in this design is Proposed any more.
+The decisions below that went beyond the accepted picks (D1 to D8; the brief's open questions Q1 to Q7 map as Q1 → D2, Q2 → D3, Q3 → D6, Q4 → D1, Q5 → D5, Q6 → D7, Q7 → D8) were accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z (message `cmsg_01JFeYtwwdns7gBVg3jASaW5VfCxLp8JcX4Xu9P2w4xXfV`; runs file `latent/runs/api-conformance.md`, row 4), with the gate P findings of UPDATE-1 folded in (D4 grouping, D6 wrappers). D12 (UPDATE-3) was accepted by Christoph on 2026-12-09 (see D12). No decision in this design is Proposed any more.
 
 ### D1. The testing entry and its report (Q4) — accepted by Christoph on 2026-12-08, api-conformance gate P, "go UPDATE-1, all accepted", 21:57:35Z
 
@@ -148,7 +148,7 @@ The `public-api` delta: six ADDED requirements, each kept under 500 characters f
 
 ### D9. Log points (pick 9) — accepted pick
 
-**No log points**: none added, changed or removed, and no new source. The fake and the suite run inside a caller's tests and have no logger; anything they wrote would reach the caller's console (and `no-console` already applies to `packages/**`). The status fix adds no line. `src/api/`'s `public-api` lines (D9 of `public-api-v1`) stay; the built-in run's recording-log check (D6) is the test that they and retrieval's lines hold no fixture content.
+**No log points**: none added, changed or removed, and no new source. The fake and the suite run inside a caller's tests and have no logger; anything they wrote would reach the caller's console (and `no-console` already applies to `packages/**`). The status fix adds no line, nor does the cancel fix (D12). `src/api/`'s `public-api` lines (D9 of `public-api-v1`) stay; the built-in run's recording-log check (D6) is the test that they and retrieval's lines hold no fixture content.
 
 ### D10. No ADR, no library (picks 10, 11) — accepted picks
 
@@ -157,6 +157,24 @@ ADR 0010 item 6 already names the suite as the behavioural guard, and `openspec/
 ### D11. Release and checks (pick 12) — accepted pick
 
 `0.9.0` → `0.10.0` at ARCHIVE (feature; API stays `1.0.0`), beta `0.10.0-beta.N` at gate V from `feat/api-conformance`. VERIFY in the dev vault, read only (tasks 6.1). "(human, mobile)": the plugin loads and "Search notes" works. No proxy check. Copilot Agents' row 18a can start after the merge, importing the testing entry by path or git URL until L12.
+
+### D12. A user cancel lets the keyword index finish its first read (VERIFY-2 W1) — accepted by Christoph on 2026-12-09, api-conformance VERIFY-2, "go UPDATE-3", 06:17:19Z (message `cmsg_01JFeYtwwdns7gBVg3jASaW525HrZy4NHtYrES6DZKGQZf`; runs file `latent/runs/api-conformance.md`, row 14)
+
+**Problem** (VERIFY-2, reproduced in the dev vault): cancelling the run after the load, before the keyword index has read the vault, leaves the keyword index empty (`isBuilt()` false), `status()` `starting` with 0/0 (D5) and every search empty until the next reconcile (the 30-minute timer, a scope change or a build by hand). With "Index on this device" off the whole run is the keyword read; with it on, a cancel during `keywordPass` (the first seconds) does it.
+
+**Rule**: only a cancel by the user (`cancel()`, `stop('user')`) of a **reconcile** while the keyword index has **not been reconciled since the start** (this session) changes. The run then stops embedding after the batch in flight as today (notes completed stay, a partly embedded note is not stored); before it ends it reads the notes in scope that the keyword index lacks or holds older, for keywords only (no model, no embedding, nothing written to IndexedDB), calls `keywords.reconciled()`, and ends with outcome `cancelled`, `by: 'user'`, as today. No run starts at once afterwards, as today. This holds for a run that embeds (cancel during `keywordPass`, or during the embedding before it: `keywordPass` runs first, so then only the embedding is left) and for one that does not (device off, model missing).
+
+**Unchanged, stopping at once**: `pause`, `device-off`, `scope-change` (its queued reconcile follows anyway), `dispose`/unload, `deleteIndex` (it stops at once; note that `deleteIndex` (`vault-index.ts:437`) and `dispose` (`:552`) call `stop('user')` themselves, so the extra read must follow `cancel()` only, not every `stop('user')`), a user cancel once the keyword index has been reconciled, and a sync run (`kind` `sync`). A pause before the first read leaves the keyword index incomplete until Resume; the status says `ready` with partial counts as D5 already says.
+
+**Scope and log**: the scope is asked before every keyword read, as `keywordPass` does (`pending` is out); nothing out of scope is read. No new log point: the existing "Index build cancelled" info line stays the run's one end line, its counts the embedding's.
+
+**Core shape**: `KeywordSink` (`src/core/vault-index/keyword-sink.ts`) gains a read-only `isBuilt(): boolean` (true once `reconciled()` was called), so `vault-index` still imports nothing from `retrieval`; `KeywordIndex` already has `isBuilt()` (task 4.1), and every fake `KeywordSink` in `tests/` (`tests/helpers/recording-sink.cjs` and any other) implements it. The name reuses `isBuilt` (UPDATE-3's pick over a new `isReconciled`: one name for one flag). Where in `VaultIndex` the extra read sits (for example: the keyword read of `keywordPass` and of `indexNote` honours a user cancel only while `!keywords.isBuilt()`, or a keyword-only pass after the stop) is APPLY's choice, as long as every rule above holds.
+
+**Status while it finishes**: the run stays `indexing` (no new state, no new field); the progress notice of a build by hand ends as for any cancel. The API's `status()` then answers `ready` with the keyword index's counts: D5's rule holds unchanged.
+
+**Spec**: the rule is an ADDED `vault-index` requirement "A cancel lets keyword search read the vault first" (with the scenarios "Cancel the first run after a start" and "Pause during the first run after a start"), because "A build can be cancelled" (474 characters) cannot take it under 500; that MODIFIED requirement keeps its text and its first two scenarios word for word, and "Cancel a run that started on its own" adds that the keyword index holds every note in scope.
+
+**Cost**: the extra read after a cancel costs note reads, never model work; it happens at most once per session (after it the keyword index is built).
 
 ## Libraries
 
@@ -173,7 +191,7 @@ Nothing reaches `main.js`: the testing entry is never imported from `src/` (lint
 
 ## Platform differences
 
-None for the plugin: the status fix applies on desktop and mobile alike (the keyword index runs on every device, ADR 0008). The fake and the suite run in any JavaScript runtime with `AbortController` (Node 24, browsers, Electron). The conformance tests run on Windows, macOS and Linux in CI: the fixture is in source (no files on disk, LF), paths are vault paths with `/`, and nothing depends on the OS.
+None for the plugin: the status fix and the cancel fix (D12) apply on desktop and mobile alike (the keyword index runs on every device, ADR 0008). The fake and the suite run in any JavaScript runtime with `AbortController` (Node 24, browsers, Electron). The conformance tests run on Windows, macOS and Linux in CI: the fixture is in source (no files on disk, LF), paths are vault paths with `/`, and nothing depends on the OS.
 
 ## Risks / Trade-offs
 
@@ -182,6 +200,7 @@ None for the plugin: the status fix applies on desktop and mobile alike (the key
 - [The suite is too strict for another backend (Smart Connections)] → only contract promises are checked; ranking, snippet text, link text and timing are left out (D4); a backend's gaps, declared up front in `unsupported`, are reported as skips, not failures, where the contract makes a feature optional; an undeclared gap fails and names what to list (D3).
 - [The testing report repeats the contract] → accepted: both reports change together and `api:report` writes both (D1).
 - [`npm test` gets slower] → six notes, fresh in-memory databases, about 22 groups; APPLY measures (D6).
+- [A cancel no longer stops at once during the first run after a start] → only the keyword read goes on (reads, no model, nothing stored), once per session; Pause, device off, scope change and unload still stop at once (D12).
 - [The status fix hides a real `ready`] → `starting` only until the first keyword read after a start, never while paused, never over `indexing` or `error` (D5).
 
 ## Migration Plan
@@ -214,7 +233,19 @@ None: no stored data, no setting. Callers that do not import the testing entry s
 | The keyword index is filled by the run after the load and marks itself built | `index-sync.ts:119` (`startOnItsOwn('load')`), `vault-index.ts:765`, `:777`, `keyword-index.ts:194-198` |
 | The first status change is delivered at once | `src/api/events.ts` `checkStatus` |
 
+### A cancel of the first run (D12, re-checked at `79e7a62` on 2026-12-09)
+
+| Step | Code |
+| --- | --- |
+| `cancel()` is `stop('user')`, which sets `run.cancelled` | `src/core/vault-index/vault-index.ts:325`, `:333-343` |
+| Every loop ends at `stopped(run)` | `vault-index.ts:560` |
+| `keywordPass` returns at `stopped(run)`, so `reconciled()` is never called for a run that embeds | `vault-index.ts:785-801`, `:763-765` |
+| The main loop of `indexNotes` returns at `stopped(run)`, so `reconciled()` is never called for a run that does not embed | `vault-index.ts:767-777` |
+| `KeywordSink` cannot say whether the keyword index has read the vault; `KeywordIndex.isBuilt()` is the `built` flag `reconciled()` sets | `src/core/vault-index/keyword-sink.ts`, `src/core/retrieval/keyword-index.ts:91`, `:194-201` |
+| The fake sink in the tests | `tests/helpers/recording-sink.cjs` |
+
 ### Requirement → test
+
 
 | Requirement | Test |
 | --- | --- |
@@ -223,7 +254,8 @@ None: no stored data, no setting. Callers that do not import the testing entry s
 | The suite runs in any test runner and says what it skipped | `tests/api-conformance-catches.test.cjs` (a backend without `control` listing `set-note` and `unload` reports skips, with and without `skip`; a backend listing `related` skips the related group, and the same backend not listing it fails that group with the `needs:` message; a failure names its group, check and value), `typecheck` of `testing/` under `types: []`, lint on the package |
 | Latent's backend and the fake pass the conformance suite | `tests/api-conformance.test.cjs` (built-in hybrid and keyword-only, the fake with and without meaning, the log check) in CI on three OS |
 | The test tools stay out of the plugins that use the API | `tests/bundle.test.cjs` (no `testing/` input in `main.js`), `tests/architecture-rules.test.cjs` (an import of the testing entry from `src/` is reported), lint on the package (no `obsidian`, Node), `npm run api:check` (main report unchanged) |
-| The status says what works on this device (MODIFIED) | `tests/api-status.test.cjs`, `tests/api-v1.test.cjs`, the load-to-reconcile sequence test (D5) |
+| The status says what works on this device (MODIFIED) | `tests/api-status.test.cjs`, `tests/api-v1.test.cjs`, the load-to-reconcile sequence test (D5), the load-cancel sequence test (task 4.3) |
+| vault-index: A cancel lets keyword search read the vault first (ADDED); A build can be cancelled (MODIFIED) | the vault-index cancel tests of task 4.2 (device off and on, cancel after the keyword index was built, pause, scope change, device off and dispose, out of scope and `pending`, no new log line), the sequence test in `tests/api-status.test.cjs` (task 4.3), manual check 6.1 (d) |
 
 ## Findings for later changes
 
