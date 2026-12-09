@@ -4,7 +4,20 @@
 
 import type { Filter, Hit, IndexChange, LatentV1, Locator, RelatedTarget, SearchLevel, SearchMode, SearchResponse } from '../v1';
 import { checksFor, show, type Checks } from './checks';
-import { conformanceFixture, GERMAN, LAKEHOUSE, PIPELINE, PLAIN, PLAN, SECRET, SECRET_WORD, type ConformanceFixture } from './fixture';
+import {
+  conformanceFixture,
+  GERMAN,
+  LAKEHOUSE,
+  PIPELINE,
+  PLAIN,
+  PLAN,
+  SCOPE_DONE,
+  SCOPE_PRIVATE,
+  SCOPE_PROJECTS,
+  SECRET,
+  SECRET_WORD,
+  type ConformanceFixture,
+} from './fixture';
 
 /** What a backend lets the suite do to it. */
 export interface ConformanceControl {
@@ -25,7 +38,7 @@ export interface ConformanceBackend {
 }
 
 /** Something a backend cannot do, so that the cases which need it are skipped. */
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes';
 
 /** How `runConformance` reaches the test runner. */
 export interface ConformanceOptions {
@@ -37,7 +50,7 @@ export interface ConformanceOptions {
   readonly unsupported?: readonly ConformanceGap[];
 }
 
-const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle'];
+const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'];
 const MEMBERS = ['supports', 'status', 'search', 'related', 'readSection', 'onStatusChange', 'onIndexChange'] as const;
 const STATUS_KEYS = ['state', 'progress', 'counts', 'updatedAt', 'error', 'semantic'];
 const RESPONSE_KEYS = ['results', 'partial', 'mode'];
@@ -45,6 +58,7 @@ const HIT_KEYS = ['locator', 'title', 'link', 'snippet', 'score'];
 const LOCATOR_KEYS = ['path', 'headings', 'headingOrdinals', 'lines'];
 const SECTION_KEYS = ['locator', 'link', 'text', 'stale', 'truncated'];
 const SETTLE_KEYS = ['settled', 'pending'];
+const SCOPE_KEYS = ['name', 'usable'];
 const MODES: readonly string[] = ['hybrid', 'semantic', 'keyword'];
 const LEVELS: readonly SearchLevel[] = ['section', 'note'];
 
@@ -107,7 +121,8 @@ const surface: Group = {
     check.ok('apiVersion', /^1\.\d+\.\d+$/.test(v1.apiVersion), `${show(v1.apiVersion)} is not a 1.x.y version`);
     for (const member of MEMBERS) check.ok('members', typeof v1[member] === 'function', `${member} is no function`);
     for (const feature of FEATURES) {
-      if ((feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle') && !has(feature)) continue;
+      const optional = feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle' || feature === 'scopes';
+      if (optional && !has(feature)) continue;
       check.equal(`supports '${feature}'`, v1.supports(feature), true);
     }
     for (const unknown of ['', 'conformance-unknown-feature']) check.equal(`supports '${unknown}'`, v1.supports(unknown), false);
@@ -419,6 +434,62 @@ const settle: Group = {
   },
 };
 
+const scopes: Group = {
+  name: 'scopes',
+  needs: ['scopes'],
+  async run({ v1, check, has, fixture }) {
+    if (!has('scopes')) return;
+    const expected = fixture.scopes.map(({ name }) => ({ name, usable: name !== SCOPE_DONE }));
+    const answer = await v1.scopes();
+    check.plain('answer', answer);
+    for (const scope of answer) check.keysOnly('a scope', scope, SCOPE_KEYS);
+    check.equal('the list, in order', answer, expected);
+    const kept: unknown = JSON.parse(JSON.stringify(answer));
+    const changed = answer as { name: string; usable: boolean }[];
+    changed[0].name = 'changed';
+    changed.push({ name: 'changed', usable: true });
+    check.equal('a changed answer', await v1.scopes(), kept);
+
+    const query = 'platform';
+    const inside = (name: string, paths: readonly string[], folder: string): void => {
+      const other = paths.filter((path) => !path.startsWith(`${folder}/`));
+      check.ok(name, other.length === 0, `also returned ${show(other)}`);
+    };
+    const hits = async (name: string, scope: string): Promise<string[]> => {
+      const { results } = await v1.search(query, { scope, level: 'note', limit: 100 });
+      check.ok(name, results.length > 0, 'no hit');
+      return results.map((hit) => hit.locator.path);
+    };
+    inside('a scope', await hits('a scope', SCOPE_PROJECTS), 'Projects');
+    check.equal('a scope, in lower case', await hits('a scope, in lower case', SCOPE_PROJECTS.toLowerCase()), await hits('a scope', SCOPE_PROJECTS));
+    const both = await v1.search(query, { scope: SCOPE_PROJECTS, where: { property: 'owner', op: 'eq', value: 'team-a' }, level: 'note' });
+    check.equal('a scope and a where must both match', both.results, []);
+    const same = await v1.search(query, { scope: SCOPE_PROJECTS, where: { folder: 'Projects' }, level: 'note' });
+    check.ok('a scope and a where that agree', same.results.length > 0, 'no hit');
+
+    // A scope only narrows: over the excluded folder it returns nothing, in every mode and at both levels.
+    const modes: readonly SearchMode[] = v1.status().semantic ? ['hybrid', 'keyword', 'semantic'] : ['hybrid', 'keyword'];
+    for (const mode of modes) {
+      for (const level of LEVELS) {
+        const name = `scope '${SCOPE_PRIVATE}' for '${SECRET_WORD}' (${level}, ${mode})`;
+        const { results } = await v1.search(SECRET_WORD, { scope: SCOPE_PRIVATE, mode, level });
+        check.equal(name, results, []);
+      }
+    }
+
+    const quokka = 'Quokka scope';
+    await check.rejects('an unknown scope', () => v1.search(query, { scope: quokka }), 'invalid-argument', [quokka, query]);
+    await check.rejects('an unusable scope', () => v1.search(query, { scope: SCOPE_DONE }), 'invalid-argument', ['status', 'done']);
+    await check.rejects('an empty scope', () => v1.search(query, { scope: '' }), 'invalid-argument', [query]);
+    await check.rejects('a scope that is no string', () => v1.search(query, { scope: 7 as unknown as string }), 'invalid-argument', [query]);
+    if (has('related') && v1.status().semantic) {
+      const response = await v1.related({ path: LAKEHOUSE }, { scope: SCOPE_PROJECTS, limit: 100 });
+      inside('related with a scope', response.results.map((hit) => hit.locator.path), 'Projects');
+      await check.rejects('related with an unusable scope', () => v1.related({ path: LAKEHOUSE }, { scope: SCOPE_DONE }), 'invalid-argument', ['status', 'done']);
+    }
+  },
+};
+
 const events: Group = {
   name: 'events',
   needs: ['events', 'set-note'],
@@ -460,6 +531,7 @@ const unload: Group = {
     if (has('related')) await refused('related', () => v1.related({ path: GERMAN }));
     if (has('read-section')) await refused('readSection', () => v1.readSection({ path: GERMAN }));
     if (has('settle')) await refused('settle', () => v1.settle([GERMAN]));
+    if (has('scopes')) await refused('scopes', () => v1.scopes());
     check.equal('status', v1.status().state, 'starting');
     // A change after the unload, when the backend can still make one.
     await control?.setNote?.(PLAIN, 'Changed after the unload.\n');
@@ -467,7 +539,7 @@ const unload: Group = {
   },
 };
 
-const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, events, unload];
+const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, scopes, events, unload];
 
 function contextFor(
   group: string,
@@ -484,6 +556,7 @@ function contextFor(
     related: () => (v1.supports('related') ? null : "supports('related')"),
     'read-section': () => (v1.supports('read-section') ? null : "supports('read-section')"),
     settle: () => (v1.supports('settle') ? null : "supports('settle')"),
+    scopes: () => (v1.supports('scopes') ? null : "supports('scopes')"),
   };
   return {
     v1,

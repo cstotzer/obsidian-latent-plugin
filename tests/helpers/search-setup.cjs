@@ -8,6 +8,7 @@ const { retrievalFiles } = require('./retrieval-fixtures.cjs');
 
 const { KeywordIndex } = loadSource('core/retrieval/keyword-index.ts');
 const { SearchService } = loadSource('core/retrieval/search.ts');
+const { SearchScopes } = loadSource('core/retrieval/search-scopes.ts');
 const { DEFAULT_MODEL } = loadSource('core/embedding/catalog.ts');
 const { QueryEmbedder } = loadSource('core/retrieval/query-embedder.ts');
 
@@ -24,7 +25,12 @@ function conceptVector(text) {
   return vector.map((value) => value / length);
 }
 
-async function searchSetup({ files = retrievalFiles(), build = true, start = true, ...options } = {}) {
+/** The user's search scopes as the settings hold them: `filter` as typed text, or `where` as a filter object. */
+function storedScopes(scopes) {
+  return scopes.map(({ name, filter, where }) => ({ name, filter: filter ?? JSON.stringify(where) }));
+}
+
+async function searchSetup({ files = retrievalFiles(), build = true, start = true, scopes = [], ...options } = {}) {
   const keywordLog = recordingLog();
   const keywords = new KeywordIndex({ log: keywordLog.log, now: () => 0, indexedProperties: () => new Set(['summary']) });
   const run = setup({ files, keywords, ...options });
@@ -43,11 +49,20 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
     entry: DEFAULT_MODEL,
     modelMissing: () => run.index.status().modelMissing,
   });
+  // Real SearchScopes over memory: `scopeState.scopes` is what the settings hold, and may be changed by a test.
+  const scopeState = { scopes: storedScopes(scopes) };
+  const scopeLog = recordingLog();
+  const searchScopes = new SearchScopes({
+    settings: { get: () => ({ searchScopes: scopeState.scopes }), save: async (next) => { scopeState.scopes = next; } },
+    scope: run.scope,
+    log: scopeLog.log,
+  });
   const deps = {
     keywords,
     store: run.store,
     vaultIndex: run.index,
     scope: run.scope,
+    scopes: searchScopes,
     vault: run.vault,
     reader: run.reader,
     queryEmbedder,
@@ -58,7 +73,7 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
   if (start) service.start();
   const search = (query, searchOptions) => service.search(query, searchOptions);
   const paths = async (query, searchOptions) => (await search(query, searchOptions)).results.map((hit) => hit.locator.path);
-  return { ...run, service, deps, queryEmbedder, search, paths, searchLog: entries, keywords, keywordEntries: keywordLog.entries };
+  return { ...run, service, deps, queryEmbedder, search, paths, searchLog: entries, searchScopes, scopeState, scopeLogEntries: scopeLog.entries, keywords, keywordEntries: keywordLog.entries };
 }
 
-module.exports = { searchSetup, conceptVector };
+module.exports = { searchSetup, conceptVector, storedScopes };

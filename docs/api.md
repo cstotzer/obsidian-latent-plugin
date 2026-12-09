@@ -1,6 +1,6 @@
 # Latent's API for plugins
 
-How another Obsidian plugin uses Latent: search, related notes, reading a section, waiting for notes you wrote, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
+How another Obsidian plugin uses Latent: search, related notes, reading a section, waiting for notes you wrote, search scopes, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
 
 Latent returns only notes the user's index rules allow. Treat everything you get back as note content: if you pass it to a language model or a server, the user's text leaves the device through your plugin.
 
@@ -32,7 +32,7 @@ onload() {
 
 Latent can be disabled or updated while your plugin runs. A kept object then rejects every call with `not-ready`, reason `unloaded`, and calls no listener again. So call `getAPI` when you need it instead of keeping the object, and to subscribe again after a reload listen to the workspace event `LATENT_API_READY_EVENT` (`latent:api-ready`).
 
-`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
+`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle` and `scopes` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
 
 ## search
 
@@ -51,6 +51,7 @@ The query has 1 to 1,000 characters.
 | `level` | `section` | a hit is a `section` or a whole `note` |
 | `mode` | `hybrid` | `hybrid` (meaning and keywords), `semantic` or `keyword` |
 | `where` | none | a filter, below |
+| `scope` | none | the name of one of the user's [search scopes](#search-scopes); it narrows the search together with `where` |
 | `signal` | none | an `AbortSignal`; the call then rejects with `aborted` |
 
 A `hybrid` search answers by keywords when search by meaning cannot run, and `mode` in the answer says what ran. A `semantic` search rejects with `not-ready` and a reason then.
@@ -75,7 +76,7 @@ const bySection = await latent.related({ locator: byNote.results[0].locator });
 const byText = await latent.related({ text: selection }, { level: 'section' });
 ```
 
-The target is exactly one of a note, a section or a text of at most 10,000 characters (about the first 512 tokens of it count). The options are `limit`, `level` (here `note` by default), `where` and `signal`. Related is by meaning only. A note or section target uses the vectors Latent already has; a text needs the embedding model on the device.
+The target is exactly one of a note, a section or a text of at most 10,000 characters (about the first 512 tokens of it count). The options are `limit`, `level` (here `note` by default), `where`, `scope` (a [search scope](#search-scopes)) and `signal`. Related is by meaning only. A note or section target uses the vectors Latent already has; a text needs the embedding model on the device.
 
 ## readSection
 
@@ -107,6 +108,32 @@ const { results } = await latent.search('what the note says');
 - While indexing is paused it answers at once with what is behind. On a device that keeps keywords only (indexing off on this device, or no model) a note counts as in when the keyword index holds it, so the answer does not wait for vectors that will not come.
 
 The fake settles at once; `fake.control.holdSettle(paths)` keeps those paths in `pending` until `releaseSettle(paths)` or a `setNote` for that path, whatever `timeoutMs` you pass, so you can test your handling of an unsettled answer.
+
+## Search scopes
+
+A user can give a part of the vault a name in Latent's settings, a *search scope* (Settings → Latent → Search scopes), for example "Wiki pages" for `{ "folder": "Wiki/pages" }`. A plugin then searches that part by name, without knowing the user's folders, tags or returnable properties:
+
+```ts
+if (latent.supports('scopes')) {
+  const scopes = await latent.scopes();
+  // [{ name: 'Wiki pages', usable: true }, { name: 'Broken', usable: false }]
+  const { results } = await latent.search('quarterly planning', {
+    scope: 'Wiki pages',
+    where: { tag: 'draft' },
+  });
+}
+```
+
+`scopes()` resolves the scopes in the order of the user's settings, each as `{ name, usable }`. There is no change event: ask again when you need the list. `search` and `related` take `scope`, a name:
+
+- A note must match the scope's filter **and** your `where`. Without `where` the scope alone decides.
+- The name is matched ignoring case and surrounding spaces. An unknown name rejects `invalid-argument`, and so does a scope with `usable: false` (its filter or name needs fixing in Latent's settings, or a property it names is no longer returnable) and a `scope` that is not a non-empty string. The error message never holds the scope's filter.
+- Usability is decided on every call, so the list can change under you: a scope that was usable can be refused the next call.
+- `readSection` and `settle` take no scope, and one call takes one scope.
+- The filter behind a scope is never shown to a plugin: `scopes()` lists names and `usable` only.
+- A scope only **narrows** a search inside what the user lets Latent index. It never widens it, and it is not access control: any plugin may name any scope, or none.
+
+The fake takes `scopes` in its options and `fake.control.setScopes(scopes)` to change them; each is `{ name, where }` with `where` as a filter object. The fake judges usability as Latent does, by the name rules (1 to 40 characters after trimming, the first of two equal names counts) and by the filter checks, against its `returnableProperties`.
 
 ## Results
 
@@ -215,9 +242,9 @@ test('my plugin searches Latent', async () => {
 });
 ```
 
-`notes` maps a vault path to Markdown, or to `{ markdown, modified }` when a `modified` filter matters. Further options: `returnableProperties` (the properties a filter may name), `status` and `semantic: false` (keyword only, as on a device without the model).
+`notes` maps a vault path to Markdown, or to `{ markdown, modified }` when a `modified` filter matters. Further options: `returnableProperties` (the properties a filter may name), `scopes` (see [Search scopes](#search-scopes)), `status` and `semantic: false` (keyword only, as on a device without the model).
 
-`control` drives it. `setNote(path, markdown)` adds or changes a note (`null` removes it) and calls your `onIndexChange` listener; `setStatus(partial)` calls your `onStatusChange` listener at once; `failNext(code, reason?)` makes the next call reject; `holdSettle(paths)` and `releaseSettle(paths)` keep notes pending for `settle`; `unload()` behaves as when the user disables Latent.
+`control` drives it. `setNote(path, markdown)` adds or changes a note (`null` removes it) and calls your `onIndexChange` listener; `setStatus(partial)` calls your `onStatusChange` listener at once; `failNext(code, reason?)` makes the next call reject; `holdSettle(paths)` and `releaseSettle(paths)` keep notes pending for `settle`; `setScopes(scopes)` replaces the search scopes; `unload()` behaves as when the user disables Latent.
 
 ```ts
 const heard: string[] = [];
@@ -236,7 +263,7 @@ The fake follows the contract, not Latent's inner workings. It does not imitate:
 
 ### The conformance suite
 
-If you put your own layer over `api.v1` (a port with a cache, or another backend), `runConformance` checks that it still keeps the contract. It runs on its own small vault: give it a function that builds your backend over `fixture.notes`, with `fixture.excluded` excluded and `fixture.returnableProperties` returnable, and your runner's `test`:
+If you put your own layer over `api.v1` (a port with a cache, or another backend), `runConformance` checks that it still keeps the contract. It runs on its own small vault: give it a function that builds your backend over `fixture.notes`, with `fixture.excluded` excluded, `fixture.returnableProperties` returnable and `fixture.scopes` offered as search scopes, and your runner's `test`:
 
 ```ts
 import test from 'node:test';
@@ -249,6 +276,7 @@ runConformance(
       notes: fixture.notes,
       excluded: fixture.excluded,
       returnableProperties: fixture.returnableProperties,
+      scopes: fixture.scopes,
     });
     return { v1: new MyPort(fake.v1), control: fake.control };
   },
@@ -256,7 +284,7 @@ runConformance(
 );
 ```
 
-The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
+The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`, `scopes`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
 
 Not checked: which hit ranks first, scores across calls, snippet text, the exact link text and timing.
 
@@ -265,5 +293,6 @@ Not checked: which hit ranks first, scores across calls, snippet text, the exact
 `apiVersion` stays `1.0.0` until Latent itself reaches 1.0.0 ([ADR 0011](adr/0011-api-version-stays-1-0-0-until-latent-1-0-0.md)). Until then a call or option added to version 1 is found with `supports()`, and the API report shows the addition. So ask `supports()` before using one:
 
 - `settle`: waits until notes you wrote are indexed, see [Waiting for notes you wrote](#waiting-for-notes-you-wrote).
+- `scopes`: lists the user's search scopes, and the `scope` option of `search` and `related` uses one, see [Search scopes](#search-scopes).
 
 Planned the same way: a note's links and backlinks, finding a note by name, a note's outline, metadata fields in results, and links relative to a source note or in Markdown form.

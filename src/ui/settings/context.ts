@@ -9,6 +9,8 @@ import type { ScopeChange, ScopeCount } from '../../core/index-scope/scope';
 import type { StoredRuleLine } from '../../core/index-scope/rules';
 import type { IndexScopeSettings } from '../../core/index-scope/settings';
 import type { ImportFile } from '../../core/ports/import-file';
+import type { SearchScopeIssue } from '../../core/retrieval/search-scopes';
+import type { SearchScopeEntry } from '../../core/retrieval/settings';
 import type { TabGroupInfo } from '../../core/settings/tab-groups';
 import type { BuildResult, IndexStatus } from '../../core/vault-index/status';
 
@@ -70,6 +72,16 @@ export interface IndexScopeActions {
   subscribe(listener: (change: ScopeChange) => void): () => void;
 }
 
+/** What the "Search scopes" group uses of the scopes and their settings (search-scopes design Q4). */
+export interface SearchScopeActions {
+  /** The stored scopes in order (live: the group reads them when it renders). */
+  get(): readonly SearchScopeEntry[];
+  /** Per stored scope, its first problem now, or null when it is usable. */
+  issues(): (SearchScopeIssue | null)[];
+  /** Saves the whole list; the caller has built it. */
+  save(scopes: SearchScopeEntry[]): Promise<void>;
+}
+
 /** What the "Index" group uses of the vault index and its sync (section-index design D10, index-sync D7, D8). */
 export interface IndexActions {
   status(): IndexStatus;
@@ -111,6 +123,7 @@ export interface SettingsContext {
   readonly embeddingModel: EmbeddingModelActions;
   readonly embeddingSettings: EmbeddingSettingsActions;
   readonly indexScope: IndexScopeActions;
+  readonly searchScopes: SearchScopeActions;
   readonly index: IndexActions;
   /** Opens the device's file picker in `doc` (the settings window's document); no files when it is closed without a choice. */
   pickFiles(doc: Document): Promise<ImportFile[]>;
@@ -120,6 +133,8 @@ export interface SettingsContext {
 export interface TabView {
   /** The tab is on screen: the group may subscribe now (the tab ends it on hide). */
   shown(): void;
+  /** Rows were added or removed: the tab asks Obsidian to read the definitions again. */
+  update(): void;
 }
 
 /** One capability's group of settings in the tab. */

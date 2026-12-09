@@ -35,9 +35,11 @@ import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import { KeywordIndex } from './core/retrieval/keyword-index';
 import { QueryEmbedder } from './core/retrieval/query-embedder';
+import { searchScopesSection, type SearchScopeSettings } from './core/retrieval/settings';
 import { SectionReader } from './core/retrieval/read-section';
 import { RelatedService } from './core/retrieval/related';
 import { SearchService } from './core/retrieval/search';
+import { SearchScopes } from './core/retrieval/search-scopes';
 import { SettleService } from './core/retrieval/settle';
 import { IndexScope } from './core/index-scope/scope';
 import { indexScopeSection, type IndexScopeSettings } from './core/index-scope/settings';
@@ -62,6 +64,7 @@ import type { CopyLogOutcome, IndexActions, OpenFolderOutcome, SettingsContext }
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
 import { embeddingGroup } from './ui/settings/embedding-group';
 import { indexScopeGroup } from './ui/settings/index-scope-group';
+import { searchScopesGroup } from './ui/settings/search-scopes-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
 import { vaultIndexGroup } from './ui/settings/vault-index-group';
 import { BuildNotice } from './ui/vault-index/build-notice';
@@ -74,15 +77,17 @@ interface Values {
   diagnostics: DiagnosticsSettings;
   embedding: EmbeddingSettings;
   indexScope: IndexScopeSettings;
+  searchScopes: SearchScopeSettings;
 }
 const sections: SectionList<Values> = {
   diagnostics: diagnosticsSection,
   embedding: embeddingSection,
   indexScope: indexScopeSection,
+  searchScopes: searchScopesSection,
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
-const groups = [embeddingGroup, indexScopeGroup, vaultIndexGroup, diagnosticsGroup];
+const groups = [embeddingGroup, indexScopeGroup, vaultIndexGroup, searchScopesGroup, diagnosticsGroup];
 
 const LOG_FOLDER_NAME = 'logs';
 
@@ -197,7 +202,23 @@ export default class LatentPlugin extends Plugin {
       indexedProperties: () => indexScope.properties().indexed,
     });
     const { vaultIndex, sections: sectionStore } = this.createVaultIndex(logger, vaultNotes, noteReader, indexScope, downloads, keywords);
-    const searchService = this.createSearch(logger, { keywords, store: sectionStore, vaultIndex, scope: indexScope, vault: vaultNotes, reader: noteReader }, downloads);
+    // The user's named search scopes (retrieval): filters that narrow a search inside the index scope.
+    const searchScopes = new SearchScopes({
+      settings: {
+        get: () => store.get('searchScopes'),
+        save: (scopes) =>
+          store.update('searchScopes', (settings) => {
+            settings.searchScopes = scopes;
+          }),
+      },
+      scope: indexScope,
+      log: logger.forSource('retrieval'),
+    });
+    const searchService = this.createSearch(
+      logger,
+      { keywords, store: sectionStore, vaultIndex, scope: indexScope, scopes: searchScopes, vault: vaultNotes, reader: noteReader },
+      downloads,
+    );
     const indexSync = this.createIndexSync(logger, vaultIndex, noteReader, indexScope);
     // One notice follows every build by hand, and the first run on its own into an empty index.
     this.buildNotice = new BuildNotice({ index: vaultIndex, open: (message) => new Notice(message, 0), timers });
@@ -231,6 +252,11 @@ export default class LatentPlugin extends Plugin {
         obsidianExcludedFilesAvailable: () => indexScope.obsidianExcludedFilesAvailable(),
         subscribe: (listener) => indexScope.subscribe(listener),
       },
+      searchScopes: {
+        get: () => store.get('searchScopes').searchScopes,
+        issues: () => searchScopes.issues(),
+        save: (scopes) => searchScopes.save(scopes),
+      },
       index: this.indexActions(vaultIndex, indexSync),
       pickFiles: (doc) => pickFiles(doc, timers),
       diagnostics: {
@@ -253,7 +279,7 @@ export default class LatentPlugin extends Plugin {
     this.registerSearch(searchService);
     this.registerRelated();
     // The services exist: offer the API now, so other plugins can subscribe before the index starts.
-    this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope }, indexSync);
+    this.registerPublicApi(logger, { vaultIndex, keywords, scope: indexScope, scopes: searchScopes }, indexSync);
     // Once the layout is ready (before that, Obsidian reports every file as created): watch the
     // vault, load the saved index in the background and bring it up to date.
     this.app.workspace.onLayoutReady(() => {
@@ -358,7 +384,7 @@ export default class LatentPlugin extends Plugin {
    */
   private createSearch(
     logger: Logger,
-    index: Pick<ConstructorParameters<typeof SearchService>[0], 'vaultIndex' | 'scope' | 'vault' | 'reader'> & {
+    index: Pick<ConstructorParameters<typeof SearchService>[0], 'vaultIndex' | 'scope' | 'scopes' | 'vault' | 'reader'> & {
       readonly keywords: KeywordIndex;
       readonly store: PersistentSectionStore;
     },
@@ -391,7 +417,7 @@ export default class LatentPlugin extends Plugin {
   /** `api.v1` (public-api) over the retrieval services; it answers `starting` until they start. */
   private registerPublicApi(
     logger: Logger,
-    index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope'> & { vaultIndex: VaultIndex },
+    index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope' | 'scopes'> & { vaultIndex: VaultIndex },
     indexSync: IndexSync,
   ): void {
     const { searchService, relatedService, sectionReader } = this;

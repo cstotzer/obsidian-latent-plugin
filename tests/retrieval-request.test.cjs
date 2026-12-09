@@ -8,7 +8,18 @@ const { validateRequest } = loadSource('core/retrieval/request.ts');
 const { isSearchError, SearchError } = loadSource('core/retrieval/errors.ts');
 
 const returnable = (name) => ['status', 'priority'].includes(name.toLowerCase());
-const validate = (query, options) => validateRequest(query, options, returnable);
+// A stand-in for the user's scopes: the fixed messages are SearchScopes' own (tests/retrieval-search-scopes.test.cjs).
+const SCOPES = { wiki: { folder: 'Wiki' }, deep: { property: 'status', op: 'eq', value: 'done' } };
+const rules = {
+  isReturnable: returnable,
+  scopeFilter: (name) => {
+    if (typeof name !== 'string' || name.trim() === '') throw new SearchError('invalid-argument');
+    const filter = SCOPES[name.trim().toLowerCase()];
+    if (!filter) throw new SearchError('invalid-argument', 'No search scope has this name.');
+    return filter;
+  },
+};
+const validate = (query, options) => validateRequest(query, options, rules);
 
 function refused(query, options, secret) {
   assert.throws(
@@ -22,7 +33,7 @@ function refused(query, options, secret) {
 }
 
 test('defaults', () => {
-  assert.deepEqual(validate('  zebra  '), { query: 'zebra', limit: 10, level: 'section', mode: 'hybrid', where: undefined, signal: undefined, filterKinds: [] });
+  assert.deepEqual(validate('  zebra  '), { query: 'zebra', limit: 10, level: 'section', mode: 'hybrid', where: undefined, scoped: false, signal: undefined, filterKinds: [] });
   assert.equal(validate('zebra', {}).limit, 10);
 });
 
@@ -124,7 +135,7 @@ test('an error is recognised by its code, not its class', () => {
 
 const { validateRelated, validateReadSection } = loadSource('core/retrieval/request.ts');
 
-const related = (target, options) => validateRelated(target, options, returnable);
+const related = (target, options) => validateRelated(target, options, rules);
 
 function refusedBy(work, secret) {
   assert.throws(work, (error) => {
@@ -140,6 +151,7 @@ test('related: defaults, and the level is note', () => {
     limit: 10,
     level: 'note',
     where: undefined,
+    scoped: false,
     signal: undefined,
     filterKinds: [],
   });
@@ -275,4 +287,55 @@ test('settle: the messages hold no path', () => {
     try { attempt(); } catch (error) { messages.push(error.message); }
   }
   assert.deepEqual(messages, ['The paths are not valid (0 to 1,000 vault paths).', 'The timeout is not valid (0 to 60,000 ms).']);
+});
+
+// --- search scopes (search-scopes design Q2, Q5) ------------------------------------------------------
+
+test('search: a scope alone becomes the filter, a scope with where is their AND, the kinds are the caller\'s only', () => {
+  const alone = validate('q', { scope: 'Wiki' });
+  assert.deepEqual([alone.where, alone.scoped, alone.filterKinds], [{ folder: 'Wiki' }, true, []]);
+  const both = validate('q', { scope: ' WIKI ', where: { tag: 'x' } });
+  assert.deepEqual(both.where, { all: [{ folder: 'Wiki' }, { tag: 'x' }] });
+  assert.deepEqual([both.scoped, both.filterKinds], [true, ['tag']]);
+  const plain = validate('q', { where: { tag: 'x' } });
+  assert.deepEqual([plain.where, plain.scoped], [{ tag: 'x' }, false]);
+  assert.equal(validate('q', { scope: undefined }).scoped, false);
+});
+
+test('related: a scope alone, and with where', () => {
+  const alone = related({ path: 'a.md' }, { scope: 'wiki' });
+  assert.deepEqual([alone.where, alone.scoped, alone.filterKinds], [{ folder: 'Wiki' }, true, []]);
+  const both = related({ path: 'a.md' }, { scope: 'wiki', where: { folder: 'Other' } });
+  assert.deepEqual(both.where, { all: [{ folder: 'Wiki' }, { folder: 'Other' }] });
+  assert.deepEqual(both.filterKinds, ['folder']);
+});
+
+test('a scope that is empty, only spaces, null or not a string is refused; unknown ones with the scope\'s message', () => {
+  for (const scope of ['', '   ', null, 7, {}, [], true]) {
+    refusedBy(() => validate('q', { scope }), /scope/i);
+    refusedBy(() => related({ path: 'a.md' }, { scope }));
+  }
+  assert.throws(() => validate('q', { scope: 'Nowhere-SECRET' }), (error) => {
+    assert.equal(error.code, 'invalid-argument');
+    assert.doesNotMatch(error.message, /SECRET|Nowhere/);
+    return true;
+  });
+});
+
+test('the caller\'s where is still checked on its own, scope or not: a scope never hides a bad filter', () => {
+  refusedBy(() => validate('q', { scope: 'wiki', where: { property: 'salary', op: 'exists' } }));
+  refusedBy(() => related({ path: 'a.md' }, { scope: 'wiki', where: { tag: 'a', folder: 'b' } }));
+});
+
+test('a where at the limits still passes with a scope: the limits apply to each filter, not to their AND', () => {
+  const deep = (levels) => (levels === 1 ? { tag: 'x' } : { not: deep(levels - 1) });
+  const wide = (count) => ({ any: Array.from({ length: count - 1 }, () => ({ tag: 'x' })) });
+  assert.ok(validate('q', { scope: 'wiki', where: deep(8) }));
+  assert.ok(validate('q', { scope: 'wiki', where: wide(64) }));
+  refusedBy(() => validate('q', { scope: 'wiki', where: deep(9) }));
+  refusedBy(() => validate('q', { scope: 'wiki', where: wide(65) }));
+});
+
+test('readSection takes no scope: it is ignored like any further key', () => {
+  assert.deepEqual(validateReadSection({ path: 'a.md' }, { scope: 'wiki' }).path, 'a.md');
 });

@@ -26,12 +26,15 @@ import {
   type RelatedTarget,
 } from './request';
 import type { SearchResponse } from './search';
+import type { SearchScopes } from './search-scopes';
 import { meanVector, rankVectors } from './vector-search';
 
 export interface RelatedServiceDeps {
   readonly store: Pick<SectionStore, 'forEach' | 'counts' | 'sectionsOf' | 'vectorsOf' | 'stampOf'>;
   readonly vaultIndex: Pick<VaultIndex, 'status'>;
   readonly scope: Pick<IndexScope, 'decide' | 'isReturnable'>;
+  /** The user's search scopes (not the index scope): resolves a `scope` option to its filter. */
+  readonly scopes: Pick<SearchScopes, 'filterOf'>;
   readonly vault: Pick<VaultNotes, 'facts'>;
   readonly reader: Pick<NoteReader, 'read' | 'stamp'>;
   readonly queryEmbedder: Pick<QueryEmbedder, 'embed' | 'unavailable'>;
@@ -60,7 +63,10 @@ export class RelatedService {
     // Never a caller's own text in the log: only the kind, once it is a valid one.
     let kind: RelatedKind | 'invalid' = 'invalid';
     try {
-      const request = validateRelated(target, options, (name) => this.deps.scope.isReturnable(name));
+      const request = validateRelated(target, options, {
+        isReturnable: (name) => this.deps.scope.isReturnable(name),
+        scopeFilter: (name) => this.deps.scopes.filterOf(name),
+      });
       kind = request.target.kind;
       if (!this.started) throw notReady('starting');
       return await this.run(request);
@@ -123,6 +129,7 @@ export class RelatedService {
       level,
       limit,
       filters: request.filterKinds,
+      scoped: request.scoped,
       candidates: ranking.length,
       returned: filled.results.length,
       dropped: filled.dropped,

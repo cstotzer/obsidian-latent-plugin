@@ -3,7 +3,8 @@
 // (Latent unloads) every call rejects `not-ready`, reason `unloaded`.
 //
 // Logging (source `public-api`): the call's name, its time and its result count or error code; never
-// a query, a target, a path, a heading, a link, a snippet or note text, at any level, and no caller.
+// a query, a target, a path, a heading, a link, a snippet, note text, a search scope's name or filter,
+// at any level, and no caller.
 
 import { createLatentError } from '../../packages/obsidian-latent/src/errors';
 import type { Feature, IndexStatus, LatentV1 } from '../../packages/obsidian-latent/src';
@@ -14,6 +15,7 @@ import type { LinkText } from '../core/ports/link-text';
 import type { KeywordIndex } from '../core/retrieval/keyword-index';
 import type { SectionReader } from '../core/retrieval/read-section';
 import type { RelatedService } from '../core/retrieval/related';
+import type { SearchScopes } from '../core/retrieval/search-scopes';
 import type { SearchService } from '../core/retrieval/search';
 import type { SettleService } from '../core/retrieval/settle';
 import type { VaultIndex } from '../core/vault-index/vault-index';
@@ -24,13 +26,15 @@ import { mapStatus } from './status';
 
 export const API_VERSION = '1.0.0';
 /** `apiVersion` stays `1.0.0` until Latent 1.0.0 (ADR 0011): a call added since is found with `supports()`. */
-const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link', 'settle'];
+const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'];
 
 export interface LatentV1Deps {
   readonly search: Pick<SearchService, 'search' | 'keywordOnlyReason' | 'isStarted'>;
   readonly related: Pick<RelatedService, 'related'>;
   readonly sections: Pick<SectionReader, 'readSection'>;
   readonly settle: Pick<SettleService, 'settle'>;
+  /** The user's search scopes, listed by name and usability; never their filters. */
+  readonly scopes: Pick<SearchScopes, 'list'>;
   readonly vaultIndex: Pick<VaultIndex, 'status' | 'subscribe' | 'subscribeChanges'>;
   readonly keywords: Pick<KeywordIndex, 'stats' | 'isBuilt'>;
   readonly scope: Pick<IndexScope, 'decide' | 'decideGone'>;
@@ -46,10 +50,10 @@ export interface LatentV1Handle {
   readonly dispose: () => void;
 }
 
-type CallName = 'search' | 'related' | 'readSection' | 'settle';
+type CallName = 'search' | 'related' | 'readSection' | 'settle' | 'scopes';
 
 export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
-  const { search, related, sections, settle, vaultIndex, keywords, scope, linkText, timers, now, log } = deps;
+  const { search, related, sections, settle, scopes, vaultIndex, keywords, scope, linkText, timers, now, log } = deps;
   let disposed = false;
 
   const status = (): IndexStatus =>
@@ -127,6 +131,13 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
         (result) => ({ ...named, pending: result.pending.length }),
       );
     },
+    scopes: () =>
+      answer(
+        'scopes',
+        // New plain objects with the two public keys, whatever core holds.
+        async () => scopes.list().map(({ name, usable }) => ({ name, usable })),
+        (list) => ({ scopes: list.length }),
+      ),
     onStatusChange: (listener) => events.onStatusChange(listener),
     onIndexChange: (listener) => events.onIndexChange(listener),
   };

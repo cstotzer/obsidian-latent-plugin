@@ -63,7 +63,7 @@ export class LatentSettingTab<V extends { [K in keyof V]: object }> extends Plug
       type: 'group',
       id: group.info.id,
       heading: group.info.heading,
-      items: group.definitions(context, { shown: () => this.show() }),
+      items: group.definitions(context, { shown: () => this.show(), update: () => this.update() }),
     }));
     return [issueRow, ...groups];
   }

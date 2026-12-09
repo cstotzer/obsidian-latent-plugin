@@ -27,7 +27,7 @@ const noContent = (entries) => {
 test('apiVersion and supports', () => {
   const { v1 } = apiSetup();
   assert.equal(v1.apiVersion, '1.0.0');
-  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle']) assert.equal(v1.supports(feature), true, feature);
+  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes']) assert.equal(v1.supports(feature), true, feature);
   for (const feature of ['links', 'x', '', undefined, 5]) assert.equal(v1.supports(feature), false, String(feature));
 });
 
@@ -121,7 +121,11 @@ test('a disposed object: calls reject unloaded without reaching core, status is 
   await assert.rejects(run.v1.related({ path: 'a.md' }), unloaded);
   await assert.rejects(run.v1.readSection({ path: 'a.md' }), unloaded);
   await assert.rejects(run.v1.settle(['a.md']), unloaded);
-  assert.deepEqual([run.calls.search.length, run.calls.related.length, run.calls.readSection.length, run.calls.settle.length], [0, 0, 0, 0]);
+  await assert.rejects(run.v1.scopes(), unloaded);
+  assert.deepEqual(
+    [run.calls.search.length, run.calls.related.length, run.calls.readSection.length, run.calls.settle.length, run.calls.scopes.length],
+    [0, 0, 0, 0, 0],
+  );
   assert.deepStrictEqual(run.v1.status(), { state: 'starting', counts: { notes: 0, sections: 0 }, semantic: false });
 });
 
@@ -184,5 +188,72 @@ test('a settle in flight when Latent unloads rejects unloaded', async () => {
   const call = run.v1.settle(['a.md']);
   run.dispose();
   release();
+  await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });
+});
+
+// --- search scopes (search-scopes design Q1, Q6; public-api spec "A caller can list the search scopes") ----
+
+test('scopes is a feature and the version stays 1.0.0', () => {
+  const { v1 } = apiSetup();
+  assert.equal(v1.supports('scopes'), true);
+  assert.equal(v1.apiVersion, '1.0.0');
+});
+
+test('scopes lists name and usable in core\'s order, as new plain objects with those two keys only', async () => {
+  const core = [{ name: 'Wiki pages', usable: true }, { name: 'Broken', usable: false }, { name: 'Done', usable: true, filter: 'SECRET' }];
+  const run = apiSetup({ scopes: () => core });
+  const answer = await run.v1.scopes();
+  assert.deepStrictEqual(answer, [
+    { name: 'Wiki pages', usable: true },
+    { name: 'Broken', usable: false },
+    { name: 'Done', usable: true },
+  ]);
+  assertPlain(answer);
+  assert.equal(run.calls.scopes.length, 1);
+  answer[0].name = 'changed';
+  answer.push({ name: 'x', usable: true });
+  assert.equal(core[0].name, 'Wiki pages', 'a changed answer does not change core');
+  assert.equal(core.length, 3);
+  assert.deepStrictEqual(await run.v1.scopes(), [
+    { name: 'Wiki pages', usable: true },
+    { name: 'Broken', usable: false },
+    { name: 'Done', usable: true },
+  ]);
+});
+
+test('no scopes: an empty list', async () => {
+  assert.deepStrictEqual(await apiSetup().v1.scopes(), []);
+});
+
+test('scopes writes one debug line with the count and the time, and no name', async () => {
+  const run = apiSetup({ scopes: () => [{ name: 'Geheimwort-Scope', usable: true }, { name: 'Privat/', usable: false }] });
+  await run.v1.scopes();
+  assert.deepEqual(lines(run.entries), [['debug', 'API call', { call: 'scopes', ms: 5, scopes: 2 }]]);
+  noContent(run.entries);
+  assert.equal(JSON.stringify(run.entries).includes('Scope'), false);
+});
+
+test('search and related with a scope reach core untouched and keep their codes', async () => {
+  const run = apiSetup({
+    search: async (query, options) => { if (options.scope === 'nowhere') throw new SearchError('invalid-argument', 'No search scope has this name.'); return response; },
+    related: async () => { throw new SearchError('invalid-argument', 'This search scope cannot be used; its filter or name needs fixing in Latent\'s settings.'); },
+  });
+  const options = { scope: 'Wiki pages', where: { tag: 'x' } };
+  await run.v1.search('Geheimwort', options);
+  assert.equal(run.calls.search[0][1], options);
+  await assert.rejects(run.v1.search('Geheimwort', { scope: 'nowhere' }), (error) => isLatentError(error) && error.code === 'invalid-argument' && !error.message.includes('nowhere'));
+  await assert.rejects(run.v1.related({ path: 'a.md' }, { scope: 'Broken' }), { name: 'LatentError', code: 'invalid-argument' });
+  assert.deepEqual(lines(run.entries).map((line) => line[2]), [
+    { call: 'search', ms: 5, results: 1 },
+    { call: 'search', ms: 5, code: 'invalid-argument' },
+    { call: 'related', ms: 5, code: 'invalid-argument' },
+  ]);
+  noContent(run.entries);
+});
+
+test('a scopes call in flight when Latent unloads rejects unloaded', async () => {
+  const run = apiSetup({ scopes: () => [{ name: 'A', usable: true }] });
+  const call = run.v1.scopes();
+  run.dispose();
   await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });
 });
