@@ -27,7 +27,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## 4. Docs
 
-- [ ] 4.1 Update `AGENTS.md` (status line: the `query-view` change; a pitfall: the panel in `src/ui/query-view/` uses only `api.v1` through `src/api/contract.ts`, enforced by `folder-boundaries`; what the panel needs and the API lacks is an additive API change, never a core import; `ensureSideLeaf` and the view type `latent-search`; never a query, filter value, scope name, path or title in its log), `docs/architecture.md` (the `src/ui/` row and folder list gain `query-view/` and `src/api/contract.ts`, the layer rule for the folder, the `openHit` parameter) and `README.md` (the search panel briefly: how to open it, chips, scope, names, status line; the query and chips are kept in Obsidian's workspace file). No other doc.
+- [x] 4.1 Update `AGENTS.md` (status line: the `query-view` change; a pitfall: the panel in `src/ui/query-view/` uses only `api.v1` through `src/api/contract.ts`, enforced by `folder-boundaries`; what the panel needs and the API lacks is an additive API change, never a core import; `ensureSideLeaf` and the view type `latent-search`; never a query, filter value, scope name, path or title in its log), `docs/architecture.md` (the `src/ui/` row and folder list gain `query-view/` and `src/api/contract.ts`, the layer rule for the folder, the `openHit` parameter) and `README.md` (the search panel briefly: how to open it, chips, scope, names, status line; the query and chips are kept in Obsidian's workspace file). No other doc.
 
 ## 5. Checks
 
