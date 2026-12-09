@@ -66,7 +66,8 @@ A neighbour's `degree` SHALL be the number of distinct Markdown notes in the ind
 A links call SHALL take an optional query of 1 to 1,000 characters. With a query, the neighbours of each direction SHALL be ranked as a search at note level ranks notes, restricted to those neighbours: by meaning and keywords where search by meaning can run, else by keywords. Neighbours that the ranking finds SHALL come first, in its order; then the others by `mentions`, then by path. Hubs SHALL still come last. A query SHALL NOT add or drop a neighbour or change a total.
 
 #### Scenario: A query moves a neighbour up
-- **GIVEN** `Notes/Lakehouse.md` links `Notes/Plain.md` three times and `Notes/Pipeline.md` once, and only `Notes/Pipeline.md` is about pipelines
+- **GIVEN** the embedding model is not on this device, so the call ranks by keywords
+- **AND** `Notes/Lakehouse.md` links `Notes/Plain.md` three times and `Notes/Pipeline.md` once, and only `Notes/Pipeline.md` is about pipelines
 - **WHEN** a plugin asks for its outgoing links with the query `pipeline`
 - **THEN** `Notes/Pipeline.md` comes first with a score, `Notes/Plain.md` follows without one, and the outgoing total is as without the query
 
@@ -74,8 +75,15 @@ A links call SHALL take an optional query of 1 to 1,000 characters. With a query
 With a query, the answer SHALL say which ranking ran (`hybrid` or `keyword`), and each neighbour the ranking found SHALL carry a score in (0, 1]; the others SHALL carry none. Without a query the answer SHALL carry no ranking and no score.
 
 #### Scenario: Scores only on matches
+- **GIVEN** the embedding model is not on this device, so the call ranks by keywords
 - **WHEN** a plugin asks for links with a query that one neighbour matches
-- **THEN** that neighbour has a score, the others have none, and the answer says `hybrid` or `keyword`
+- **THEN** that neighbour has a score, the others have none, and the answer says `keyword`
+
+#### Scenario: Hybrid ranking scores every neighbour with a vector
+- **GIVEN** search by meaning runs on this device and every outgoing neighbour of `Notes/Lakehouse.md` but `Notes/Draft.md` has stored vectors
+- **AND** the query `pipeline` matches no term of `Notes/Draft.md`
+- **WHEN** a plugin asks for its outgoing links with that query
+- **THEN** the answer says `hybrid`, every neighbour with stored vectors is ranked first with a score, and `Notes/Draft.md` follows by `mentions` without one
 
 #### Scenario: A query on a device without the model
 - **GIVEN** the embedding model is not on this device
