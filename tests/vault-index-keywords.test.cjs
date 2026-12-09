@@ -205,12 +205,148 @@ test('keywordNotIndexed counts what the keyword index lacks', async () => {
   assert.equal(run.index.status().keywordNotIndexed, 1);
 });
 
-test('a reconcile stopped during its keyword pass is not reported as reconciled', async () => {
+test('a pause during the keyword pass stops at once and the run is not reported as reconciled', async () => {
   const run = setup({ files: notes(3) });
-  run.keywords.onPut = () => run.index.cancel();
+  run.keywords.onPut = () => run.index.stop('pause');
   await run.index.build();
   assert.equal(run.keywords.puts.length, 1);
   assert.equal(run.keywords.reconciles, 0);
+});
+
+// --- a user cancel lets the keyword index finish its first read (design D12) ---------------------
+
+test('a cancel during the keyword pass of the first run: the keyword read finishes, nothing more is embedded', async () => {
+  const run = setup({ files: notes(3) });
+  run.keywords.onPut = (path) => {
+    if (path === 'N/00.md') run.index.cancel();
+  };
+  const result = await run.index.build();
+  assert.equal(result.outcome, 'cancelled');
+  assert.deepEqual(sorted(run.keywords.paths()), Object.keys(notes(3)));
+  assert.equal(run.keywords.reconciles, 1);
+  assert.deepEqual(run.embedder.batches, []);
+  assert.equal(run.store.paths().length, 0);
+  assert.equal(run.index.status().lastRun.by, 'user');
+  assert.equal(run.all('Index build started').length, 1, 'no run starts at once');
+});
+
+test('a cancel during the embedding of the first run: the keyword pass was done, the embedding stops', async () => {
+  const run = setup({ files: { 'a.md': sectioned(20), 'b.md': 'b' } });
+  run.embedder.hold = true;
+  const build = run.index.build();
+  await settle();
+  run.index.cancel();
+  run.embedder.release();
+  assert.equal((await build).outcome, 'cancelled');
+  assert.deepEqual(sorted(run.keywords.paths()), ['a.md', 'b.md']);
+  assert.equal(run.keywords.reconciles, 1);
+  assert.equal(run.index.status().lastRun.by, 'user');
+});
+
+test('a cancel of a run that does not embed lets the keyword read finish, and saves nothing', async () => {
+  const run = setup({ files: notes(4) });
+  run.keywords.onPut = (path) => {
+    if (path === 'N/00.md') run.index.cancel();
+  };
+  const result = await run.index.reconcile('device-off', false);
+  assert.equal(result.outcome, 'cancelled');
+  assert.deepEqual(sorted(run.keywords.paths()), Object.keys(notes(4)));
+  assert.equal(run.keywords.reconciles, 1);
+  assert.equal(run.embedder.loads, 0);
+  assert.deepEqual(run.embedder.batches, []);
+  assert.equal(run.store.paths().length, 0);
+  assert.equal(run.device.writes.length, 0, 'nothing saved');
+  assert.equal(run.line('Index build cancelled').details[0].by, 'user');
+  assert.equal(run.all('Index build started').length, 1, 'no run starts at once');
+});
+
+test('a cancel once the keyword index has been reconciled stops at once', async () => {
+  const run = setup({ files: notes(4) });
+  await run.index.reconcile('load', false);
+  assert.equal(run.keywords.reconciles, 1);
+  run.keywords.held.delete('N/03.md');
+  run.keywords.onPut = (path) => {
+    if (path === 'N/03.md') run.index.cancel();
+  };
+  run.keywords.held.delete('N/02.md');
+  const result = await run.index.reconcile('interval', false);
+  assert.equal(result.outcome, 'cancelled');
+  assert.equal(run.keywords.reconciles, 1, 'not reported again');
+  assert.ok(!run.keywords.held.has('N/03.md') || run.keywords.held.has('N/02.md'));
+});
+
+for (const stop of ['pause', 'scope-change', 'device-off', 'dispose']) {
+  test(`${stop} during the first run after a start stops at once; ${stop} after a cancel too`, async () => {
+    for (const afterCancel of [false, true]) {
+      const run = setup({ files: notes(4) });
+      let first = true;
+      run.keywords.onPut = () => {
+        if (!first) return;
+        first = false;
+        if (afterCancel) {
+          run.index.cancel();
+          if (stop === 'dispose') run.index.dispose();
+          else run.index.stop(stop);
+        } else if (stop === 'dispose') run.index.dispose();
+        else run.index.stop(stop);
+      };
+      await run.index.reconcile('device-off', false);
+      assert.equal(run.keywords.puts.length, 1, `${stop} ${afterCancel}`);
+      assert.equal(run.keywords.reconciles, 0, `${stop} ${afterCancel}`);
+    }
+  });
+}
+
+test('the extra keyword read skips a note out of scope and a note whose metadata is pending', async () => {
+  const run = setup({ files: { ...notes(2), 'Private/x.md': 'secret' }, excludeRules: 'folder: Private' });
+  run.reader.noMetadata.add('N/01.md');
+  run.keywords.onPut = () => run.index.cancel();
+  await run.index.reconcile('device-off', false);
+  assert.ok(!run.keywords.paths().includes('Private/x.md'));
+  assert.ok(!run.reader.reads.includes('Private/x.md'));
+});
+
+test('a cancel during the metadata wait of the first run waits for the metadata, then the keyword read finishes', async () => {
+  for (const embed of [true, false]) {
+    const run = setup({ files: notes(3) });
+    run.reader.ready = false;
+    const pending = embed ? run.index.build() : run.index.reconcile('device-off', false);
+    await settle();
+    run.index.cancel();
+    await settle();
+    assert.deepEqual(run.reader.reads, [], `nothing read before the metadata (embed ${embed})`);
+    run.reader.ready = true;
+    run.reader.resolve();
+    const result = await pending;
+    assert.equal(result.outcome, 'cancelled');
+    assert.deepEqual(sorted(run.keywords.paths()), Object.keys(notes(3)));
+    assert.equal(run.keywords.reconciles, 1);
+    assert.deepEqual(run.embedder.batches, []);
+    assert.equal(run.store.paths().length, 0);
+    assert.equal(run.line('Index build cancelled').details[0].by, 'user');
+    assert.equal(run.all('Index build started').length, 1, 'no run starts at once');
+  }
+});
+
+test('a pause during the metadata wait of the first run ends the wait at once', async () => {
+  const run = setup({ files: notes(3) });
+  run.reader.ready = false;
+  const pending = run.index.reconcile('device-off', false);
+  await settle();
+  run.index.cancel();
+  run.index.stop('pause');
+  assert.equal((await pending).outcome, 'cancelled');
+  assert.deepEqual(run.reader.reads, []);
+  assert.equal(run.keywords.puts.length, 0);
+  assert.equal(run.keywords.reconciles, 0);
+  assert.equal(run.timers.pendingCount, 0);
+});
+
+test('a cancel that lets the keyword read finish writes no new log line', async () => {
+  const run = setup({ files: notes(3) });
+  run.keywords.onPut = () => run.index.cancel();
+  await run.index.reconcile('device-off', false);
+  assert.deepEqual([...new Set(run.entries.map((entry) => entry.message))].sort(), ['Index build cancelled', 'Index build started']);
 });
 
 test('a reconcile that embeds reports its keyword pass before the first embed call, also when the embedding is stopped', async () => {

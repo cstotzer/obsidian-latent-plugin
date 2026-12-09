@@ -14,6 +14,7 @@
 //                                  eslint.config.mjs guards that no .ts file but main.ts sits there)
 // Forbidden:
 //   anything but api and the package itself -> package (ADR 0001's amendment)
+//   anything under src/ -> the package's testing entry (packages/obsidian-latent/src/testing/)
 //   core    -> api, ui, adapters
 //   api     -> ui, adapters
 //   ui      -> adapters
@@ -25,7 +26,9 @@ import path from 'node:path';
 
 function layerOf(file, cwd) {
   const parts = path.relative(cwd, file).split(path.sep);
-  if (parts[0] === 'packages' && parts[1] === 'obsidian-latent') return { layer: 'package' };
+  if (parts[0] === 'packages' && parts[1] === 'obsidian-latent') {
+    return { layer: 'package', testing: parts[2] === 'src' && parts[3] === 'testing' };
+  }
   if (parts[0] !== 'src' || parts.length < 2) return null;
   // parts.length 2 covers a folder import such as '../core' (its index file).
   if (['core', 'api', 'ui'].includes(parts[1])) return { layer: parts[1] };
@@ -45,6 +48,8 @@ function describe(layer) {
 
 function forbidden(from, to) {
   if (!from || !to) return false;
+  // Test tools never reach the plugin, not even through src/api/.
+  if (to.testing && from.layer !== 'package') return true;
   if (to.layer === 'entry') return from.layer !== 'entry';
   if (from.layer === 'package') return to.layer !== 'package';
   if (to.layer === 'package') return from.layer !== 'api';
@@ -64,6 +69,8 @@ export default {
     schema: [],
     messages: {
       forbidden: "{{from}} must not import from {{to}} ('{{source}}'). See ADR 0001 and docs/architecture.md, Layers.",
+      testing:
+        "{{from}} must not import the testing entry of packages/obsidian-latent/ ('{{source}}'): it is for callers' tests and never part of the plugin.",
       package: "{{from}} must not import from {{to}} ('{{source}}'): only src/api/ does (ADR 0001's amendment). Reach the API through src/api/.",
     },
   },
@@ -81,7 +88,7 @@ export default {
       if (forbidden(from, to)) {
         context.report({
           node,
-          messageId: to.layer === 'package' ? 'package' : 'forbidden',
+          messageId: to.testing ? 'testing' : to.layer === 'package' ? 'package' : 'forbidden',
           data: { from: describe(from), to: describe(to), source },
         });
       }

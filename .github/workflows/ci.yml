@@ -75,9 +75,9 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      # API report of the obsidian-latent types package (api-extractor). The script
-      # arrives with public-api-v1; until then this step does nothing.
-      - run: npm run --if-present api:check
+      # API reports of the obsidian-latent package (api-extractor): the main entry and the
+      # testing entry.
+      - run: npm run api:check
       - run: npm run build:release
 
       - name: Release assets exist
@@ -106,7 +106,7 @@ jobs:
           cache: npm
 
       - run: npm ci
-      # Unit tests and, from public-api-v1 on, the conformance suite.
+      # Unit tests and the conformance suite, against Latent's own backend and the fake.
       - run: npm test
 
   dependency-review:

@@ -12,3 +12,5 @@ export * from '../ui/allowed';
 type T = import('../adapters/obsidian/allowed').Thing;
 console.log('not through the logger');
 import { main } from '../main';
+import { createFakeLatent } from '../../packages/obsidian-latent/src/testing';
+import type { FakeControl } from '../../packages/obsidian-latent/src/testing/fake';

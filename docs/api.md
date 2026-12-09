@@ -1,6 +1,6 @@
 # Latent's API for plugins
 
-How another Obsidian plugin uses Latent: search, related notes, reading a section, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md).
+How another Obsidian plugin uses Latent: search, related notes, reading a section, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
 
 Latent returns only notes the user's index rules allow. Treat everything you get back as note content: if you pass it to a language model or a server, the user's text leaves the device through your plugin.
 
@@ -109,7 +109,7 @@ const { state, semantic, counts } = latent.status();
 
 | Field | Meaning |
 |---|---|
-| `state` | `starting`, `indexing`, `ready` or `error` |
+| `state` | `starting` (until Latent has started, loaded its saved index and, unless indexing is paused, read the notes for keyword search), `indexing`, `ready` or `error` |
 | `progress` | `{ done, total }` in notes, while indexing |
 | `counts` | `{ notes, sections }` a search can return on this device |
 | `updatedAt` | ISO time of the last change of the index |
@@ -152,6 +152,90 @@ Version 1 only grows. For that to be safe, a caller:
 - treats a `state` it does not know as not ready;
 - treats an error `code` or `reason` it does not know as a failure;
 - asks `supports()` before using a feature newer than 1.0.
+
+## Testing your plugin
+
+The testing entry `obsidian-latent/testing` has a fake of the API and a conformance suite. It needs no Obsidian, no Latent and no dependency, and it is separate from the main entry, so your plugin's bundle never carries it. Until the package is published, import it by path from a checkout of this repository (`packages/obsidian-latent/src/testing`, TypeScript source, so use a test runner or a build step that reads TypeScript). Its names are listed in [`etc/obsidian-latent-testing.api.md`](../packages/obsidian-latent/etc/obsidian-latent-testing.api.md).
+
+### The fake
+
+`createFakeLatent` keeps a few Markdown notes in memory. Its `api` is what the Latent plugin holds, so `getAPI` finds it on a fake `app`:
+
+```ts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getAPI, isLatentError } from '<latent>/packages/obsidian-latent/src';
+import { createFakeLatent } from '<latent>/packages/obsidian-latent/src/testing';
+
+test('my plugin searches Latent', async () => {
+  const fake = createFakeLatent({
+    notes: {
+      'Notes/Lakehouse.md': '# Lakehouse\n\n## Advantages\n\nOne copy of the data.\n',
+      'Private/Secret.md': 'Never returned.',
+    },
+    excluded: ['Private/'],
+  });
+  const app = {
+    plugins: { plugins: { latent: { api: fake.api } } },
+    workspace: { on: () => ({}), offref: () => {} },
+  };
+  const latent = getAPI(app, 1);
+  assert.ok(latent);
+
+  const { results } = await latent.search('lakehouse advantages', { where: { folder: 'Notes' } });
+  assert.equal(results[0].link, 'Notes/Lakehouse#Advantages');
+  const section = await latent.readSection(results[0].locator);
+  assert.match(section.text, /One copy/);
+
+  fake.control.failNext('backend-failed');
+  await assert.rejects(latent.search('lakehouse'), (error) => isLatentError(error) && error.code === 'backend-failed');
+});
+```
+
+`notes` maps a vault path to Markdown, or to `{ markdown, modified }` when a `modified` filter matters. Further options: `returnableProperties` (the properties a filter may name), `status` and `semantic: false` (keyword only, as on a device without the model).
+
+`control` drives it. `setNote(path, markdown)` adds or changes a note (`null` removes it) and calls your `onIndexChange` listener; `setStatus(partial)` calls your `onStatusChange` listener at once; `unload()` behaves as when the user disables Latent.
+
+```ts
+const heard: string[] = [];
+fake.v1.onIndexChange(({ paths }) => heard.push(...paths));
+fake.control.setNote('Notes/New.md', 'A new note.');
+fake.control.setStatus({ state: 'indexing', progress: { done: 1, total: 2 } });
+```
+
+The fake follows the contract, not Latent's inner workings. It does not imitate:
+
+- Obsidian's link names: its `link` is the path without `.md` plus `#` and the last heading, while Latent uses the shortest unique note name, and the whole heading path when the last heading repeats;
+- ranking and snippets: it ranks by the words of the query, in every mode;
+- the removal of `%% comments %%`, and setext headings;
+- the once-a-second limit of status events;
+- the keyword-only reasons other than `model-missing` and `no-vectors`.
+
+### The conformance suite
+
+If you put your own layer over `api.v1` (a port with a cache, or another backend), `runConformance` checks that it still keeps the contract. It runs on its own small vault: give it a function that builds your backend over `fixture.notes`, with `fixture.excluded` excluded and `fixture.returnableProperties` returnable, and your runner's `test`:
+
+```ts
+import test from 'node:test';
+import { createFakeLatent, runConformance } from '<latent>/packages/obsidian-latent/src/testing';
+
+runConformance(
+  'my port',
+  (fixture) => {
+    const fake = createFakeLatent({
+      notes: fixture.notes,
+      excluded: fixture.excluded,
+      returnableProperties: fixture.returnableProperties,
+    });
+    return { v1: new MyPort(fake.v1), control: fake.control };
+  },
+  { test },
+);
+```
+
+The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
+
+Not checked: which hit ranks first, scores across calls, snippet text, the exact link text and timing.
 
 ## Not in 1.0
 

@@ -18,4 +18,6 @@ export interface KeywordSink {
   paths(): string[];
   /** A reconcile read every note it had to for the keyword index: its keyword pass, or the whole run if it does not embed. */
   reconciled(): void;
+  /** Whether a reconcile has read the vault for it since the start (read only). */
+  isBuilt(): boolean;
 }

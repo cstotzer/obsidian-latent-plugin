@@ -1,6 +1,6 @@
 {
   "name": "latent-plugin",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Latent: a semantic index of the vault with a stable API for other plugins",
   "main": "main.js",
@@ -10,8 +10,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/obsidian-latent/tsconfig.json",
     "api:types": "tsc -p packages/obsidian-latent/tsconfig.api.json",
-    "api:check": "npm run api:types && api-extractor run -c packages/obsidian-latent/api-extractor.json",
-    "api:report": "npm run api:types && api-extractor run -c packages/obsidian-latent/api-extractor.json --local",
+    "api:check": "npm run api:types && api-extractor run -c packages/obsidian-latent/api-extractor.json && api-extractor run -c packages/obsidian-latent/api-extractor.testing.json",
+    "api:report": "npm run api:types && api-extractor run -c packages/obsidian-latent/api-extractor.json --local && api-extractor run -c packages/obsidian-latent/api-extractor.testing.json --local",
     "build:release": "node build.js --production",
     "build": "node build.js && bash ./copy-to-obsidian.sh",
     "dev": "node build.js --watch"

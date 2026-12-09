@@ -101,6 +101,8 @@ const FILES = {
       "type T = import('../adapters/obsidian/allowed').Thing;",
       "console.log('not through the logger');",
       "import { main } from '../main';",
+      "import { createFakeLatent } from '../../packages/obsidian-latent/src/testing';",
+      "import type { FakeControl } from '../../packages/obsidian-latent/src/testing/fake';",
     ],
     allowed: [],
   },
@@ -109,6 +111,7 @@ const FILES = {
     allowed: [
       "import { value } from '../core/allowed';",
       "import type { Own } from '../../packages/obsidian-latent/src/allowed';",
+      "import type { LatentV1 } from '../../packages/obsidian-latent/src';",
       "export const handle = (own: Own) => [value, own];",
     ],
   },
@@ -487,4 +490,12 @@ test('only src/api/ imports the types package, and the error names the ADR 0001 
     assert.ok(errors.some((e) => e.ruleId === 'architecture/folder-boundaries' && /ADR 0001's amendment/.test(e.message)), file);
   }
   assert.deepEqual(results['src/api/allowed.ts'].errors, []);
+});
+
+test('nothing in src/, not even src/api/, imports the testing entry, and the error names it', () => {
+  const r = results['src/api/forbidden.ts'];
+  for (const text of ["import { createFakeLatent } from '../../packages/obsidian-latent/src/testing';", "import type { FakeControl } from '../../packages/obsidian-latent/src/testing/fake';"]) {
+    const errors = r.errors.filter((e) => e.line === lineOf(r, text));
+    assert.ok(errors.some((e) => e.ruleId === 'architecture/folder-boundaries' && /testing entry/.test(e.message)), text);
+  }
 });
