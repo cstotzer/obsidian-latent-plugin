@@ -30,7 +30,7 @@ The fake SHALL take links per source note (targets and unresolved link texts, ea
 #### Scenario: A caller tests its link walking against the fake
 - **GIVEN** a fake with the notes `Notes/A.md` and `Notes/B.md` and the links `{ 'Notes/A.md': { out: { 'Notes/B.md': 2 }, unresolved: { Gap: 1 } } }`
 - **WHEN** the caller's code calls `links('Notes/A.md')` and `links('Notes/B.md', { direction: 'in' })`
-- **THEN** the first answer has `Notes/B.md` as outgoing hit with `mentions` 2 and `unresolved` `[{ text: 'Gap', mentions: 1 }]`, and the second has no backlink and the backlink total 0
+- **THEN** the first answer has `Notes/B.md` as outgoing hit with `mentions` 2 and `unresolved` `[{ text: 'Gap', mentions: 1 }]`, and the second has the backlink `Notes/A.md` with `mentions` 2 and the backlink total 1
 
 #### Scenario: The caller replaces the links
 - **WHEN** the caller calls `control.setLinks({})` and then `links('Notes/A.md')`

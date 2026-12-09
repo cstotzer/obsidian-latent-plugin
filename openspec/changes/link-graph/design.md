@@ -42,7 +42,11 @@ Christoph, 2026-12-09 16:58:15Z, in the link-graph BRIEF thread (message `cmsg_0
 
 The runs file's picks row and the brief agree; no pick differs.
 
-### Q1 (Proposed). The port, the adapter, backlinks and "not resolved yet"
+### Accepted at gate P (Christoph, 2026-12-09)
+
+Christoph, 2026-12-09, in the link-graph gate P REVIEW thread, one question at a time: Q1 "Accepted" (17:17:47Z, message `cmsg_01JFeYtwwdns7gBVg3jASaW5LZ5cqRJ6tzbzChuLn9Kukj`), Q2 to Q11 each "accepted", the last, Q11, at 17:23:49Z (message `cmsg_01JFeYtwwdns7gBVg3jASaW55JA1nysxV2jpHWzg1S7N8G`). Q1 to Q11 below are accepted as written, including: Q1 `partial` instead of `not-ready` while Obsidian resolves links; Q2 embeds count as mentions and missing attachments are listed in `unresolved`; Q4 a query loads the model as a search does; Q6 `unresolved` as `{ text, mentions }`; Q8 no real hub in the suite; Q11 no ADR.
+
+### Q1 (accepted by Christoph on 2026-12-09). The port, the adapter, backlinks and "not resolved yet"
 
 A new port `src/core/ports/link-graph.ts`:
 
@@ -65,7 +69,7 @@ The adapter `src/adapters/obsidian/link-graph.ts` (`ObsidianLinkGraph`) reads `m
 
 **"Not resolved yet"** (the metadata cache still reading at start): the call answers with what the graph holds and `partial: true` while `NoteReader.metadataReady()` is false (the existing signal the vault index waits on). No `not-ready` for this, because the graph is usable and fills in within seconds; a caller that needs completeness checks `partial`. Before the services are started, the call is refused `not-ready`, reason `starting`, as `related` is.
 
-### Q2 (Proposed). What a neighbour is
+### Q2 (accepted by Christoph on 2026-12-09). What a neighbour is
 
 - **Markdown notes only.** Every target and source goes through `IndexScope.decide`, which answers `not-markdown` for an attachment or a canvas, so they fall out with the excluded notes; no separate file-type rule in the adapter. A resolved link to an attachment is not unresolved either (it is in `resolvedLinks`, not `unresolvedLinks`).
 - **Embeds count as mentions.** `resolvedLinks` counts `![[…]]` as links, as Obsidian's graph and backlinks pane do; telling them apart would need `getFileCache().embeds` per note. An embedded note is a strong connection, so counting it is the right answer as well as the cheap one.
@@ -73,26 +77,28 @@ The adapter `src/adapters/obsidian/link-graph.ts` (`ObsidianLinkGraph`) reads `m
 - **Both ways:** a note linked both ways is one hit in each direction, as the design types in the research say; `mentions` is per direction.
 - **Unresolved** comes straight from `unresolvedLinks[source]`, every text Obsidian could not resolve (a missing note or a missing attachment), ordered by count then text, cut at `limit`, with `totals.unresolved`.
 
-### Q3 (Proposed). Degree
+### Q3 (accepted by Christoph on 2026-12-09). Degree
 
 `degree(n)` = the number of distinct paths `m ≠ n` in `outgoing(n) ∪ incoming(n)` for which `decide(m).inScope` holds (index scope only, so hub status does not move with `where` or `scope`). Computed per call, for every neighbour that passed the scope and the filter (the order needs `hub` before the cut), with one memo of `decide` per call shared by the neighbours and their neighbours. To keep a call's cost bounded when a neighbour is itself a huge index note, the counting for a neighbour stops at 30 while ordering (`hub` is then known), and the exact `degree` is counted only for the hits returned (at most `2 × limit`). Kept nowhere.
 
-### Q4 (Proposed). Ranking with a query
+### Q4 (accepted by Christoph on 2026-12-09). Ranking with a query
 
 At note level, from `search`'s own parts, restricted to the neighbours of one direction:
 
 1. `allow = path ∈ neighbours ∧ allowFor(where)(path)`.
 2. Keyword ranking: `bestPerNote(keywords.search(queryTerms(query).terms, { allow, candidates: MAX_SAFE_INTEGER }))`.
-3. Vector ranking where a default search would run one (same `keywordOnlyReason()` checks and the same fallback on an embedding failure): `bestPerNote(rankVectors(store, vector, allow, MAX_SAFE_INTEGER))`.
+3. Vector ranking where a default search would run one (the same keyword-only check and the same fallback on an embedding failure): `bestPerNote(rankVectors(store, vector, allow, MAX_SAFE_INTEGER))`.
 4. `fuse(rankings, 'note')`; matches in that order with its score, then the others by `mentions` desc, then path; then the hubs split the same way.
+
+**The keyword-only check is shared, never copied.** Today it is the method `SearchService.keywordOnlyReason()` (`src/core/retrieval/search.ts`, over `vaultIndex.status()`, `queryEmbedder.unavailable()` and `store.counts()`), and `LinksService` does not depend on the search service. It moves into an exported function in `search.ts`, `keywordOnlyReason({ vaultIndex, queryEmbedder, store })`; `SearchService.keywordOnlyReason()` delegates to it (its existing tests stay unchanged) and `LinksService` calls it with its own deps.
 
 **The query is embedded once per call** and both directions use the same vector. A query **loads the model as a search does** (pick 3 asks for `search`'s hybrid ranking; a caller that wants no model load leaves the query out). The answer says what ran in `mode`, reusing `SearchMode`'s values (`hybrid` or `keyword`; `semantic` never, as there is no `mode` option), and only when a query was given. `score` is present only on matching neighbours, in (0, 1] as in `search`, so a caller can tell a match from the mentions tail. The order logic lives in a pure function in `links.ts` (`orderNeighbours`), tested on its own.
 
-### Q5 (Proposed). Filters and scope on neighbours
+### Q5 (accepted by Christoph on 2026-12-09). Filters and scope on neighbours
 
-Validation reuses `checkRanked`'s pieces through a new `validateLinks(path, options, rules)` in `request.ts` (the same `RequestRules`: `isReturnable`, `scopeFilter`), so `where` and `scope` are checked and ANDed exactly as for `search`. Matching reuses `allowFor` unchanged: its metadata comes from `VaultNotes.facts` (the metadata cache) and `NoteReader.stamp`, never from the keyword index, so it works while the index loads. A neighbour whose metadata Obsidian has not read yet is undecided for the index scope already (`pending`) and is left out; a filter answer that is unknown leaves the note out, as in `search`. The answer is then `partial` (Q1). `unresolved` is not filtered: it names no note.
+Validation reuses `checkRanked`'s pieces through a new `validateLinks(path, options, rules)` in `request.ts` (the same `RequestRules`: `isReturnable`, `scopeFilter`), so `where` and `scope` are checked and ANDed exactly as for `search`. `checkRanked` checks a `level` today, which links has not: it gets an optional `level` (or the `limit`/`where`/`scope` part is split into a helper it calls), without changing what `validateRequest` and `validateRelated` accept. Matching reuses `allowFor` unchanged: its metadata comes from `VaultNotes.facts` (the metadata cache) and `NoteReader.stamp`, never from the keyword index, so it works while the index loads. A neighbour whose metadata Obsidian has not read yet is undecided for the index scope already (`pending`) and is left out; a filter answer that is unknown leaves the note out, as in `search`. The answer is then `partial` (Q1). `unresolved` is not filtered: it names no note.
 
-### Q6 (Proposed). Response shape
+### Q6 (accepted by Christoph on 2026-12-09). Response shape
 
 Core and API alike (API types with `readonly`):
 
@@ -116,11 +122,11 @@ interface LinksResponse {
 - `LinkDirection` is a closed type (like `SearchLevel`); `mode` reuses `SearchMode`.
 - `link` comes from the `LinkText` port in `mapping.ts`, as on every hit.
 
-### Q7 (Proposed). Errors and limits
+### Q7 (accepted by Christoph on 2026-12-09). Errors and limits
 
-`invalid-argument` for: a path that is not a non-empty string; options that are not an object; a `direction` not in the set; a `limit` not an integer in 1–100; a `query` that is given but not a string of 1 to 1,000 characters after trimming (the search limits and `QUERY_TOO_LONG_MESSAGE`; `undefined` means no query); a bad `where` or `scope` (the existing messages). Then `not-ready` `starting`; then the source: `decide(path)` first (`not-markdown` → `not-found`, any other out → `excluded`), then `VaultNotes.exists(path)` (`not-found`), in the order `related` uses. `aborted` between stages. No other `not-ready`: the graph needs no index and no model (a query falls back). `backend-failed` never reaches the caller: an embedding failure falls back to keywords and logs at warn, as a default search does. Messages are the existing fixed ones and never hold the path, the query, a link text or a filter.
+`invalid-argument` for: a path that is not a non-empty string; options that are not an object; a `direction` not in the set; a `limit` not an integer in 1–100; a `query` that is given but not a string of 1 to 1,000 characters after trimming (the search limits and `QUERY_TOO_LONG_MESSAGE`; `undefined` means no query); a bad `where` or `scope` (the existing messages). Then `not-ready` `starting`; then the source: `decide(path)` first (`not-markdown` → `not-found`, any other out → `excluded`, also when no note exists at that path, for example a missing `.md` path under an exclude rule, or one that a tag or property rule leaves `pending`), then `VaultNotes.exists(path)` (`not-found`, only for a missing note the index scope lets through), in the order `related` and the section read use. `aborted` between stages. No other `not-ready`: the graph needs no index and no model (a query falls back). `backend-failed` never reaches the caller: an embedding failure falls back to keywords and logs at warn, as a default search does. Messages are the existing fixed ones and never hold the path, the query, a link text or a filter.
 
-### Q8 (Proposed). Fake and suite
+### Q8 (accepted by Christoph on 2026-12-09). Fake and suite
 
 - **Fake:** `FakeLinks = Record<source, { out?: Record<target, count>; unresolved?: Record<text, count> }>`, in `FakeLatentOptions.links` and `control.setLinks(links)` (replaces all). It does not parse links from the Markdown, as it does not imitate Obsidian's link names; a target that is not a held `.md` note is left out (an attachment). It inverts per call, computes `degree` from the same map, orders by mentions, ranks a query by its own word match over the note's words (matches first, by score; never drops), hubs last at 30, applies `where` and `scope` with its own `compileFilter` and `scopeFilter`, and `checkLinks` in `testing/requests.ts` mirrors Latent's checks. `failNext` and `unload` apply. `partial` follows the fake's status as for search.
 - **Fixture:** a new field `ConformanceFixture.links` in Obsidian's shape (`resolved` and `unresolved` per source), the notes' text unchanged so no existing case moves:
@@ -129,19 +135,19 @@ interface LinksResponse {
 - **Suite:** a new group `link-graph` (the name `links` is taken by the link-field group) behind a new gap `links` (`supports('links')`). Expected answers follow from the fixture: Lakehouse's outgoing are Pipeline (2) then Plain (1), totals 2; backlinks Pipeline, Plan, Datenqualität (total 3); unresolved two texts; Lakehouse's `degree` 4 (Secret left out); a `query` keeps the sets and totals; `where: { folder: 'Projects' }` and the scope `Projects` leave only Plan as backlink; `limit: 1`; `direction: 'in'`; `links(SECRET)` → `excluded`; `links('Notes/Nowhere.md')` and `links('Notes/diagram.png')` → `not-found`; bad direction, limit, query and scope → `invalid-argument`; `hub === degree >= 30` and no hub before a non-hub; plain JSON and allowed keys. A hub cannot occur in a six-note fixture: hubs are proven in core and fake unit tests (a finding, below).
 - **Latent's backend** in `tests/helpers/conformance-backend.cjs` gets the real `ObsidianLinkGraph` over a fake `metadataCache` built from `fixture.links` (as it already uses the real `ObsidianLinkText`), and a `LinksService` over the same deps. No `control` is needed: links are fixed per backend.
 
-### Q9 (Proposed). Spec
+### Q9 (accepted by Christoph on 2026-12-09). Spec
 
 - `retrieval` delta, ADDED (15): a note's links come from Obsidian's link graph; only notes are neighbours; per direction within the limit; unresolved links; order by mentions, hubs last; a hub has thirty or more neighbours; a query only orders; the answer says which ranking ran; links answer without the index; excluded or undecided notes never show; filters and scopes narrow; an invalid request is refused; a call can be stopped and fails with a stable code; links calls log counts and times; links logs never carry paths or link texts.
 - `public-api` delta, ADDED (4): links through the API; the fixed shape of a links answer; the fake answers links; the suite checks links. MODIFIED (2): "The API says what it supports" (adds `links`; its scenario "A feature of a later version" used `supports('links')` and now uses `outline`; a scenario for `links` added; every other scenario kept) and "API calls are logged without content" (adds "link texts"; the per-call counts for `settle` and `scopes`, which the requirement text listed, now stand only in their scenarios, which already said the same, because `openspec validate --strict` refuses a requirement text over 500 characters; every scenario kept, one for `links` added).
 - Not modified: "Excluded notes never reach a caller" and "The API answers only with plain data" already cover every call by their wording; the new requirements repeat what links adds.
 
-### Q10 (Proposed). Docs
+### Q10 (accepted by Christoph on 2026-12-09). Docs
 
 - `docs/api.md`: a section "Links" with an example (`if (v1.supports('links'))`, `await v1.links(path, { direction: 'out', query })`, reading `outgoing`, `hub`, `unresolved`), the order rules (mentions, query only orders, hubs last), totals and `partial`, privacy (excluded neighbours in no count), that `links` and `related` answer different questions, and the fake's `links` and `control.setLinks`.
 - `AGENTS.md`: the status line gains `link-graph`; a pitfall line: `metadataCache.resolvedLinks` and `unresolvedLinks` are read only in `src/adapters/obsidian/link-graph.ts`, re-check them after an Obsidian update with `tests/obsidian-link-graph.test.cjs` and the backlink count of one note in the dev vault; the "Privacy boundary" line gains "never counted" (a count can reveal a note).
 - `docs/architecture.md`: the port and adapter rows, `links.ts` in the retrieval table, the API row, the "Today" line.
 
-### Q11 (Proposed). No ADR
+### Q11 (accepted by Christoph on 2026-12-09). No ADR
 
 "A count never includes an excluded note" constrains later calls and the MCP endpoint, but it is the privacy boundary of ADR 0004 and AGENTS.md ("never read, embedded, stored, returned or served") applied to counts, not a new decision. It goes into the AGENTS.md privacy pitfall (Q10) and the retrieval spec, not an ADR. If the maintainer sees it as a rule of its own, it becomes ADR 0012 in an UPDATE.
 
@@ -152,7 +158,8 @@ interface LinksResponse {
 | `src/core/ports/link-graph.ts` (new) | `LinkGraph`, `LinkGraphView` |
 | `src/adapters/obsidian/link-graph.ts` (new) | `ObsidianLinkGraph` over `metadataCache.resolvedLinks` / `unresolvedLinks` |
 | `src/core/retrieval/links.ts` (new) | `LinksService` (`start`, `links`), `orderNeighbours`, `HUB_DEGREE = 30` |
-| `src/core/retrieval/request.ts` | `validateLinks`, `LinksOptions`, `LinksRequest`, `LINK_DIRECTIONS`, `DEFAULT_LINKS_LIMIT = 20` |
+| `src/core/retrieval/search.ts` | `keywordOnlyReason(deps)` as an exported function; `SearchService.keywordOnlyReason()` delegates to it (Q4) |
+| `src/core/retrieval/request.ts` | `validateLinks`, `checkRanked` without `level` for links (Q5), `LinksOptions`, `LinksRequest`, `LINK_DIRECTIONS`, `DEFAULT_LINKS_LIMIT = 20` |
 | `src/api/latent-v1.ts`, `mapping.ts` | `links` through `answer()`, `mapLinks`; `FEATURES` gains `links` |
 | `src/main.ts` | one `ObsidianLinkGraph`, one `LinksService` over the shared retrieval deps, started with the others |
 | `packages/obsidian-latent/src/` | `v1.ts` types, `index.ts` exports, `testing/` fake, requests, fixture, suite |
@@ -232,7 +239,7 @@ None: no stored data, no setting. Rollback is reverting the change; callers that
 
 ## Open Questions
 
-None that change the specs or the tasks. Q1 to Q11 are Proposed and wait for gate P.
+None. Q1 to Q11 were accepted by Christoph at gate P on 2026-12-09 (see "Accepted at gate P").
 
 ## Findings (for the report, not filed as gaps)
 

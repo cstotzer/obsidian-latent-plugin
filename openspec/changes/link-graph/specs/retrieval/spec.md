@@ -14,12 +14,12 @@ A links call for a note SHALL answer the notes it links to (outgoing) and the no
 - **THEN** `Notes/Pipeline.md` is one outgoing hit and one backlink
 
 ### Requirement: Only notes are neighbours
-A neighbour SHALL be a Markdown note. A link to an attachment, a canvas or any other file that is not a Markdown note SHALL be left out of the hits and the totals, and SHALL NOT count as unresolved. A link from a note to itself SHALL be left out. An embed (`![[…]]`) SHALL count as a link.
+A neighbour SHALL be a Markdown note. A link that resolves to an attachment, a canvas or any other file that is not a Markdown note SHALL be left out of the hits and the totals, and SHALL NOT count as unresolved; a link to an attachment that does not exist resolves to no file and SHALL count as unresolved. A link from a note to itself SHALL be left out. An embed (`![[…]]`) SHALL count as a link.
 
 #### Scenario: An attachment and a self-link
-- **GIVEN** `Notes/Lakehouse.md` embeds `![[diagram.png]]`, links `[[Lakehouse#Operations]]` and embeds `![[Pipeline]]`
+- **GIVEN** `Notes/Lakehouse.md` embeds `![[diagram.png]]`, links `[[Lakehouse#Operations]]`, embeds `![[Pipeline]]` and embeds `![[gone.png]]`, and no file `gone.png` exists
 - **WHEN** a plugin asks for its outgoing links
-- **THEN** no hit names `diagram.png` or `Notes/Lakehouse.md`, `diagram.png` is not in `unresolved`, and `Notes/Pipeline.md` is a hit
+- **THEN** no hit names `diagram.png`, `gone.png` or `Notes/Lakehouse.md`, `diagram.png` is not in `unresolved`, `gone.png` is in `unresolved`, and `Notes/Pipeline.md` is a hit
 
 ### Requirement: A links call answers per direction within its limit
 A links call SHALL take a direction, `out`, `in` or `both` (default `both`), and a limit of 1 to 100 (default 20). Each asked direction SHALL return at most `limit` hits, and SHALL report its total: how many neighbours it has after the index scope, the call's filter and its search scope, before the limit. A direction that was not asked SHALL answer an empty list and a total of 0.
@@ -53,12 +53,12 @@ Without a query, the hits of each direction SHALL be ordered by `mentions`, most
 A neighbour's `degree` SHALL be the number of distinct Markdown notes in the index scope that it links to or that link to it, itself left out. It SHALL count neither excluded nor undecided notes, and SHALL NOT depend on the call's filter or search scope. `hub` SHALL be true exactly when `degree` is 30 or more. The threshold SHALL be fixed; there is no setting for it.
 
 #### Scenario: An index note
-- **GIVEN** `Index.md` links 40 notes, 12 of them in the excluded folder `Private`
+- **GIVEN** `Index.md` links 40 notes, 12 of them in the excluded folder `Private`, and no other note links `Index.md`
 - **WHEN** a plugin asks for the links of a note that `Index.md` links
 - **THEN** `Index.md` is a backlink with `degree` 28 and `hub` false
 
 #### Scenario: A hub
-- **GIVEN** `Index.md` links 30 notes in scope
+- **GIVEN** `Index.md` links 30 notes in scope, and no other note links `Index.md`
 - **WHEN** a plugin asks for the links of one of them
 - **THEN** `Index.md` is a backlink with `degree` 30 and `hub` true
 
@@ -96,11 +96,16 @@ A links call SHALL answer from Obsidian's link graph on every device, while the 
 - **THEN** the answer is flagged partial
 
 ### Requirement: Excluded or undecided notes never show in links
-A links call for a source note that is excluded or not yet decided by the index scope SHALL be refused with `excluded`, before anything of the note is read; a path that is not a Markdown note, or no file, SHALL be refused with `not-found`. A neighbour that is excluded or not yet decided SHALL appear in no hit, no total and no degree, so that no count tells that a hidden note exists. Every hit SHALL be checked with the index scope again right before it is returned.
+A links call for a source note that the index scope excludes or has not decided SHALL be refused with `excluded` before anything of it is read, also when no note exists at that path; any other path that is no Markdown note, or no file, SHALL be refused with `not-found`. An excluded or undecided neighbour SHALL appear in no hit, no total and no degree. Every hit SHALL be checked with the index scope again right before it is returned.
 
 #### Scenario: An excluded source
 - **GIVEN** the exclude rule `folder: Private`
 - **WHEN** a plugin asks for the links of `Private/Secret.md`
+- **THEN** the call rejects with `excluded`
+
+#### Scenario: A missing note under an excluded folder
+- **GIVEN** the exclude rule `folder: Private`, and no note `Private/Neu.md`
+- **WHEN** a plugin asks for the links of `Private/Neu.md`
 - **THEN** the call rejects with `excluded`
 
 #### Scenario: An excluded neighbour
@@ -109,6 +114,7 @@ A links call for a source note that is excluded or not yet decided by the index 
 - **THEN** no hit names `Private/Secret.md`, the totals do not count it, and no hit's `degree` counts it
 
 #### Scenario: No such note
+- **GIVEN** no tag or property rule is set and no rule covers `Notes/`
 - **WHEN** a plugin asks for the links of `Notes/Nowhere.md`, or of `Notes/diagram.png`
 - **THEN** the call rejects with `not-found`
 
