@@ -206,6 +206,64 @@ test('the filter applies before ranking; a private property is refused', async (
   await assert.rejects(run.related({ path: 'N/00.md' }, { where: { property: 'salary', op: 'exists' } }), fails('invalid-argument'));
 });
 
+// --- search scopes (retrieval spec "A search or related call can name a search scope") --------------
+
+const SCOPE_NOTES = {
+  'Wiki/a.md': '---\nowner: me\n---\nzebra one',
+  'Wiki/b.md': '---\nowner: you\n---\nzebra two',
+  'Other/c.md': '---\nowner: me\n---\nzebra three',
+  'Private/d.md': 'zebra four',
+};
+const scopedRun = (scopes = [{ name: 'Wiki pages', where: { folder: 'Wiki' } }]) =>
+  relatedSetup({ files: SCOPE_NOTES, scopes, excludeRules: 'folder: Private', returnableProperties: ['owner'] });
+
+test('a scope returns only related notes that match its filter, for a note, a section and a text; the case does not matter', async () => {
+  const run = await scopedRun();
+  assert.deepEqual(await run.hitPaths({ path: 'Other/c.md' }, { scope: 'Wiki pages' }).then((paths) => paths.sort()), ['Wiki/a.md', 'Wiki/b.md']);
+  assert.deepEqual(await run.hitPaths({ path: 'Wiki/a.md' }, { scope: ' wiki PAGES ' }), ['Wiki/b.md']);
+  assert.deepEqual(await run.hitPaths({ text: 'zebra' }, { scope: 'wiki pages' }).then((paths) => paths.sort()), ['Wiki/a.md', 'Wiki/b.md']);
+  assert.deepEqual(await run.hitPaths({ path: 'Other/c.md' }).then((paths) => paths.sort()), ['Wiki/a.md', 'Wiki/b.md']);
+});
+
+test('a scope and a filter must both match; a scope never loads the model for a note target', async () => {
+  const run = await scopedRun();
+  assert.deepEqual(
+    await run.hitPaths({ path: 'Other/c.md' }, { scope: 'Wiki pages', where: { property: 'owner', op: 'eq', value: 'me' } }),
+    ['Wiki/a.md'],
+  );
+  assert.deepEqual(await run.hitPaths({ path: 'Other/c.md' }, { scope: 'Wiki pages', where: { folder: 'Other' } }), []);
+  assert.equal(run.embedder.loads, 0);
+});
+
+test('an unknown, unusable, empty or non-string scope is refused, and a scope over an excluded folder returns nothing', async () => {
+  const run = await scopedRun([
+    { name: 'Wiki pages', where: { folder: 'Wiki' } },
+    { name: 'Private notes', where: { folder: 'Private' } },
+    { name: 'Broken', filter: '{ nope' },
+  ]);
+  for (const scope of ['Nowhere', 'Broken', '', '  ', null, 3]) {
+    await assert.rejects(run.related({ path: 'Other/c.md' }, { scope }), fails('invalid-argument'), String(scope));
+  }
+  assert.deepEqual(await run.hitPaths({ path: 'Other/c.md' }, { scope: 'Private notes' }), []);
+  assert.ok(!run.reader.reads.includes('Private/d.md'));
+  untouched(run);
+});
+
+test('the debug line says a scope applied and no line holds a scope name or a filter', async () => {
+  const run = await scopedRun([
+    { name: 'Hidden-Name-Anneliese', where: { folder: 'Wiki' } },
+    { name: 'Broken-Name-Anneliese', filter: '{ "folder": "Wiki-SECRET" ' },
+  ]);
+  await run.related({ path: 'Other/c.md' }, { scope: 'hidden-name-anneliese' });
+  await run.related({ path: 'Other/c.md' });
+  await assert.rejects(run.related({ path: 'Other/c.md' }, { scope: 'Broken-Name-Anneliese' }), fails('invalid-argument'));
+  await assert.rejects(run.related({ path: 'Other/c.md' }, { scope: 'Unknown-Name-Anneliese' }), fails('invalid-argument'));
+  const [withScope, plain, refused] = run.relatedLog;
+  assert.deepEqual([withScope.details[0].scoped, plain.details[0].scoped], [true, false]);
+  assert.deepEqual(refused, { level: 'debug', message: 'Related refused', details: [{ code: 'invalid-argument', target: 'invalid' }] });
+  assert.doesNotMatch(JSON.stringify([run.relatedLog, run.scopeLogEntries]), /Anneliese|Wiki|SECRET/i);
+});
+
 test('a long section is one hit; scores, snippet and keys are as in a search', async () => {
   const long = `## Long\n\n${Array.from({ length: 80 }, (_, i) => `zebra sentence number ${i} of the long section.`).join('\n\n')}`;
   const run = await relatedSetup({ files: { 'src.md': 'zebra', 'long.md': long, 'other.md': 'nothing at all' } });
@@ -249,7 +307,7 @@ test('one debug line per call with counts and times', async () => {
   assert.deepEqual([level, message], ['debug', 'Related']);
   const { ms, candidates, ...rest } = details[0];
   assert.deepEqual(rest, {
-    target: 'path', level: 'note', limit: 10, filters: ['folder'], returned: 1, dropped: 0, unread: 0,
+    target: 'path', level: 'note', limit: 10, filters: ['folder'], scoped: false, returned: 1, dropped: 0, unread: 0,
     partial: false, modelLoaded: false, textCut: false,
   });
   assert.equal(candidates, 1);

@@ -17,6 +17,7 @@ import { bestPerNote, candidateCount, fuse } from './fusion';
 import { allowFor, fillHits } from './hits';
 import type { KeywordIndex, RankedSection } from './keyword-index';
 import type { QueryEmbedder } from './query-embedder';
+import type { SearchScopes } from './search-scopes';
 import { SEARCH_MODES, validateRequest, type SearchMode, type SearchOptions, type SearchRequest } from './request';
 import { queryTerms } from './text';
 import { rankVectors } from './vector-search';
@@ -54,6 +55,8 @@ export interface SearchServiceDeps {
   readonly store: Pick<SectionStore, 'forEach' | 'counts'>;
   readonly vaultIndex: Pick<VaultIndex, 'status'>;
   readonly scope: Pick<IndexScope, 'decide' | 'isReturnable'>;
+  /** The user's search scopes (not the index scope): resolves a `scope` option to its filter. */
+  readonly scopes: Pick<SearchScopes, 'filterOf'>;
   readonly vault: Pick<VaultNotes, 'facts'>;
   readonly reader: Pick<NoteReader, 'read' | 'stamp'>;
   readonly queryEmbedder: Pick<QueryEmbedder, 'embed' | 'unavailable' | 'modelChanged'>;
@@ -105,7 +108,10 @@ export class SearchService {
     const modeAsked = SEARCH_MODES.includes(asked as SearchMode) ? (asked as SearchMode) : 'invalid';
     try {
       if (!this.started) throw new SearchError('not-ready', undefined, 'starting');
-      return await this.run(validateRequest(query, options, (name) => this.deps.scope.isReturnable(name)));
+      return await this.run(validateRequest(query, options, {
+          isReturnable: (name) => this.deps.scope.isReturnable(name),
+          scopeFilter: (name) => this.deps.scopes.filterOf(name),
+        }));
     } catch (error) {
       const failure = isSearchError(error) ? error : new SearchError('internal');
       if (failure.code === 'internal' || failure.code === 'backend-failed') {
@@ -176,6 +182,7 @@ export class SearchService {
       level,
       limit,
       filters: request.filterKinds,
+      scoped: request.scoped,
       terms: terms.length,
       ignoredTerms,
       keywordHits,

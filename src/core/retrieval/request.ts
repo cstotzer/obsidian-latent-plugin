@@ -16,7 +16,16 @@ export interface SearchOptions {
   readonly level?: SearchLevel;
   readonly mode?: SearchMode;
   readonly where?: Filter;
+  /** The name of a search scope: its filter and `where` must both match. */
+  readonly scope?: string;
   readonly signal?: AbortSignal;
+}
+
+/** What a request is checked against: the returnable properties and the user's search scopes. */
+export interface RequestRules {
+  readonly isReturnable: (name: string) => boolean;
+  /** The filter of the usable scope with this name; refuses (`invalid-argument`) anything else. */
+  readonly scopeFilter: (name: unknown) => Filter;
 }
 
 export interface SearchRequest {
@@ -25,9 +34,12 @@ export interface SearchRequest {
   readonly limit: number;
   readonly level: SearchLevel;
   readonly mode: SearchMode;
+  /** The scope's filter AND the caller's `where` (design Q2). */
   readonly where: Filter | undefined;
+  /** Whether a scope applied, for the log. */
+  readonly scoped: boolean;
   readonly signal: AbortSignal | undefined;
-  /** The kinds the filter uses, for the log; no values. */
+  /** The kinds the caller's filter uses, for the log; no values. */
   readonly filterKinds: string[];
 }
 
@@ -108,24 +120,27 @@ export function checkWhere(filter: unknown, isReturnable: (name: string) => bool
   return [...kinds].sort();
 }
 
-/** `limit`, `level` and `where`, as every ranked request takes them. */
+/** `limit`, `level`, `where` and `scope`, as every ranked request takes them. */
 function checkRanked(
-  { limit = DEFAULT_LIMIT, level, where }: { limit?: number; level: SearchLevel; where?: Filter },
-  isReturnable: (name: string) => boolean,
-): { limit: number; level: SearchLevel; where: Filter | undefined; filterKinds: string[] } {
+  { limit = DEFAULT_LIMIT, level, where, scope }: { limit?: number; level: SearchLevel; where?: Filter; scope?: unknown },
+  rules: RequestRules,
+): { limit: number; level: SearchLevel; where: Filter | undefined; scoped: boolean; filterKinds: string[] } {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) refuse();
   if (!LEVELS.includes(level)) refuse();
-  const filterKinds = where === undefined ? [] : checkWhere(where, isReturnable);
-  return { limit, level, where, filterKinds };
+  const filterKinds = where === undefined ? [] : checkWhere(where, rules.isReturnable);
+  if (scope === undefined) return { limit, level, where, scoped: false, filterKinds };
+  // The scope's filter was checked on its own, against the same limits; `all` above two checked filters is not checked again.
+  const scopeFilter = rules.scopeFilter(scope);
+  return { limit, level, where: where === undefined ? scopeFilter : { all: [scopeFilter, where] }, scoped: true, filterKinds };
 }
 
-export function validateRequest(query: unknown, options: unknown, isReturnable: (name: string) => boolean): SearchRequest {
+export function validateRequest(query: unknown, options: unknown, rules: RequestRules): SearchRequest {
   if (!isText(query) || query.trim() === '') refuse('The query is empty.');
   const trimmed = query.trim();
   if (trimmed.length > MAX_QUERY_LENGTH) refuse(QUERY_TOO_LONG_MESSAGE);
   if (options !== undefined && !isObject(options)) refuse();
-  const { limit, level = 'section', mode = 'hybrid', where, signal } = (options ?? {}) as SearchOptions;
-  const ranked = checkRanked({ limit, level, where }, isReturnable);
+  const { limit, level = 'section', mode = 'hybrid', where, scope, signal } = (options ?? {}) as SearchOptions;
+  const ranked = checkRanked({ limit, level, where, scope }, rules);
   if (!SEARCH_MODES.includes(mode)) refuse();
   return { query: trimmed, ...ranked, mode, signal };
 }
@@ -137,6 +152,8 @@ export interface RelatedOptions {
   /** Default `note`. */
   readonly level?: SearchLevel;
   readonly where?: Filter;
+  /** The name of a search scope: its filter and `where` must both match. */
+  readonly scope?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -151,7 +168,10 @@ export interface RelatedRequest {
   readonly target: CheckedTarget;
   readonly limit: number;
   readonly level: SearchLevel;
+  /** The scope's filter AND the caller's `where` (design Q2). */
   readonly where: Filter | undefined;
+  /** Whether a scope applied, for the log. */
+  readonly scoped: boolean;
   readonly signal: AbortSignal | undefined;
   readonly filterKinds: string[];
 }
@@ -218,11 +238,11 @@ function checkTarget(target: unknown): CheckedTarget {
   return headings ? { kind: 'section', path, headings } : { kind: 'path', path };
 }
 
-export function validateRelated(target: unknown, options: unknown, isReturnable: (name: string) => boolean): RelatedRequest {
+export function validateRelated(target: unknown, options: unknown, rules: RequestRules): RelatedRequest {
   const checked = checkTarget(target);
   if (options !== undefined && !isObject(options)) refuse();
-  const { limit, level = 'note', where, signal } = (options ?? {}) as RelatedOptions;
-  return { target: checked, ...checkRanked({ limit, level, where }, isReturnable), signal };
+  const { limit, level = 'note', where, scope, signal } = (options ?? {}) as RelatedOptions;
+  return { target: checked, ...checkRanked({ limit, level, where, scope }, rules), signal };
 }
 
 export function validateReadSection(locator: unknown, options?: unknown): ReadSectionRequest {

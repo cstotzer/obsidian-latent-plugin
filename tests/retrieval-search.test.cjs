@@ -8,6 +8,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 
 const { isSearchError } = loadSource('core/retrieval/errors.ts');
 const { SearchService } = loadSource('core/retrieval/search.ts');
+const { SearchScopes } = loadSource('core/retrieval/search-scopes.ts');
 
 test.beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -280,6 +281,114 @@ test('a returnable property filters', async () => {
   assert.deepEqual(results.map((hit) => hit.locator.path), ['a.md']);
 });
 
+// --- search scopes (retrieval spec "A search or related call can name a search scope") --------------
+
+const SCOPE_FILES = {
+  'Wiki/a.md': '---\nowner: me\n---\nzebra',
+  'Wiki/b.md': '---\nowner: you\n---\nzebra',
+  'Other/c.md': '---\nowner: me\n---\nzebra',
+  'Private/d.md': 'zebra SECRET-WORD',
+};
+const WIKI = { name: 'Wiki pages', where: { folder: 'Wiki' } };
+const scoped = (scopes = [WIKI]) => searchSetup({ files: SCOPE_FILES, scopes, excludeRules: 'folder: Private', returnableProperties: ['owner'] });
+const sorted = (paths) => [...paths].sort();
+
+test('a scope returns only notes that match its filter, in every mode and at both levels', async () => {
+  const run = await scoped();
+  for (const mode of ['hybrid', 'semantic', 'keyword']) {
+    for (const level of ['section', 'note']) {
+      assert.deepEqual(sorted(await run.paths('zebra', { scope: 'Wiki pages', mode, level })), ['Wiki/a.md', 'Wiki/b.md'], `${mode} ${level}`);
+    }
+  }
+  assert.deepEqual(sorted(await run.paths('zebra')), ['Other/c.md', 'Wiki/a.md', 'Wiki/b.md']);
+});
+
+test('the scope matches ignoring case and spaces, and acts before the limit', async () => {
+  const run = await scoped();
+  assert.deepEqual(sorted(await run.paths('zebra', { scope: '  WIKI Pages ' })), ['Wiki/a.md', 'Wiki/b.md']);
+  assert.equal((await run.paths('zebra', { scope: 'wiki pages', limit: 1 })).length, 1);
+});
+
+test('a scope and a filter must both match', async () => {
+  const run = await scoped();
+  const mine = { property: 'owner', op: 'eq', value: 'me' };
+  assert.deepEqual(await run.paths('zebra', { scope: 'Wiki pages', where: mine }), ['Wiki/a.md']);
+  assert.deepEqual(await run.paths('zebra', { scope: 'Wiki pages', where: { folder: 'Other' } }), []);
+  assert.deepEqual(sorted(await run.paths('zebra', { where: mine })), ['Other/c.md', 'Wiki/a.md']);
+});
+
+test('a scope and a filter, each at the limits, together still work', async () => {
+  const deep = (levels, leaf) => (levels === 1 ? leaf : { not: deep(levels - 1, leaf) });
+  // eight levels with seven `not` around the leaf: every note outside `Wiki`
+  const run = await scoped([{ name: 'Deep', where: deep(8, { folder: 'Wiki' }) }, { name: 'Wiki pages', where: { folder: 'Wiki' } }]);
+  const wide = { any: Array.from({ length: 63 }, () => ({ folder: 'Wiki' })) };
+  assert.deepEqual(sorted(await run.paths('zebra', { scope: 'Deep' })), ['Other/c.md']);
+  assert.deepEqual(await run.paths('zebra', { scope: 'Deep', where: wide }), []);
+  assert.deepEqual(sorted(await run.paths('zebra', { scope: 'Wiki pages', where: deep(8, { folder: 'Wiki' }) })), []);
+  assert.deepEqual(sorted(await run.paths('zebra', { scope: 'Wiki pages', where: wide })), ['Wiki/a.md', 'Wiki/b.md']);
+});
+
+test('an unknown scope, an unusable one, an empty one and a non-string one are refused before anything is read', async () => {
+  const run = await scoped([
+    WIKI,
+    { name: 'Broken', filter: '{ folder: x }' },
+    { name: 'Secret', filter: '{ "property": "salary", "op": "exists" }' },
+  ]);
+  for (const scope of ['Nowhere', 'Broken', 'secret', '', '   ', null, 7, {}]) {
+    await assert.rejects(run.search('zebra', { scope }), (error) => {
+      assert.equal(isSearchError(error) && error.code, 'invalid-argument', String(scope));
+      assert.doesNotMatch(error.message, /Nowhere|Broken|Secret|salary|folder/i);
+      return true;
+    });
+  }
+  assert.deepEqual([run.reader.reads, run.embedder.loads], [[], 0]);
+});
+
+test('a scope is checked again on every call: a property taken off the returnable list makes it unusable', async () => {
+  const run = await scoped([{ name: 'Mine', where: { property: 'owner', op: 'eq', value: 'me' } }]);
+  assert.deepEqual(sorted(await run.paths('zebra', { scope: 'Mine' })), ['Other/c.md', 'Wiki/a.md']);
+  run.scopeState.scopes[0].name = 'Renamed';
+  await assert.rejects(run.search('zebra', { scope: 'Mine' }), code('invalid-argument'));
+  assert.deepEqual(sorted(await run.paths('zebra', { scope: 'Renamed' })), ['Other/c.md', 'Wiki/a.md']);
+  // The returnable list of the moment decides: the same scopes, over a list that no longer holds `owner`.
+  const stricter = new SearchService({ ...run.deps, scopes: new SearchScopes({ settings: { get: () => ({ searchScopes: run.scopeState.scopes }), save: async () => {} }, scope: { isReturnable: () => false }, log: run.deps.log }) });
+  stricter.start();
+  await assert.rejects(stricter.search('zebra', { scope: 'Renamed' }), code('invalid-argument'));
+});
+
+test('a scope narrows inside the index scope and never widens it', async () => {
+  const run = await scoped([{ name: 'Private notes', where: { folder: 'Private' } }]);
+  for (const mode of ['hybrid', 'semantic', 'keyword']) {
+    for (const level of ['section', 'note']) {
+      assert.deepEqual(await run.paths('zebra SECRET-WORD', { scope: 'Private notes', mode, level }), [], `${mode} ${level}`);
+    }
+  }
+  assert.ok(!run.reader.reads.includes('Private/d.md'));
+});
+
+test('a call without a scope is as before, and a scope applied is logged as a flag only', async () => {
+  const run = await scoped();
+  await run.search('zebra');
+  await run.search('zebra', { scope: 'Wiki pages', where: { folder: 'Wiki' } });
+  const [plain, withScope] = run.searchLog.map((entry) => entry.details[0]);
+  assert.deepEqual([plain.scoped, plain.filters], [false, []]);
+  assert.deepEqual([withScope.scoped, withScope.filters], [true, ['folder']]);
+});
+
+test('no log line holds a scope name or a filter, found or refused', async () => {
+  const run = await scoped([
+    { name: 'Hidden-Name-Anneliese', where: { folder: 'Wiki' } },
+    { name: 'Broken-Name-Anneliese', filter: '{ "folder": "Wiki-SECRET" ' },
+  ]);
+  await run.search('zebra', { scope: 'hidden-name-anneliese' });
+  await assert.rejects(run.search('zebra', { scope: 'Broken-Name-Anneliese' }), code('invalid-argument'));
+  await assert.rejects(run.search('zebra', { scope: 'Unknown-Name-Anneliese' }), code('invalid-argument'));
+  await assert.rejects(run.search('zebra', { scope: 'hidden-name-anneliese', mode: 'x' }), code('invalid-argument'));
+  assert.ok(run.searchLog.length >= 4);
+  const logged = JSON.stringify([run.searchLog, run.scopeLogEntries, run.entries.filter((entry) => entry.level !== 'debug')]);
+  assert.doesNotMatch(logged, /Anneliese|Wiki|SECRET/i);
+});
+
 test('a search stopped while the query is embedded ends aborted', async () => {
   const run = await searchSetup();
   const controller = new AbortController();
@@ -330,6 +439,7 @@ test('one debug line per search, with modes, counts and times', async () => {
     level: 'section',
     limit: 5,
     filters: ['folder'],
+    scoped: false,
     terms: 1,
     ignoredTerms: 0,
     dropped: 0,
