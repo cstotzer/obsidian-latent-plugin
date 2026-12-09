@@ -23,10 +23,14 @@ export interface ConformanceFixture {
     readonly excludedFolder: string;
     readonly notes: Readonly<Record<string, string>>;
     readonly returnableProperties: readonly string[];
+    readonly scopes: readonly {
+        readonly name: string;
+        readonly where: Filter;
+    }[];
 }
 
 // @public
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes';
 
 // @public
 export interface ConformanceOptions {

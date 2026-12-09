@@ -17,6 +17,7 @@ const backend =
       notes: fixture.notes,
       excluded: fixture.excluded,
       returnableProperties: fixture.returnableProperties,
+      scopes: fixture.scopes,
     });
     return { v1: { ...made.v1, ...wrap(made.v1) }, ...(control ? { control: made.control } : {}) };
   };
@@ -49,7 +50,7 @@ test('a hit from an excluded note fails privacy', () =>
     (v1) => ({
       async search(query, options) {
         const response = await v1.search(query, options);
-        if (!query.includes('zebrafinch')) return response;
+        if (!query.includes('zebrafinch') || options?.scope) return response;
         const leak = { locator: { path: SECRET }, title: 'Secret', link: 'Private/Secret', snippet: '', score: 0.001 };
         return { ...response, results: [...response.results, leak] };
       },
@@ -168,7 +169,7 @@ test('a related note that is the target fails related', () =>
     (v1) => ({
       async related(target, options) {
         const response = await v1.related(target, options);
-        if (!target.path || (options?.level ?? 'note') !== 'note') return response;
+        if (!target.path || (options?.level ?? 'note') !== 'note' || options?.scope) return response;
         const itself = { locator: { path: target.path }, title: 'Lakehouse', link: 'Notes/Lakehouse', snippet: '', score: 0.001 };
         return { ...response, results: [...response.results, itself] };
       },
@@ -231,4 +232,52 @@ test('a backend without settle that lists it is skipped with the reason', async 
 test('a backend without settle that does not list it fails and says what to list', async () => {
   const { failures } = await collect(backend(noSettle));
   assert.match(failures.settle, /^settle \/ needs: .*settle.*; list 'settle' in unsupported$/);
+});
+
+// --- search scopes (search-scopes design Q6) -----------------------------------------------------------
+
+test('a scope over the excluded folder that returns the excluded note fails scopes and names the path', () =>
+  failsOnly(
+    (v1) => ({
+      async search(query, options) {
+        const response = await v1.search(query, options);
+        if (options?.scope !== 'Private notes') return response;
+        const leak = { locator: { path: SECRET }, title: 'Secret', link: 'Private/Secret', snippet: '', score: 0.001 };
+        return { ...response, results: [...response.results, leak] };
+      },
+    }),
+    'scopes',
+    /^scopes \/ scope 'Private notes'[^:]*: .*Private\/Secret\.md/,
+  ));
+
+test('a scope that is ignored fails scopes', () =>
+  failsOnly(
+    (v1) => ({ search: (query, options) => v1.search(query, options?.scope ? { ...options, scope: undefined } : options) }),
+    'scopes',
+    /^scopes \/ a scope: also returned/,
+  ));
+
+test('a scope list with the filter in it fails scopes', () =>
+  failsOnly(
+    (v1) => ({ scopes: async () => (await v1.scopes()).map((scope) => ({ ...scope, where: { folder: 'Projects' } })) }),
+    'scopes',
+    /^scopes \/ a scope: .*where/,
+  ));
+
+const noScopes = (v1) => ({
+  supports: (feature) => feature !== 'scopes' && v1.supports(feature),
+  scopes: async () => {
+    throw createLatentError('internal');
+  },
+});
+
+test('a backend without scopes that lists it is skipped with the reason', async () => {
+  const { names, failures } = await collect(backend(noScopes), { unsupported: ['scopes'] });
+  assert.deepEqual(failures, {});
+  assert.ok(names.some((name) => /^skipped: x: scopes \(.*scopes.*\)$/.test(name)));
+});
+
+test('a backend without scopes that does not list it fails and says what to list', async () => {
+  const { failures } = await collect(backend(noScopes));
+  assert.match(failures.scopes, /^scopes \/ needs: .*scopes.*; list 'scopes' in unsupported$/);
 });

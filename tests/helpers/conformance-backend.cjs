@@ -42,6 +42,8 @@ function builtInBackend({ semantic, logs }) {
       files,
       excludeRules: `folder: ${fixture.excludedFolder}`,
       returnableProperties: [...fixture.returnableProperties],
+      // The fixture's scopes, as the settings hold them: each filter as JSON text.
+      scopes: fixture.scopes,
       ready: semantic,
       build: semantic,
     });
@@ -79,13 +81,14 @@ function builtInBackend({ semantic, logs }) {
       vaultIndex: run.index,
       keywords: run.keywords,
       scope: run.scope,
+      scopes: run.searchScopes,
       linkText: new ObsidianLinkText(fakeApp(files)),
       timers: fakeTimers(),
       now: run.deps.now,
       log: apiLog.log,
     });
     logs.api.push(apiLog.entries);
-    logs.retrieval.push(run.searchLog, run.keywordEntries, relatedLog.entries, sectionLog.entries);
+    logs.retrieval.push(run.searchLog, run.keywordEntries, relatedLog.entries, sectionLog.entries, run.scopeLogEntries);
     logs.other.push(run.entries, run.scopeEntries, run.device.log.entries);
 
     let changes = 0;
