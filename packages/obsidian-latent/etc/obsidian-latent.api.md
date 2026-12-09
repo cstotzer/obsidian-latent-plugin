@@ -13,7 +13,7 @@ export interface AppLike {
 }
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | (string & {});
 
 // @public
 export type Filter = {
@@ -105,6 +105,7 @@ export interface LatentV1 {
     onStatusChange(listener: (status: IndexStatus) => void): Unsubscribe;
     readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
     related(target: RelatedTarget, options?: RelatedOptions): Promise<SearchResponse>;
+    scopes(): Promise<readonly SearchScope[]>;
     search(query: string, options?: SearchOptions): Promise<SearchResponse>;
     settle(paths: readonly string[], options?: SettleOptions): Promise<SettleResult>;
     status(): IndexStatus;
@@ -135,6 +136,7 @@ export interface ReadSectionOptions {
 export interface RelatedOptions {
     readonly level?: SearchLevel;
     readonly limit?: number;
+    readonly scope?: string;
     readonly signal?: AbortSignal;
     readonly where?: Filter;
 }
@@ -159,6 +161,7 @@ export interface SearchOptions {
     readonly level?: SearchLevel;
     readonly limit?: number;
     readonly mode?: SearchMode;
+    readonly scope?: string;
     readonly signal?: AbortSignal;
     readonly where?: Filter;
 }
@@ -168,6 +171,12 @@ export interface SearchResponse {
     readonly mode: SearchMode;
     readonly partial: boolean;
     readonly results: readonly Hit[];
+}
+
+// @public
+export interface SearchScope {
+    readonly name: string;
+    readonly usable: boolean;
 }
 
 // @public

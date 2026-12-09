@@ -4,15 +4,21 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { checkSearch, checkRelated, checkReadSection, checkSettle, throwIfAborted, compileFilter } = loadSource(
+const { checkSearch, checkRelated, checkReadSection, checkSettle, throwIfAborted, compileFilter, isUsableFilter } = loadSource(
   '../packages/obsidian-latent/src/testing/requests.ts',
 );
 const { isLatentError } = loadSource('../packages/obsidian-latent/src/errors.ts');
 
 const MARK = 'Geheimwort';
 const returnable = (name) => name.toLowerCase() === 'owner';
-const search = (query, options) => checkSearch(query, options, returnable);
-const related = (target, options) => checkRelated(target, options, returnable);
+const { createLatentError } = loadSource('../packages/obsidian-latent/src/errors.ts');
+const SCOPES = { wiki: { folder: 'Wiki' } };
+const scopeFilter = (name) => {
+  if (typeof name !== 'string' || SCOPES[name.trim().toLowerCase()] === undefined) throw createLatentError('invalid-argument');
+  return SCOPES[name.trim().toLowerCase()];
+};
+const search = (query, options) => checkSearch(query, options, returnable, scopeFilter);
+const related = (target, options) => checkRelated(target, options, returnable, scopeFilter);
 
 const refused = (work, code = 'invalid-argument') =>
   assert.throws(work, (error) => {
@@ -163,4 +169,30 @@ test('modified by date or date-time; a note without a time matches nothing, also
   assert.ok(!matches({ not: { modified: { after: '2000-01-01' } } }, timeless));
   assert.ok(!matches({ not: { all: [{ modified: { after: '2000-01-01' } }] } }, timeless));
   assert.ok(matches({ any: [{ modified: { after: '2000-01-01' } }, { tag: 'data' }] }, timeless));
+});
+
+// --- search scopes (search-scopes design Q6) -----------------------------------------------------------
+
+test('a scope alone is the filter, with a where it is their AND, on search and related', () => {
+  assert.deepEqual(search('a', { scope: 'Wiki' }).where, { folder: 'Wiki' });
+  assert.deepEqual(search('a', { scope: ' WIKI ', where: { tag: 'x' } }).where, { all: [{ folder: 'Wiki' }, { tag: 'x' }] });
+  assert.deepEqual(related({ path: 'a.md' }, { scope: 'wiki' }).where, { folder: 'Wiki' });
+  assert.deepEqual(related({ path: 'a.md' }, { scope: 'wiki', where: { tag: 'x' } }).where, { all: [{ folder: 'Wiki' }, { tag: 'x' }] });
+  assert.equal(search('a', { scope: undefined }).where, undefined);
+});
+
+test('an unknown or malformed scope is refused, and the caller\'s where is still checked', () => {
+  for (const scope of ['', '   ', null, 7, {}, 'Nowhere']) {
+    refused(() => search('a', { scope }));
+    refused(() => related({ path: 'a.md' }, { scope }));
+  }
+  refused(() => search('a', { scope: 'wiki', where: { property: 'salary', op: 'exists' } }));
+});
+
+test('isUsableFilter: the same checks as a caller\'s where, without throwing', () => {
+  assert.equal(isUsableFilter({ folder: 'A' }, returnable), true);
+  assert.equal(isUsableFilter({ property: 'owner', op: 'exists' }, returnable), true);
+  for (const filter of [{ property: 'salary', op: 'exists' }, { tag: 'a', folder: 'b' }, null, 'text', [], {}]) {
+    assert.equal(isUsableFilter(filter, returnable), false, JSON.stringify(filter));
+  }
 });

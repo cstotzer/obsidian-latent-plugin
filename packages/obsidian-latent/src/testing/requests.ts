@@ -63,6 +63,8 @@ export interface NoteFacts {
 }
 
 type Returnable = (name: string) => boolean;
+/** The filter of the usable scope with this name; refuses (`invalid-argument`) anything else. */
+type ScopeFilter = (name: unknown) => Filter;
 type Options = Record<string, unknown>;
 
 function refuse(): never {
@@ -109,7 +111,7 @@ function checkModified(range: unknown): void {
   }
 }
 
-function checkFilter(filter: unknown, isReturnable: Returnable): void {
+export function checkFilter(filter: unknown, isReturnable: Returnable): void {
   let count = 0;
   const visit = (node: unknown, depth: number): void => {
     if (!isObject(node) || depth > MAX_FILTER_DEPTH || ++count > MAX_FILTERS) refuse();
@@ -139,20 +141,22 @@ function optionsOf(options: unknown): Options {
   return options;
 }
 
-function checkRanked(options: Options, defaultLevel: SearchLevel, isReturnable: Returnable): RankedRequest {
-  const { limit = DEFAULT_LIMIT, level = defaultLevel, where, signal } = options;
+function checkRanked(options: Options, defaultLevel: SearchLevel, isReturnable: Returnable, scopeFilter: ScopeFilter): RankedRequest {
+  const { limit = DEFAULT_LIMIT, level = defaultLevel, where, scope, signal } = options;
   if (!isCount(limit, 1) || limit > MAX_LIMIT || !LEVELS.includes(level)) refuse();
   if (where !== undefined) checkFilter(where, isReturnable);
-  return { limit, level: level as SearchLevel, where: where as Filter | undefined, signal: signal as AbortSignal | undefined };
+  // The scope's filter and the caller's `where` must both match; each was checked against the limits on its own.
+  const narrowed = scope === undefined ? where : where === undefined ? scopeFilter(scope) : { all: [scopeFilter(scope), where] };
+  return { limit, level: level as SearchLevel, where: narrowed as Filter | undefined, signal: signal as AbortSignal | undefined };
 }
 
-export function checkSearch(query: unknown, options: unknown, isReturnable: Returnable): SearchRequest {
+export function checkSearch(query: unknown, options: unknown, isReturnable: Returnable, scopeFilter: ScopeFilter): SearchRequest {
   if (!isText(query)) refuse();
   const trimmed = query.trim();
   if (trimmed === '' || trimmed.length > MAX_QUERY_LENGTH) refuse();
   const given = optionsOf(options);
   const { mode = 'hybrid' } = given;
-  const ranked = checkRanked(given, 'section', isReturnable);
+  const ranked = checkRanked(given, 'section', isReturnable, scopeFilter);
   if (!MODES.includes(mode)) refuse();
   return { ...ranked, query: trimmed, mode: mode as SearchMode };
 }
@@ -198,9 +202,9 @@ function checkTarget(target: unknown): Target {
   return headings ? { kind: 'section', path, headings } : { kind: 'path', path };
 }
 
-export function checkRelated(target: unknown, options: unknown, isReturnable: Returnable): RelatedRequest {
+export function checkRelated(target: unknown, options: unknown, isReturnable: Returnable, scopeFilter: ScopeFilter): RelatedRequest {
   const checked = checkTarget(target);
-  return { ...checkRanked(optionsOf(options), 'note', isReturnable), target: checked };
+  return { ...checkRanked(optionsOf(options), 'note', isReturnable, scopeFilter), target: checked };
 }
 
 export function checkReadSection(locator: unknown, options?: unknown): ReadRequest {
@@ -208,6 +212,19 @@ export function checkReadSection(locator: unknown, options?: unknown): ReadReque
   const { maxChars = DEFAULT_MAX_CHARS, signal } = optionsOf(options);
   if (!isCount(maxChars, 1) || maxChars > MAX_MAX_CHARS) refuse();
   return { ...checked, maxChars, signal: signal as AbortSignal | undefined };
+}
+
+/** The most characters of a search scope's name. */
+export const MAX_SCOPE_NAME_LENGTH = 40;
+
+/** Whether a filter could be used in a scope: it passes the same checks as a caller's `where`. */
+export function isUsableFilter(filter: unknown, isReturnable: Returnable): boolean {
+  try {
+    checkFilter(filter, isReturnable);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface SettleRequest {

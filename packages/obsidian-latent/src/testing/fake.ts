@@ -3,6 +3,7 @@
 
 import { createLatentError, type LatentError, type LatentErrorCode, type NotReadyReason } from '../errors';
 import type {
+  Filter,
   Hit,
   IndexChange,
   IndexStatus,
@@ -10,6 +11,7 @@ import type {
   LatentV1,
   Locator,
   SearchResponse,
+  SearchScope,
   SectionText,
   SettleResult,
   Unsubscribe,
@@ -21,6 +23,8 @@ import {
   checkSearch,
   checkSettle,
   compileFilter,
+  isUsableFilter,
+  MAX_SCOPE_NAME_LENGTH,
   throwIfAborted,
   type RankedRequest,
   type ReadRequest,
@@ -39,6 +43,14 @@ export type FakeNote =
       readonly modified?: string;
     };
 
+/** A search scope of the fake: a name and the filter behind it (a real Latent keeps the filter as JSON text). */
+export interface FakeScope {
+  /** The name a caller passes as `scope`; 1 to 40 characters after trimming. */
+  readonly name: string;
+  /** Which notes the scope holds, checked as a caller's `where` is. */
+  readonly where: Filter;
+}
+
 /** The options of `createFakeLatent`. */
 export interface FakeLatentOptions {
   /** The notes by vault path; only `.md` paths are notes. */
@@ -51,6 +63,11 @@ export interface FakeLatentOptions {
   readonly status?: Partial<IndexStatus>;
   /** Whether search by meaning works; true by default. */
   readonly semantic?: boolean;
+  /**
+   * The user's search scopes, in order. A scope is usable when its name is 1 to 40 characters after trimming, is not
+   * taken by a scope above (ignoring case) and its `where` is a valid filter naming returnable properties only.
+   */
+  readonly scopes?: readonly FakeScope[];
 }
 
 /** Drives the fake from a test. */
@@ -63,7 +80,9 @@ export interface FakeControl {
   holdSettle(paths: readonly string[]): void;
   /** Releases held paths; `setNote` releases its path too. */
   releaseSettle(paths: readonly string[]): void;
-  /** Makes the next `search`, `related`, `readSection` or `settle` reject with this code, once. */
+  /** Replaces the search scopes: the next `scopes()`, and the next `search` or `related` with a `scope`, see the new ones. */
+  setScopes(scopes: readonly FakeScope[]): void;
+  /** Makes the next `search`, `related`, `readSection`, `settle` or `scopes` reject with this code, once. */
   failNext(code: LatentErrorCode, reason?: NotReadyReason): void;
   /** As when Latent is disabled: every later call rejects `not-ready`, reason `unloaded`. */
   unload(): void;
@@ -79,7 +98,7 @@ export interface FakeLatent {
   readonly control: FakeControl;
 }
 
-const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle'];
+const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'];
 const SNIPPET_LENGTH = 160;
 
 interface HeldNote {
@@ -176,6 +195,27 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
   /** What a search can return, in path order. */
   const inScope = (): [string, HeldNote][] =>
     [...notes].filter(([path]) => !isExcluded(path)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+  let scopes: FakeScope[] = (options.scopes ?? []).map(({ name, where }) => ({ name, where: structuredClone(where) }));
+  const keyOf = (name: string): string => name.trim().toLowerCase();
+  /** Each scope with whether it is usable now: the first of two equal names is the one that counts. */
+  const scopeStates = (): { scope: FakeScope; usable: boolean }[] => {
+    const seen = new Set<string>();
+    return scopes.map((scope) => {
+      const name = scope.name.trim();
+      const taken = seen.has(keyOf(name));
+      seen.add(keyOf(name));
+      const usable = name !== '' && name.length <= MAX_SCOPE_NAME_LENGTH && !taken && isUsableFilter(scope.where, isReturnable);
+      return { scope, usable };
+    });
+  };
+  /** The filter of the usable scope with this name; anything else is `invalid-argument`. */
+  const scopeFilter = (name: unknown): Filter => {
+    if (typeof name !== 'string' || name.trim() === '') throw createLatentError('invalid-argument');
+    const found = scopeStates().find(({ scope }) => keyOf(scope.name) === keyOf(name));
+    if (!found?.usable) throw createLatentError('invalid-argument');
+    return found.scope.where;
+  };
 
   let unloaded = false;
   /** The paths `settle` keeps pending. */
@@ -317,10 +357,15 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     apiVersion: '1.0.0',
     supports: (feature) => FEATURES.includes(feature),
     status,
-    search: (query, searchOptions) => answer(() => checkSearch(query, searchOptions, isReturnable), search),
-    related: (target, relatedOptions) => answer(() => checkRelated(target, relatedOptions, isReturnable), related),
+    search: (query, searchOptions) => answer(() => checkSearch(query, searchOptions, isReturnable, scopeFilter), search),
+    related: (target, relatedOptions) => answer(() => checkRelated(target, relatedOptions, isReturnable, scopeFilter), related),
     readSection: (locator, readOptions) => answer(() => checkReadSection(locator, readOptions), readSection),
     settle: (paths, settleOptions) => answer(() => checkSettle(paths, settleOptions), settle),
+    scopes: () =>
+      answer(
+        () => ({ signal: undefined }),
+        (): SearchScope[] => scopeStates().map(({ scope, usable }) => ({ name: scope.name.trim(), usable })),
+      ),
     onStatusChange: (listener) => (unloaded ? () => {} : statusListeners.add(listener)),
     onIndexChange: (listener) => (unloaded ? () => {} : indexListeners.add(listener)),
   };
@@ -329,6 +374,9 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     setStatus(next) {
       overrides = { ...overrides, ...next };
       statusListeners.emit(status);
+    },
+    setScopes(next) {
+      scopes = next.map(({ name, where }) => ({ name, where: structuredClone(where) }));
     },
     holdSettle(paths) {
       for (const path of paths) held.add(path);

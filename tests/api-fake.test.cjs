@@ -33,7 +33,7 @@ test('a caller finds the fake with getAPI and whenReady, and searches it', async
   assert.equal(getAPI(app, 1), v1);
   assert.equal(await whenReady(app, 1), v1);
   assert.equal(v1.apiVersion, '1.0.0');
-  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle'].every((feature) => v1.supports(feature)));
+  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes'].every((feature) => v1.supports(feature)));
   assert.ok(!v1.supports('links'));
 
   const response = await v1.search('lakehouse advantages');
@@ -302,4 +302,84 @@ test('a changed answer does not change the next', async () => {
   first.results[0].locator.lines[0] = 99;
   first.results.length = 0;
   assert.deepEqual(await v1.search('lakehouse advantages'), copy);
+});
+
+// --- search scopes (search-scopes design Q6; public-api spec "The fake and the conformance suite cover search scopes") ----
+
+const WIKI = { name: 'Wiki pages', where: { folder: 'Notes' } };
+const withScopes = (scopes) => fake({ scopes });
+
+test('scopes lists name and usable in order, as plain data, and nothing else', async () => {
+  const { v1 } = withScopes([
+    { name: '  Wiki pages ', where: { folder: 'Notes' } },
+    { name: 'Wiki PAGES', where: { folder: 'Notes' } },
+    { name: '', where: { folder: 'Notes' } },
+    { name: 'x'.repeat(41), where: { folder: 'Notes' } },
+    { name: 'Salary', where: { property: 'salary', op: 'exists' } },
+    { name: 'Owner', where: { property: 'owner', op: 'exists' } },
+  ]);
+  const answer = await v1.scopes();
+  assert.deepStrictEqual(answer, [
+    { name: 'Wiki pages', usable: true },
+    { name: 'Wiki PAGES', usable: false },
+    { name: '', usable: false },
+    { name: 'x'.repeat(41), usable: false },
+    { name: 'Salary', usable: false },
+    { name: 'Owner', usable: true },
+  ]);
+  assertPlain(answer);
+  answer[0].name = 'changed';
+  assert.equal((await v1.scopes())[0].name, 'Wiki pages', 'a changed answer does not change the next');
+  assert.deepStrictEqual(await fake().v1.scopes(), []);
+});
+
+test('search and related with a scope return only its notes; both filters must match; case does not matter', async () => {
+  const { v1 } = withScopes([WIKI]);
+  assert.deepEqual(paths(await v1.search('lakehouse', { scope: 'wiki PAGES', level: 'note' })).sort(), [LAKE, OTHER]);
+  assert.deepEqual(paths(await v1.search('lakehouse', { scope: 'Wiki pages', where: { tag: 'x' }, level: 'note' })), [OTHER]);
+  assert.deepEqual(paths(await v1.search('lakehouse', { level: 'note' })).sort(), [LAKE, OTHER]);
+  const only = fake({ scopes: [{ name: 'Other', where: { tag: 'x' } }] }).v1;
+  assert.deepEqual(paths(await only.related({ path: LAKE }, { scope: 'other' })), [OTHER]);
+});
+
+test('an unknown, unusable, empty or non-string scope rejects invalid-argument, naming neither itself nor a filter', async () => {
+  const { v1 } = withScopes([WIKI, { name: 'Done', where: { property: 'status', op: 'eq', value: 'done' } }]);
+  for (const scope of ['Nowhere', 'done', '', '  ', null, 7]) {
+    await assert.rejects(v1.search('lakehouse', { scope }), (error) => {
+      assert.ok(isLatentError(error) && error.code === 'invalid-argument', String(scope));
+      assert.doesNotMatch(error.message, /Nowhere|status|done/);
+      return true;
+    });
+    await rejects(v1.related({ path: LAKE }, { scope }), 'invalid-argument', undefined);
+  }
+});
+
+test('a scope over an excluded folder never returns an excluded note', async () => {
+  const { v1 } = withScopes([{ name: 'Private notes', where: { folder: 'Private' } }]);
+  assert.deepEqual(paths(await v1.search('zebrafinch', { scope: 'Private notes' })), []);
+  assert.deepEqual(paths(await v1.search('zebrafinch', { scope: 'Private notes', level: 'note', mode: 'keyword' })), []);
+});
+
+test('control.setScopes replaces the scopes for the next call, and a given list is not kept by reference', async () => {
+  const given = [{ name: 'Wiki pages', where: { folder: 'Notes' } }];
+  const { v1, control } = withScopes(given);
+  given[0].where.folder = 'Private';
+  assert.deepEqual(paths(await v1.search('lakehouse', { scope: 'Wiki pages', level: 'note' })).sort(), [LAKE, OTHER]);
+  const next = [{ name: 'Tagged', where: { tag: 'x' } }];
+  control.setScopes(next);
+  next[0].where.tag = 'nothing';
+  assert.deepStrictEqual(await v1.scopes(), [{ name: 'Tagged', usable: true }]);
+  assert.deepEqual(paths(await v1.search('lakehouse', { scope: 'tagged', level: 'note' })), [OTHER]);
+  await rejects(v1.search('lakehouse', { scope: 'Wiki pages' }), 'invalid-argument', undefined);
+  control.setScopes([]);
+  assert.deepStrictEqual(await v1.scopes(), []);
+});
+
+test('scopes: failNext fails it once, and unload rejects it', async () => {
+  const { v1, control } = withScopes([WIKI]);
+  control.failNext('internal');
+  await rejects(v1.scopes(), 'internal', undefined);
+  assert.equal((await v1.scopes()).length, 1);
+  control.unload();
+  await rejects(v1.scopes(), 'not-ready', 'unloaded');
 });

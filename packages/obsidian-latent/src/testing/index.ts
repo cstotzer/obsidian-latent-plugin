@@ -3,7 +3,7 @@
 // folder, so a caller's plugin never bundles it. The contract's types are re-exported so a test
 // imports from one entry.
 
-export { createFakeLatent, type FakeControl, type FakeLatent, type FakeLatentOptions, type FakeNote } from './fake';
+export { createFakeLatent, type FakeControl, type FakeLatent, type FakeLatentOptions, type FakeNote, type FakeScope } from './fake';
 export {
   runConformance,
   type ConformanceBackend,
@@ -31,6 +31,7 @@ export type {
   SearchMode,
   SearchOptions,
   SearchResponse,
+  SearchScope,
   SectionText,
   SettleOptions,
   SettleResult,
