@@ -122,7 +122,7 @@ if (latent.supports('find-note')) {
 - A note the user excluded, or that is not decided yet, is never found, whatever its title, alias or path, and is in no count. An empty query, a query of more than 1,000 characters or a bad `limit` rejects `invalid-argument`; an aborted `signal` rejects `aborted`; before Latent has started it rejects `not-ready`, reason `starting`.
 - `findNote` answers a different question than `search`: it finds a note by its name, `search` by what it says.
 
-The fake finds notes by the same rules with its own simple matcher (letters in order, case and accents folded); its order beyond "an exact name first" differs from Obsidian's. It reads `aliases` from the frontmatter of the Markdown you give it, as a list or as a comma-separated text.
+The fake finds notes by the same rules with its own simple matcher (letters in order, case and accents folded); its order beyond "an exact name first" differs from Obsidian's. It reads the frontmatter key `aliases` (any case) of the Markdown you give it as Obsidian does: a list's strings, or a text as one alias (never split at commas); `alias` alone is not read.
 
 ## Links
 

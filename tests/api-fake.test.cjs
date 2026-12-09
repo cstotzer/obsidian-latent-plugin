@@ -579,9 +579,16 @@ test('findNote: the first of equal aliases, a title over an alias of the same na
   assert.equal((await twice.findNote('same')).results[0].alias, 'Same');
 });
 
-test('findNote: aliases as a comma text; non-strings and blanks are dropped', async () => {
+test('findNote: a comma text is one alias, not two (scenario "A comma text is one alias")', async () => {
+  const { v1 } = createFakeLatent({ notes: { 'a.md': '---\naliases: Q3, roadmap\n---\nx', 'b.md': 'y' } });
+  const hit = (await v1.findNote('q3, roadmap')).results[0];
+  assert.deepEqual([hit.path, hit.matchedOn, hit.alias], ['a.md', 'alias', 'Q3, roadmap']);
+  assert.equal((await v1.findNote('roadmap')).results.filter((h) => h.alias === 'roadmap').length, 0);
+});
+
+test('findNote: a comma text is one alias; non-strings and blanks are dropped', async () => {
   const { v1 } = createFakeLatent({ notes: { 'a.md': '---\naliases: One, Two ,  \n---\nx', 'b.md': '---\naliases: [Three, 4]\n---\nx' } });
-  assert.equal((await v1.findNote('two')).results[0].alias, 'Two');
+  assert.equal((await v1.findNote('one, two')).results[0].alias, 'One, Two ,');
   assert.equal((await v1.findNote('three')).results[0].alias, 'Three');
   assert.deepEqual((await v1.findNote('4')).results, []);
 });

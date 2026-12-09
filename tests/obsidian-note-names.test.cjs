@@ -38,9 +38,18 @@ test('aliases come as a list, in frontmatter order', () => {
   assert.deepEqual(name.aliases, ['Q3 roadmap', 'Plan B']);
 });
 
-test('a comma text is split into aliases', () => {
+test('a comma text is one alias', () => {
   const [name] = namesOf([{ path: 'A.md', cache: { frontmatter: { aliases: 'One, Two' } } }]);
-  assert.deepEqual(name.aliases, ['One', 'Two']);
+  assert.deepEqual(name.aliases, ['One, Two']);
+});
+
+test('the key is read in any case; `alias` alone is not read', () => {
+  const [upper, lone] = namesOf([
+    { path: 'A.md', cache: { frontmatter: { Aliases: ['Up'] } } },
+    { path: 'B.md', cache: { frontmatter: { alias: 'Lone' } } },
+  ]);
+  assert.deepEqual(upper.aliases, ['Up']);
+  assert.deepEqual(lone.aliases, []);
 });
 
 test('non-strings and blank aliases are dropped, the rest trimmed', () => {

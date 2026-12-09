@@ -37,7 +37,7 @@ export interface ParsedNote {
   readonly sections: readonly Section[];
   /** Without `#`. */
   readonly tags: readonly string[];
-  /** The frontmatter's `aliases`: a list of strings, or a text split by commas; trimmed, none empty. */
+  /** The frontmatter's `aliases` (the key in any case): a list's strings, or a text as one alias, never split at commas; trimmed, none empty. */
   readonly aliases: readonly string[];
   readonly properties: Readonly<Record<string, unknown>>;
 }
@@ -148,10 +148,11 @@ function scan(lines: readonly string[], from: number): { marks: Mark[]; tags: st
   return { marks, tags };
 }
 
-/** The aliases as Obsidian reads them: a list, or a comma-separated text; strings only, trimmed, none empty. */
+/** The aliases as Obsidian reads them: the first key `aliases` in any case; a list's strings, or a text as one alias (never split at commas); trimmed, none empty. `alias` is not read. */
 function aliasesOf(properties: Readonly<Record<string, unknown>>): string[] {
-  const held = properties.aliases;
-  const names: unknown[] = Array.isArray(held) ? held : typeof held === 'string' ? held.split(',') : [];
+  const key = Object.keys(properties).find((name) => name.toLowerCase() === 'aliases');
+  const held = key === undefined ? undefined : properties[key];
+  const names: unknown[] = Array.isArray(held) ? held : typeof held === 'string' ? [held] : [];
   return names.filter((name): name is string => typeof name === 'string').map((name) => name.trim()).filter((name) => name !== '');
 }
 

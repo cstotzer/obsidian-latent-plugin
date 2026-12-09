@@ -130,12 +130,14 @@ function getAllTags(cache) {
   return tags.length > 0 ? tags : null;
 }
 
-// The frontmatter aliases as Obsidian's parseFrontMatterAliases gives them: a list, or a
-// comma-separated string, under `aliases` or `alias`; null when none.
+// The frontmatter aliases as Obsidian 1.15.1's parseFrontMatterAliases gives them: the first key
+// `aliases` in any case; a list's strings, or a text as one alias (never split at commas); trimmed,
+// non-strings and blanks dropped; `alias` is not read; null when none.
 function parseFrontMatterAliases(frontmatter) {
-  const value = frontmatter?.aliases ?? frontmatter?.alias;
-  const names = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
-  const aliases = names.map((name) => String(name).trim()).filter(Boolean);
+  const key = Object.keys(frontmatter ?? {}).find((name) => name.toLowerCase() === 'aliases');
+  const value = key === undefined ? undefined : frontmatter[key];
+  const names = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  const aliases = names.filter((name) => typeof name === 'string').map((name) => name.trim()).filter(Boolean);
   return aliases.length > 0 ? aliases : null;
 }
 

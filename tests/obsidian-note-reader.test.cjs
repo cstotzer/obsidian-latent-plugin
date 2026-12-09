@@ -68,7 +68,7 @@ test('no frontmatter: bodyStart 0; an alias written as a string', async () => {
   assert.equal(note.bodyStart, 0);
   assert.equal(note.frontmatter, null);
   assert.deepEqual([note.aliases, note.tags, note.headings, note.blocks], [[], [], [], []]);
-  assert.deepEqual((await reader.read('b.md')).note.aliases, ['One', 'Two']);
+  assert.deepEqual((await reader.read('b.md')).note.aliases, ['One, Two']);
 });
 
 test('no cache: no-metadata without reading the file; no file: missing', async () => {
