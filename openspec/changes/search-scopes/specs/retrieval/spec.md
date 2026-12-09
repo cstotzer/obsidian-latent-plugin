@@ -50,6 +50,7 @@ A search and a related call SHALL take an optional scope name, matched against t
 
 #### Scenario: A scope and a filter together
 - **GIVEN** the usable scope `Projects` with the filter `{ "folder": "Projects" }`
+- **AND** `owner` is listed in "Returnable properties"
 - **WHEN** a plugin searches `platform` with the scope `projects` and the filter `{ "property": "owner", "op": "eq", "value": "team-b" }`
 - **THEN** every hit lies in `Projects/` and has `owner` `team-b`
 

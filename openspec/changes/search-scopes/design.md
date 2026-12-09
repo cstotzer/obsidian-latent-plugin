@@ -38,9 +38,9 @@ From the runs file `latent/runs/search-scopes.md`, row "picks": Christoph answer
 
 ## Decisions
 
-The open questions of the brief, each with the pick proposed at PROPOSE. All **Proposed**, for Christoph at gate P.
+The open questions of the brief, each with the pick proposed at PROPOSE. **All accepted by Christoph on 2026-12-09** at gate P: "go UPDATE-1, all accepted" (2026-12-09 15:15:49Z, message `cmsg_01JFeYtwwdns7gBVg3jASaW53W3aHHURcDSU6nyCdyHwHK`, recorded in the runs file `latent/runs/search-scopes.md`, row "gate P (answer)"). This includes Q7 (the group's behaviour specified in `retrieval` rather than as an ADDED requirement in `plugin-settings`) and Q9 (no ADR: L15 writes the token-binding ADR).
 
-### Q1. Where scopes live (Proposed)
+### Q1. Where scopes live (accepted by Christoph on 2026-12-09)
 
 **Pick:**
 
@@ -55,13 +55,13 @@ The open questions of the brief, each with the pick proposed at PROPOSE. All **P
 
 *Alternatives:* the scopes inside the index-scope section and group (they share the returnable list): mixes the privacy boundary with a caller convenience, the very confusion the naming avoids, and index-scope would have to know `where`. Parsing the filters once on save and caching them: the returnable list can change without a scope save, so the check has to run at call time anyway; parsing JSON of a few scopes per call costs microseconds.
 
-### Q2. Combining with `where` (Proposed)
+### Q2. Combining with `where` (accepted by Christoph on 2026-12-09)
 
 **Pick:** each filter is checked on its own: the scope's filter by `SearchScopes` against the limits of `where` (depth 8, 64 filters), the caller's `where` as today. The request then carries `where = scopeFilter === undefined ? where : where === undefined ? scopeFilter : { all: [scopeFilter, where] }`, which `allowFor` compiles once as today; one extra `all` level above two checked filters is never re-checked, so a scope near the limits never makes a caller's `where` fail. `filterKinds` (the log's `filters`) stays the kinds of the caller's `where` only, so the same caller request logs the same kinds whatever the user's scope holds; `scoped: true|false` says whether a scope applied.
 
 *Alternatives:* checking the combined filter against the limits (a scope with 60 filters would make most `where` fail, for reasons the caller cannot see); two predicates in `allowFor` (same result, a second code path in the busiest function).
 
-### Q3. Checking a scope (Proposed)
+### Q3. Checking a scope (accepted by Christoph on 2026-12-09)
 
 **Pick:** `request.ts` exports `checkWhere(filter: unknown, isReturnable): string[]`, today's `checkFilter` under a public name (same refusals, same message for a non-returnable property, exported as `NOT_RETURNABLE_MESSAGE`). `SearchScopes` decides a scope's first problem in this order, as a reason code with a fixed text (shown under the row; never in a log or an API message):
 
@@ -77,7 +77,7 @@ The open questions of the brief, each with the pick proposed at PROPOSE. All **P
 
 `not-returnable` is told apart from `not-a-filter` by the refusal's message constant, so `checkWhere` keeps one code path. A change of the returnable list shows in the group: it subscribes to the index-scope settings' change events (`context.indexScope.subscribe`, already there for the count) while shown and re-renders its problem lines; at call time `filterOf` decides anew anyway.
 
-### Q4. The group (Proposed)
+### Q4. The group (accepted by Christoph on 2026-12-09)
 
 **Pick:** `src/ui/settings/search-scopes-group.ts`, `info` = `searchScopesTabGroup`, rows built per stored scope in stored order:
 
@@ -88,7 +88,7 @@ The open questions of the brief, each with the pick proposed at PROPOSE. All **P
 - Context: `SettingsContext` gains `searchScopes: SearchScopeActions` (`get()`, `issues()`, `save(scopes)`), wired in `main.ts` to `SearchScopes`.
 - The same on desktop and mobile; no `visible` rows.
 
-### Q5. Errors (Proposed)
+### Q5. Errors (accepted by Christoph on 2026-12-09)
 
 **Pick:** two fixed messages, neither holding the name the caller passed nor any part of the filter (the module's rule: a message never holds what the caller sent):
 
@@ -97,7 +97,7 @@ The open questions of the brief, each with the pick proposed at PROPOSE. All **P
 
 `scope: ''`, only spaces, `null` or any non-string → `invalid-argument` with the generic message. `scope: undefined` (or the key absent) is no scope. The scope is resolved inside validation, so the order of refusals stays as today (for search: `not-ready`/`starting` first, then arguments; for related: arguments first).
 
-### Q6. The fake and the suite (Proposed)
+### Q6. The fake and the suite (accepted by Christoph on 2026-12-09)
 
 **Pick:**
 
@@ -105,17 +105,17 @@ The open questions of the brief, each with the pick proposed at PROPOSE. All **P
 - **Suite:** `ConformanceFixture` gains `scopes: readonly { name: string; where: Filter }[]`: `Projects` (`{ folder: 'Projects' }`), `Private notes` (`{ folder: 'Private' }`, over the excluded folder) and `Done` (`{ property: 'status', op: 'eq', value: 'done' }`, unusable: `status` is not returnable). A backend must offer them as its scopes; no `ConformanceControl` member is needed. New gap `scopes` (from `supports('scopes')`) and a group "scopes": `scopes()` equals the three in order with `usable` true, true, false, keys only `name` and `usable`, plain JSON, a changed answer does not change the next; `search('platform', { scope: 'Projects' })` non-empty and only `Projects/`; `scope: 'projects'` the same; `scope: 'Projects'` with `where` `{ property: 'owner', op: 'eq', value: 'team-a' }` empty (AND); `scope: 'Private notes'` with `SECRET_WORD` in every mode and level: no hit; unknown, `Done`, `''` and `7` reject `invalid-argument` with neither `status` nor `done` in the message; `related({ path: LAKEHOUSE }, { scope: 'Projects' })` only `Projects/` when `has('related')`.
 - **Latent's backend** (`tests/helpers/conformance-backend.cjs`): a `SearchScopes` over an in-memory settings port holding the fixture's scopes as `JSON.stringify(where)`, wired into `SearchService`, `RelatedService` and `createLatentV1`.
 
-### Q7. Specs (Proposed)
+### Q7. Specs (accepted by Christoph on 2026-12-09)
 
 **Pick:** the behaviour of a scope lives with its owner, `retrieval` (as the "Index scope" group's behaviour lives in `index-scope`): ADDED "The user defines search scopes in their own group", "A scope is checked when its box is left", "A scope follows the returnable properties", "A search or related call can name a search scope", "A search scope only narrows inside the index scope", "Search scope logs never carry a name or a filter"; MODIFIED "Search logs counts and times" and "Related calls log counts and times" (`scoped`). `public-api`: ADDED "A caller can list the search scopes", "Search and related take a search scope through the API", "The fake and the conformance suite cover search scopes" (it holds `control.setScopes`); MODIFIED "The API says what it supports" and "API calls are logged without content". `plugin-settings`: MODIFIED "The settings tab has one group per capability, in a fixed order" and "Buttons in the settings tab follow one style rule".
 
 This differs from the brief's suggestion (the group as an ADDED requirement in `plugin-settings`): `plugin-settings` holds only tab-wide rules today, and each capability specifies its own group. "A caller drives the fake through its control" is left unmodified: its description is already over the 500 characters `openspec validate --strict` allows, and growing it would fail validation; the new control call is specified in the ADDED fake requirement instead.
 
-### Q8. Docs (Proposed)
+### Q8. Docs (accepted by Christoph on 2026-12-09)
 
 **Pick:** `docs/api.md` gains a section "Search scopes" after "Waiting for notes you wrote": what a scope is (defined by the user in Latent's settings, a name for a part of the vault), the example `if (v1.supports('scopes')) { const scopes = await v1.scopes(); … await v1.search(query, { scope: 'Wiki pages', where }) }`, that `where` and the scope both apply, that an unusable scope is listed with `usable: false` and rejects `invalid-argument`, that names match ignoring case, that the filter is never shown to plugins, that a scope only narrows and is not access control, and the fake's `scopes` option and `control.setScopes`. The options tables of `search` and `related` gain `scope`. README "Searching" gains a paragraph on the group (what a scope is for, the filter is the API's `where` as JSON with one example, problems shown under the row, synced with the vault). `AGENTS.md`: the status line (`search-scopes`) and a "Retrieval" pitfall sentence (a scope's filter is checked with `checkWhere` at every call; never a scope name or filter in a log or error; `SearchScope` vs `IndexScope`). `docs/architecture.md`: `settings.ts` and `search-scopes.ts` in the retrieval table, the group, `TabView.update()`.
 
-### Q9. ADR (new; Proposed)
+### Q9. ADR (new; accepted by Christoph on 2026-12-09)
 
 **Pick:** no ADR. "A search scope is not access control" is true of this change and stated in the `retrieval` spec, but L15 plans to bind MCP tokens to scopes, which would make a scope the boundary of what a token may read. An ADR now would decide L15's question ahead of it; L15 should write that ADR when it designs token binding. Reported as a finding.
 

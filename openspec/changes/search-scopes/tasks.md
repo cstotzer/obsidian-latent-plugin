@@ -37,6 +37,6 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## Workflow follow-up
 
-- Gate P: Christoph reviews Q1 to Q9 (all Proposed) and the deviation in Q7 (the group's behaviour specified in `retrieval`, not `plugin-settings`).
+- Gate P: Christoph accepted Q1 to Q9 on 2026-12-09 ("go UPDATE-1, all accepted"), including the deviation in Q7 (the group's behaviour specified in `retrieval`, not `plugin-settings`) and Q9 (no ADR).
 - Gate V cuts the BRAT beta `0.12.0-beta.N` from `feat/search-scopes` before the bump; ARCHIVE ticks that it was cut and tested.
 - ARCHIVE bumps the version to `0.12.0` (`package.json`, `package-lock.json`, `manifest.json`, `versions.json`) as the last commit and opens the draft PR.
