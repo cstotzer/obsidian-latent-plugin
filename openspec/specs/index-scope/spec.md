@@ -130,7 +130,7 @@ The "Index scope" group SHALL show how many Markdown notes are in scope and how 
 - **THEN** the group shows "312 of 1,204 notes in scope"
 
 ### Requirement: Property allowlists say which properties may be embedded and returned
-The settings "Indexed properties" (the properties embedded with a note's sections) and "Returnable properties" (the properties that may be returned in results) SHALL each be a list of property names, empty by default. The two lists SHALL be independent: neither limits the other. A property not in a list SHALL NOT be used for that purpose; the lists SHALL NOT change which notes are in scope.
+The settings "Indexed properties" (properties embedded with a note's sections) and "Returnable properties" (properties that may be returned in results) SHALL each be a list of property names, empty by default, independent of each other. A property not in a list SHALL NOT be used for that purpose; the lists SHALL NOT change which notes are in scope. Aliases are names, not properties: a name lookup SHALL match and return them whatever "Returnable properties" says (ADR 0012).
 
 #### Scenario: Default lists
 - **WHEN** the plugin loads with no saved data
@@ -139,6 +139,11 @@ The settings "Indexed properties" (the properties embedded with a note's section
 #### Scenario: Independent lists
 - **GIVEN** "Indexed properties" holds `status` and "Returnable properties" holds `owner`
 - **THEN** `status` may be embedded but not returned, and `owner` may be returned but not embedded
+
+#### Scenario: Aliases in a name lookup
+- **GIVEN** "Returnable properties" is empty and an in-scope note has the alias `Q3 roadmap`
+- **WHEN** a find-note call with the query `Q3 roadmap` is made, and a search that finds the same note
+- **THEN** the find-note hit carries `matchedOn: 'alias'` and the alias `Q3 roadmap`, and the search hit carries no `aliases` property, and a search filter on the property `aliases` is refused with `invalid-argument`, as for any property not on the list
 
 ### Requirement: Property names are entered as a list
 "Indexed properties" and "Returnable properties" SHALL each be entered as names separated by commas and saved when the field is left. Names SHALL be compared case-insensitively; blank entries and repeated names SHALL be dropped, keeping the first spelling.
