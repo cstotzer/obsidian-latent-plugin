@@ -15,13 +15,14 @@ function apiSetup({
   search = async () => ({ results: [], partial: false, mode: 'hybrid' }),
   related = search,
   readSection = async () => ({ locator: { path: 'a.md' }, text: '', stale: false }),
+  settle = async () => ({ settled: true, pending: [], notes: 0, timedOut: false }),
   state = 'ready',
   progress,
   stats = { notes: 0, sections: 0 },
   started = true,
   linkText = (path, headings) => [path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''), ...(headings ?? [])].join('#'),
 } = {}) {
-  const calls = { search: [], related: [], readSection: [] };
+  const calls = { search: [], related: [], readSection: [], settle: [] };
   const record = (name, work) => (...args) => {
     calls[name].push(args);
     return work(...args);
@@ -40,6 +41,7 @@ function apiSetup({
     search: { search: record('search', search), keywordOnlyReason: () => core.keywordOnly, isStarted: () => core.started },
     related: { related: record('related', related) },
     sections: { readSection: record('readSection', readSection) },
+    settle: { settle: record('settle', settle) },
     vaultIndex: {
       status: () => ({ state: core.state, ...(core.progress ? { progress: core.progress } : {}), counts: { notes: 0, sections: 0 } }),
       subscribe: (listener) => add(statusListeners, listener),

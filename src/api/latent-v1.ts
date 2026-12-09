@@ -15,6 +15,7 @@ import type { KeywordIndex } from '../core/retrieval/keyword-index';
 import type { SectionReader } from '../core/retrieval/read-section';
 import type { RelatedService } from '../core/retrieval/related';
 import type { SearchService } from '../core/retrieval/search';
+import type { SettleService } from '../core/retrieval/settle';
 import type { VaultIndex } from '../core/vault-index/vault-index';
 import { toLatentError } from './errors';
 import { createApiEvents } from './events';
@@ -22,12 +23,14 @@ import { mapResponse, mapSection } from './mapping';
 import { mapStatus } from './status';
 
 export const API_VERSION = '1.0.0';
-const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link'];
+/** `apiVersion` stays `1.0.0` until Latent 1.0.0 (ADR 0011): a call added since is found with `supports()`. */
+const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link', 'settle'];
 
 export interface LatentV1Deps {
   readonly search: Pick<SearchService, 'search' | 'keywordOnlyReason' | 'isStarted'>;
   readonly related: Pick<RelatedService, 'related'>;
   readonly sections: Pick<SectionReader, 'readSection'>;
+  readonly settle: Pick<SettleService, 'settle'>;
   readonly vaultIndex: Pick<VaultIndex, 'status' | 'subscribe' | 'subscribeChanges'>;
   readonly keywords: Pick<KeywordIndex, 'stats' | 'isBuilt'>;
   readonly scope: Pick<IndexScope, 'decide' | 'decideGone'>;
@@ -43,10 +46,10 @@ export interface LatentV1Handle {
   readonly dispose: () => void;
 }
 
-type CallName = 'search' | 'related' | 'readSection';
+type CallName = 'search' | 'related' | 'readSection' | 'settle';
 
 export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
-  const { search, related, sections, vaultIndex, keywords, scope, linkText, timers, now, log } = deps;
+  const { search, related, sections, settle, vaultIndex, keywords, scope, linkText, timers, now, log } = deps;
   let disposed = false;
 
   const status = (): IndexStatus =>
@@ -66,7 +69,7 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
   };
 
   /** One call: runs it, maps the answer, logs it, and turns what it throws into a `LatentError`. */
-  const answer = async <T>(call: CallName, work: () => Promise<T>, count: (result: T) => number): Promise<T> => {
+  const answer = async <T>(call: CallName, work: () => Promise<T>, details: (result: T) => Record<string, number | boolean>): Promise<T> => {
     const started = now();
     const ms = (): number => Math.round(now() - started);
     try {
@@ -74,7 +77,7 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
       const result = await work();
       // Unloaded meanwhile: the scope no longer follows the user's rules, so nothing is handed out.
       checkLoaded();
-      log.debug('API call', { call, ms: ms(), results: count(result) });
+      log.debug('API call', { call, ms: ms(), ...details(result) });
       return result;
     } catch (error) {
       const failure = toLatentError(error);
@@ -97,20 +100,33 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
       answer(
         'search',
         async () => mapResponse(await search.search(query, options), linkText),
-        (response) => response.results.length,
+        (response) => ({ results: response.results.length }),
       ),
     related: (target, options) =>
       answer(
         'related',
         async () => mapResponse(await related.related(target, options), linkText),
-        (response) => response.results.length,
+        (response) => ({ results: response.results.length }),
       ),
     readSection: (locator, options) =>
       answer(
         'readSection',
         async () => mapSection(await sections.readSection(locator, options), linkText),
-        () => 1,
+        () => ({ results: 1 }),
       ),
+    settle: (paths, options) => {
+      // The caller gets `settled` and `pending`; the log also gets how many paths were named and whether time ran out.
+      let named = { notes: 0, timedOut: false };
+      return answer(
+        'settle',
+        async () => {
+          const { settled, pending, notes, timedOut } = await settle.settle(paths, options);
+          named = { notes, timedOut };
+          return { settled, pending: [...pending] };
+        },
+        (result) => ({ ...named, pending: result.pending.length }),
+      );
+    },
     onStatusChange: (listener) => events.onStatusChange(listener),
     onIndexChange: (listener) => events.onIndexChange(listener),
   };

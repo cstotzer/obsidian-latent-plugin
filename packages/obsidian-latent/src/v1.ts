@@ -10,7 +10,7 @@ import type { LatentErrorCode } from './errors';
  * A feature of the API, for `supports`. An open enum: ask `supports` before using a feature that is
  * newer than 1.0.
  */
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | (string & {});
 
 /** What a hit stands for: one section of a note, or a whole note. */
 export type SearchLevel = 'section' | 'note';
@@ -67,6 +67,25 @@ export interface ReadSectionOptions {
   readonly maxChars?: number;
   /** Stops the call, which then rejects with `aborted`. */
   readonly signal?: AbortSignal;
+}
+
+/** The options of `settle`. */
+export interface SettleOptions {
+  /** How long to wait at most, in milliseconds: 10,000 by default, 0 to 60,000. At 0 it looks once and answers at once. */
+  readonly timeoutMs?: number;
+  /** Stops the call, which then rejects with `aborted`. */
+  readonly signal?: AbortSignal;
+}
+
+/** The answer of `settle`. */
+export interface SettleResult {
+  /** True exactly when `pending` is empty. */
+  readonly settled: boolean;
+  /**
+   * The named notes that are not indexed as they are now yet, each once, in the order you named them;
+   * empty when `settled`. A note the user excluded, and a path that is no note, is never in it.
+   */
+  readonly pending: readonly string[];
 }
 
 /**
@@ -201,6 +220,19 @@ export interface LatentV1 {
    * @param options - see `ReadSectionOptions`.
    */
   readSection(locator: Locator, options?: ReadSectionOptions): Promise<SectionText>;
+
+  /**
+   * Waits until the notes you name are indexed as they are now, so a search finds what you just wrote.
+   * Check `supports('settle')` first. It brings those notes in without waiting the two seconds Latent
+   * gives every note after its last change, and resolves once all are in or the timeout passes (then
+   * with `settled: false` and the notes still behind; it does not reject). While indexing is paused it
+   * answers at once. A path that is excluded, not yet decided or no note at all answers as settled,
+   * all alike. Pass only notes you wrote: it does not prove that a note exists.
+   *
+   * @param paths - up to 1,000 vault paths, each 1 to 4,096 characters; an empty list resolves at once.
+   * @param options - see `SettleOptions`.
+   */
+  settle(paths: readonly string[], options?: SettleOptions): Promise<SettleResult>;
 
   /**
    * Calls `listener` when the status changes, at most once a second, always with the latest at the end.
