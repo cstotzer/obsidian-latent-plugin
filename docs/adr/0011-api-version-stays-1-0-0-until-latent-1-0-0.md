@@ -1,6 +1,6 @@
 # 0011. apiVersion stays 1.0.0 until Latent 1.0.0
 
-- Status: Proposed
+- Status: Accepted (2026-12-09)
 - Date: 2026-12-09
 - Capabilities: public-api (and mcp-endpoint, query-view, which reach the index through `api.v1`)
 - Amends: [ADR 0010](0010-the-public-api-grows-by-version-namespace.md) item 2

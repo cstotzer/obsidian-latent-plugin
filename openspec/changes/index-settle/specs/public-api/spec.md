@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A caller can wait until named notes are indexed
-`v1.settle(paths, { timeout?, signal? })` SHALL resolve `{ settled, pending }` once every named note in scope is indexed as it is now: its current modified time and size equal what the keyword index holds, and also what the stored index holds where this device embeds. `pending` SHALL list the named in-scope notes that are not, each once, in the caller's order; `settled` SHALL be true exactly when `pending` is empty.
+`v1.settle(paths, { timeoutMs?, signal? })` SHALL resolve `{ settled, pending }` once every named note in scope is indexed as it is now: its current modified time and size equal what the keyword index holds, and also what the stored index holds where this device embeds. `pending` SHALL list the named in-scope notes that are not, each once, in the caller's order; `settled` SHALL be true exactly when `pending` is empty. With `timeoutMs: 0` it SHALL check once and resolve at once.
 
 #### Scenario: A note the caller just wrote
 - **GIVEN** "Index on this device" is on, the model is on the device, and a caller has just written `Wiki/Lakehouse.md` with a word no other note holds
@@ -11,7 +11,7 @@
 #### Scenario: A note that is already indexed
 - **GIVEN** `Notes/a.md` has not changed since it was indexed
 - **WHEN** a caller calls `settle(['Notes/a.md'])`
-- **THEN** it resolves `{ settled: true, pending: [] }` at once and nothing is read
+- **THEN** it resolves `{ settled: true, pending: [] }` at once and no note text is read
 
 #### Scenario: A note that is gone
 - **GIVEN** the caller deleted `Notes/old.md`, which the index held
@@ -20,43 +20,48 @@
 
 #### Scenario: The timeout passes
 - **GIVEN** `Notes/b.md` cannot be indexed in time
-- **WHEN** a caller calls `settle(['Notes/a.md', 'Notes/b.md', 'Notes/b.md'], { timeout: 500 })`
+- **WHEN** a caller calls `settle(['Notes/a.md', 'Notes/b.md', 'Notes/b.md'], { timeoutMs: 500 })`
 - **THEN** after 500 ms it resolves `{ settled: false, pending: ['Notes/b.md'] }` and does not reject
+
+#### Scenario: A timeout of zero
+- **GIVEN** indexing is not paused and `Notes/b.md` is behind
+- **WHEN** a caller calls `settle(['Notes/b.md'], { timeoutMs: 0 })`
+- **THEN** it resolves `{ settled: false, pending: ['Notes/b.md'] }` at once, and the note is still moved past its 2 s wait
 
 #### Scenario: An empty list
 - **WHEN** a caller calls `settle([])`
 - **THEN** it resolves `{ settled: true, pending: [] }` at once
 
 ### Requirement: Settle answers for excluded notes as for missing ones
-A path that the index scope excludes or has not decided yet SHALL count as settled at once: it SHALL never be in `pending`, SHALL cost no read, and SHALL get the same answer as a path that does not exist. The scope SHALL be asked again when settle answers, so a path excluded during the wait is left out.
+A path that the index scope excludes or has not decided yet SHALL count as settled at once: it SHALL never be in `pending`, SHALL get no stamp check and no read, and SHALL get the same answer as a path that does not exist. The scope SHALL be asked again when settle answers, so a path excluded during the wait is left out.
 
 #### Scenario: An excluded path among others
 - **GIVEN** `Privat/` is excluded and `Notes/a.md` is in scope and behind
-- **WHEN** a caller calls `settle(['Privat/x.md', 'Notes/a.md'], { timeout: 0 })`
-- **THEN** it resolves `{ settled: false, pending: ['Notes/a.md'] }`, and `Privat/x.md` is not read
+- **WHEN** a caller calls `settle(['Privat/x.md', 'Notes/a.md'], { timeoutMs: 0 })`
+- **THEN** it resolves `{ settled: false, pending: ['Notes/a.md'] }`, `Privat/x.md` gets no stamp check and no read, and the text of `Notes/a.md` is not read by settle
 
 #### Scenario: Excluded and missing look the same
 - **WHEN** a caller calls `settle(['Privat/x.md'])` for an excluded note and `settle(['Nowhere/y.md'])` for a path that does not exist
 - **THEN** both resolve `{ settled: true, pending: [] }` at once
 
 ### Requirement: Settle answers at once when nothing can bring a note in
-While indexing is paused, settle SHALL answer at once with the named in-scope notes that are behind, without reading any note. On a device that only keeps the keyword index (indexing off on this device, or no model), a note SHALL count as indexed when the keyword index holds it as it is now. Settle SHALL NOT change the status.
+While indexing is paused, settle SHALL answer at once with the named in-scope notes that are behind; it SHALL check their file stamps but SHALL NOT read the text of any note. On a device that only keeps the keyword index (indexing off on this device, or no model), a note SHALL count as indexed when the keyword index holds it as it is now. Settle SHALL NOT change the status.
 
 #### Scenario: Paused
 - **GIVEN** indexing is paused and the caller has just changed `Notes/a.md`
 - **WHEN** the caller calls `settle(['Notes/a.md'])`
-- **THEN** it resolves `{ settled: false, pending: ['Notes/a.md'] }` at once and the note is not read
+- **THEN** it resolves `{ settled: false, pending: ['Notes/a.md'] }` at once and the note's text is not read
 
-#### Scenario: A phone without the model
-- **GIVEN** "Index on this device" is off and the caller has just changed `Notes/a.md`
+#### Scenario: Indexing off on this device or no model
+- **GIVEN** "Index on this device" is off, or the model is missing, and the caller has just changed `Notes/a.md`
 - **WHEN** the caller calls `settle(['Notes/a.md'])`
 - **THEN** it resolves settled once the keyword index holds the note as it is now, and nothing is embedded
 
 ### Requirement: Settle checks its arguments and can be stopped
-`paths` SHALL be an array of 0 to 1,000 non-empty strings of at most 4,096 characters, and `timeout` a number of milliseconds from 0 to 60,000 (10,000 by default); anything else SHALL reject `invalid-argument`. An aborted `signal` SHALL reject `aborted`, before or during the wait. After unload the call SHALL reject `not-ready`, reason `unloaded`. Each SHALL leave no timer or listener behind.
+`paths` SHALL be an array of 0 to 1,000 non-empty strings of at most 4,096 characters, and `timeoutMs` a number of milliseconds from 0 to 60,000 (10,000 by default); anything else SHALL reject `invalid-argument`. An aborted `signal` SHALL reject `aborted`, before or during the wait. After unload the call SHALL reject `not-ready`, reason `unloaded`. Each SHALL leave no timer or listener behind.
 
 #### Scenario: Too many paths
-- **WHEN** a caller calls `settle` with 1,001 paths, or with `{ timeout: 60001 }`
+- **WHEN** a caller calls `settle` with 1,001 paths, or with `{ timeoutMs: 60001 }`
 - **THEN** the call rejects with `invalid-argument` and a message that holds no path
 
 #### Scenario: Aborted during the wait
@@ -70,7 +75,7 @@ While indexing is paused, settle SHALL answer at once with the named in-scope no
 - **THEN** the call rejects with `not-ready`, reason `unloaded`
 
 ### Requirement: The fake settles at once unless told to hold
-The fake's `settle` SHALL check its arguments as Latent does and answer at once: settled, unless a named, not excluded path is held by `control.holdSettle(paths)`. Held paths SHALL answer at once as a timeout would, `{ settled: false, pending }` in the caller's order, whatever the timeout. `control.releaseSettle(paths)` and `control.setNote` for a path SHALL release it.
+The fake's `settle` SHALL check its arguments as Latent does and answer at once: settled, unless a named, not excluded path is held by `control.holdSettle(paths)`. Held paths SHALL answer at once as a timeout would, `{ settled: false, pending }` in the caller's order, whatever the `timeoutMs`. `control.releaseSettle(paths)` and `control.setNote` for a path SHALL release it.
 
 #### Scenario: A held note
 - **GIVEN** a fake on which the caller called `control.holdSettle(['Notes/New.md'])`
