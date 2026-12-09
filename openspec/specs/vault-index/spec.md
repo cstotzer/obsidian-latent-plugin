@@ -490,7 +490,7 @@ When indexing is not paused, Latent SHALL sync a Markdown note after it is creat
 - **THEN** a few seconds later a keyword search for `Zebrastreifen` finds the note, and nothing is embedded
 
 ### Requirement: Changes are synced two seconds after the last change of a note
-A note SHALL be synced 2 s after the last event for that note. Each note SHALL have its own wait: an event for one note SHALL NOT delay the sync of another. Notes whose wait ends together SHALL be synced in one run. An event that arrives while a run is running SHALL be synced after it.
+A note SHALL be synced 2 s after the last event for that note, unless a caller settles it (then at once). Each note SHALL have its own wait: an event for one note SHALL NOT delay the sync of another. Notes whose wait ends together SHALL be synced in one run. An event that arrives while a run is running SHALL be synced after it.
 
 #### Scenario: A burst of typing
 - **WHEN** the user types in one note for 10 s, with a save every second
@@ -673,12 +673,17 @@ Latent SHALL log from `vault-index` at info: each run that starts on its own wit
 - **THEN** the log has one info line for the pause and one for the resume, from `vault-index`
 
 ### Requirement: The index logs its syncs at debug
-Latent SHALL log with the source `vault-index` at debug: each sync of event changes (notes synced, removed, moved, read, sections embedded, duration), a reconcile that changed nothing, and when the reconcile timer is set and cleared. A path SHALL appear only at debug and only for an in-scope note that could not be indexed.
+Latent SHALL log with the source `vault-index` at debug: each sync of event changes (notes synced, removed, moved, read, sections embedded, duration), a reconcile that changed nothing, when the reconcile timer is set and cleared, and when notes a caller settles are moved past their wait (the count of notes). A path SHALL appear only at debug and only for an in-scope note that could not be indexed.
 
 #### Scenario: An edit at level debug
 - **GIVEN** the log level is debug
 - **WHEN** the user edits one note and its sync runs
 - **THEN** the log has one debug line from `vault-index` with the counts of the sync and its duration, and no note path or text
+
+#### Scenario: A settle at level debug
+- **GIVEN** the log level is debug
+- **WHEN** a caller settles two changed notes
+- **THEN** the log has one debug line from `vault-index` with the count 2 for the notes moved forward, and no note path
 
 ### Requirement: A keyword index follows the vault on every device
 Latent SHALL keep a keyword index of the sections of every note in scope, on desktop and on mobile, with or without the model and whatever "Index on this device" says. After a start it SHALL read each note in scope once for it, without embedding. A run that embeds SHALL first put the notes the keyword index lacks into it, before it embeds. Edits, renames, moves, removals and scope changes SHALL reach it as they reach the stored index; while indexing is paused, no note SHALL be read for it.
@@ -722,3 +727,26 @@ When the user cancels a reconcile while the keyword index has not read the vault
 - **GIVEN** Obsidian started, the keyword index has not read the vault, and the run after the load is running
 - **WHEN** the user selects "Pause"
 - **THEN** the run stops after the batch in flight, and the keyword index reads the remaining notes only after "Resume"
+
+### Requirement: A note a caller settles skips the two-second wait
+When a caller settles notes and indexing is not paused, Latent SHALL sync each named in-scope note that is behind at once, through the same runs as any sync: a note still in its 2 s wait SHALL be synced without finishing the wait, and a note with no event yet SHALL be queued. A later event for such a note SHALL NOT push its sync back until it is synced. A pending rename SHALL be applied as a rename.
+
+#### Scenario: Settled right after a write
+- **GIVEN** a caller wrote `Wiki/Lakehouse.md` and its 2 s wait has started
+- **WHEN** the caller settles it
+- **THEN** the note is synced without waiting for the rest of the 2 s, and other notes still wait their 2 s
+
+#### Scenario: No event has arrived yet
+- **GIVEN** `Notes/a.md` changed on disk and no vault event for it has reached Latent
+- **WHEN** a caller settles it
+- **THEN** the note is synced at once
+
+#### Scenario: Paused
+- **GIVEN** indexing is paused
+- **WHEN** a caller settles a changed note
+- **THEN** nothing is read and no run starts
+
+#### Scenario: A renamed note
+- **GIVEN** `Notes/a.md` was renamed to `Notes/b.md` and the rename waits its 2 s
+- **WHEN** a caller settles `Notes/b.md`
+- **THEN** the rename is applied at once and unchanged vectors stay as for any rename
