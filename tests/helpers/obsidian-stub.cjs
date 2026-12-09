@@ -139,6 +139,28 @@ function parseFrontMatterAliases(frontmatter) {
   return aliases.length > 0 ? aliases : null;
 }
 
+// A stand-in for Obsidian's prepareFuzzySearch: `(text) => { score, matches } | null`, higher (less
+// negative) is better. Letters of the query must appear in the text in order, case ignored; an
+// exact text scores 0, a prefix -1, anything else -2 minus a small penalty for gaps. Query spaces are
+// ignored, as the quick switcher splits a query into words.
+function prepareFuzzySearch(query) {
+  const wanted = query.toLowerCase().replace(/\s+/g, '');
+  return (text) => {
+    const lower = text.toLowerCase();
+    const matches = [];
+    let at = 0;
+    for (const letter of wanted) {
+      const found = lower.indexOf(letter, at);
+      if (found < 0) return null;
+      matches.push([found, found + 1]);
+      at = found + 1;
+    }
+    const gaps = matches.length === 0 ? 0 : matches[matches.length - 1][0] - matches[0][0] + 1 - matches.length;
+    const band = lower === wanted ? 0 : lower.startsWith(wanted) ? -1 : -2;
+    return { score: band - gaps / 100, matches };
+  };
+}
+
 // A heading as Obsidian writes it into a link: the characters a link cannot hold become spaces.
 function stripHeadingForLink(heading) {
   return heading.replace(/([:#|^\\\r\n]|%%|\[\[|\]\])/g, ' ').replace(/\s+/g, ' ').trim();
@@ -185,4 +207,4 @@ class SuggestModal extends Modal {
 }
 SuggestModal.opened = [];
 
-module.exports = { stripHeadingForLink, SuggestModal, fakeElement, parseFrontMatterAliases, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+module.exports = { stripHeadingForLink, SuggestModal, fakeElement, parseFrontMatterAliases, prepareFuzzySearch, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };

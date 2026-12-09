@@ -732,6 +732,28 @@ test('links: the service starts with the layout, reads nothing of the link graph
   }
 });
 
+test('find note: the service starts with the layout, reads no note at load, and unloads with the plugin', async () => {
+  require('fake-indexeddb/auto');
+  const { IDBFactory } = require('fake-indexeddb');
+  globalThis.indexedDB = new IDBFactory();
+  const created = countWorkers();
+  try {
+    const { plugin, ready } = await loadPlugin({});
+    const reason = (expected) => (error) => error.reason === expected;
+    await assert.rejects(plugin.findNoteService.findNote('plan'), reason('starting'));
+    ready();
+    for (let i = 0; i < 20; i++) await settle();
+    // Started: this fake app cannot say what Obsidian excludes, so every note is out (ADR 0004).
+    assert.deepEqual(await plugin.findNoteService.findNote('plan'), { results: [] });
+    assert.deepEqual(created, []);
+    plugin.onunload();
+    await plugin.diagnostics.close();
+  } finally {
+    delete globalThis.Worker;
+    delete globalThis.indexedDB;
+  }
+});
+
 test('the API: offered before the layout is ready, with the ready event; gone after unload; logged', async () => {
   const { plugin, app, adapter, ready, layoutReady, triggered } = await loadPlugin({});
   assert.deepEqual(plugin.api.versions, [1]);
