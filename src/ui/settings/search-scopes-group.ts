@@ -65,11 +65,14 @@ async function add(context: SettingsContext, view: TabView | undefined): Promise
   view?.update();
 }
 
+/** A row's title: the scope's name, trimmed, or "Unnamed scope". */
+const titleOf = (name: string): string => (name.trim() === '' ? 'Unnamed scope' : name.trim());
+
 function scopeRow(context: SettingsContext, view: TabView | undefined, scope: SearchScopeEntry, index: number): SettingGroupItem {
   return {
     // Obsidian identifies a row by its id, else by its name; names repeat and change.
     id: `search-scope-${index}`,
-    name: scope.name.trim() === '' ? 'Unnamed scope' : scope.name.trim(),
+    name: titleOf(scope.name),
     aliases: ['search scope', 'scope', 'filter', 'where'],
     render: (setting) => {
       const line = setting.descEl.createDiv({ cls: 'latent-rule-issues' });
@@ -80,6 +83,7 @@ function scopeRow(context: SettingsContext, view: TabView | undefined, scope: Se
         text.inputEl.addEventListener('change', () => {
           const name = text.inputEl.value.trim();
           text.setValue(name);
+          setting.setName(titleOf(name));
           void edit(context, index, 'name', name);
         });
         if (rendered.focusIndex === index) {

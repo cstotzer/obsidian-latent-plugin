@@ -72,6 +72,8 @@ function recordingSetting() {
       configure(area);
       return setting;
     },
+    name: undefined,
+    setName(text) { setting.name = text; return setting; },
     setDesc(text) { setting.desc = text; return setting; },
     addToggle(configure) {
       const toggle = {

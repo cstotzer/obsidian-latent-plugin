@@ -271,3 +271,18 @@ test('every row has its own id, also when names are equal or empty (Obsidian ide
   const ids = items.map((item) => item.id);
   assert.deepEqual(ids, ['search-scope-0', 'search-scope-1', 'search-scope-2', 'search-scope-3', 'search-scope-add']);
 });
+
+test('leaving the name box gives the row its new title at once, "Unnamed scope" for an empty name', async () => {
+  const context = fakeContext({ scopes: [{ name: '', filter: FOLDER }] });
+  const [row] = renderAll(context).settings;
+  nameBox(row).inputEl.type('  Wiki pages ');
+  nameBox(row).inputEl.dispatch('input');
+  assert.equal(row.name, undefined);
+  nameBox(row).inputEl.dispatch('change');
+  await settle();
+  assert.equal(row.name, 'Wiki pages');
+  nameBox(row).inputEl.type('   ');
+  nameBox(row).inputEl.dispatch('change');
+  await settle();
+  assert.equal(row.name, 'Unnamed scope');
+});
