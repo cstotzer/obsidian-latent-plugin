@@ -67,6 +67,8 @@ async function add(context: SettingsContext, view: TabView | undefined): Promise
 
 function scopeRow(context: SettingsContext, view: TabView | undefined, scope: SearchScopeEntry, index: number): SettingGroupItem {
   return {
+    // Obsidian identifies a row by its id, else by its name; names repeat and change.
+    id: `search-scope-${index}`,
     name: scope.name.trim() === '' ? 'Unnamed scope' : scope.name.trim(),
     aliases: ['search scope', 'scope', 'filter', 'where'],
     render: (setting) => {
@@ -82,7 +84,9 @@ function scopeRow(context: SettingsContext, view: TabView | undefined, scope: Se
         });
         if (rendered.focusIndex === index) {
           rendered.focusIndex = null;
-          text.inputEl.focus();
+          // Obsidian's update() moves the focus once the rows are drawn: take it in the next frame.
+          const input = text.inputEl;
+          input.win.requestAnimationFrame(() => input.focus());
         }
       });
       setting.addTextArea((area) => {
@@ -114,6 +118,7 @@ export const searchScopesGroup: SettingsGroup = {
     return [
       ...context.searchScopes.get().map((scope, index) => scopeRow(context, view, scope, index)),
       {
+        id: 'search-scope-add',
         name: 'Add scope',
         desc: 'A search scope gives a part of the vault a name that plugins and AI tools can search by. The filter is JSON, as in the where option of the API.',
         aliases: ['search scope', 'scope', 'filter', 'where'],

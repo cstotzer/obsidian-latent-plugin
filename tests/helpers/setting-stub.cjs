@@ -6,8 +6,11 @@ function recordingSetting() {
   const texts = [];
   const lines = [];
   const areas = [];
+  const frames = [];
   const setting = {
     areas,
+    /** Runs the animation frames the row's inputs asked for. */
+    runFrames() { for (const frame of frames.splice(0)) frame(); },
     buttons,
     toggles,
     texts,
@@ -35,6 +38,10 @@ function recordingSetting() {
           dispatch(type) { for (const handler of listeners[type] ?? []) handler(); },
           focused: false,
           focus() { text.inputEl.focused = true; },
+          /** The input's window: animation frames wait until `runFrames()`. */
+          win: {
+            requestAnimationFrame(callback) { frames.push(callback); return frames.length; },
+          },
         },
         setPlaceholder(value) { text.placeholder = value; return text; },
         setValue(value) { text.inputEl.value = value; return text; },

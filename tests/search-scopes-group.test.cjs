@@ -212,10 +212,15 @@ test('Add scope appends an empty scope, saves, redraws, and focuses the new name
   assert.equal(view.updates, 1);
   const again = renderAll(context, view).settings;
   assert.equal(problemOf(again[1]), 'Give the scope a name.');
+  // Obsidian's update() moves the focus after the rows render: the box asks for it in the next frame
+  assert.equal(nameBox(again[1]).inputEl.focused, false);
+  for (const setting of again) setting.runFrames();
   assert.equal(nameBox(again[1]).inputEl.focused, true);
   assert.equal(nameBox(again[0]).inputEl.focused, false);
   // the focus is asked for once: a later redraw leaves it alone
-  assert.equal(nameBox(renderAll(context, view).settings[1]).inputEl.focused, false);
+  const later = renderAll(context, view).settings;
+  for (const setting of later) setting.runFrames();
+  assert.equal(nameBox(later[1]).inputEl.focused, false);
 });
 
 test('no button of the group is a call to action', () => {
@@ -258,4 +263,11 @@ test('no log line is written by the group itself except the save line, with coun
   nameBox(row).inputEl.dispatch('change');
   await settle();
   assert.deepEqual(context.entries, [{ level: 'info', message: 'Search scopes saved', details: [{ scopes: 1, unusable: 0 }] }]);
+});
+
+test('every row has its own id, also when names are equal or empty (Obsidian identifies a row by id, else by name)', () => {
+  const scopes = [{ name: '', filter: '' }, { name: '', filter: '' }, { name: 'A', filter: FOLDER }, { name: 'A', filter: FOLDER }];
+  const items = searchScopesGroup.definitions(fakeContext({ scopes }));
+  const ids = items.map((item) => item.id);
+  assert.deepEqual(ids, ['search-scope-0', 'search-scope-1', 'search-scope-2', 'search-scope-3', 'search-scope-add']);
 });
