@@ -60,5 +60,5 @@ export function statusText(status: IndexStatus | null): string {
       return 'Starting…';
   }
   if (status.semantic) return text;
-  return `${text.endsWith('.') ? text : `${text}.`} ${KEYWORD_ONLY}`;
+  return `${text.endsWith('.') || text.endsWith('…') ? text : `${text}.`} ${KEYWORD_ONLY}`;
 }

@@ -56,7 +56,7 @@ export class FilterRow {
     this.el = parent.createDiv({ cls: 'latent-qv-filters' });
     this.chipsEl = this.el.createDiv({ cls: 'latent-qv-chips' });
     this.addEl = this.el.createEl('button', { cls: 'latent-qv-add', text: ADD_FILTER });
-    this.addEl.addEventListener('click', (event) => this.openMenu(event));
+    this.addEl.addEventListener('click', () => this.openMenu());
     this.scopeEl = this.el.createDiv({ cls: 'latent-qv-scope' });
     this.scopeEl.toggle(false);
     this.dropdown = new DropdownComponent(this.scopeEl);
@@ -114,13 +114,15 @@ export class FilterRow {
     this.refusalEl.toggle(reasons.size > 0);
   }
 
-  private openMenu(event: MouseEvent): void {
+  /** Opens the menu under the button, also from the keyboard, which has no mouse position (VERIFY-1, task 5.3 d). */
+  private openMenu(): void {
     if (this.slots.length >= MAX_CHIPS) return;
     const menu = new Menu();
     for (const { kind, title } of KINDS) {
       menu.addItem((item) => item.setTitle(title).onClick(() => this.addSlot(kind, null)));
     }
-    menu.showAtMouseEvent(event);
+    const box = this.addEl.getBoundingClientRect();
+    menu.showAtPosition({ x: box.left, y: box.bottom });
   }
 
   private addSlot(kind: Chip['kind'], chip: Chip | null): void {
@@ -152,8 +154,12 @@ export class FilterRow {
 
   /** Opens the fields of a chip; they start with the confirmed value. */
   private edit(slot: Slot): void {
-    slot.editing = true;
+    // Emptying removes the focused label, and the browser then reports the focus leaving the chip: the slot
+    // counts as editing only once its fields exist, so that report confirms nothing (VERIFY-1, task 5.3 a).
+    slot.editing = false;
+    slot.read = null;
     slot.el.empty();
+    slot.editing = true;
     const keys = (event: KeyboardEvent): void => {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -193,9 +199,9 @@ export class FilterRow {
   }
 
   private confirm(slot: Slot): void {
-    if (slot.closed || !slot.editing) return;
-    const candidate = slot.read?.();
-    if (!candidate || chipFilter(candidate) === null) {
+    if (slot.closed || !slot.editing || !slot.read) return;
+    const candidate = slot.read();
+    if (chipFilter(candidate) === null) {
       this.remove(slot);
       return;
     }

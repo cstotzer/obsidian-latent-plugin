@@ -100,6 +100,8 @@ export class QueryController {
   private refusal: Refusal | null = null;
 
   private timer: unknown = null;
+  /** Set when the search or the name lookup of the current query answered `not-ready`: it runs once more when the index leaves `starting`. */
+  private retry = false;
   /** Each call has its own controller, so a chip change can rerun the search and leave the lookup alone. */
   private searchCall: AbortController | null = null;
   private namesCall: AbortController | null = null;
@@ -136,6 +138,7 @@ export class QueryController {
     if (api) {
       this.unsubscribe = api.onStatusChange((status) => {
         this.status = status;
+        this.retryOnce(status);
         this.emit();
       });
     }
@@ -213,6 +216,13 @@ export class QueryController {
     this.emit();
   }
 
+  /** A restored query that ran while the index was starting runs again once it is up (VERIFY-1, task 5.3 b). */
+  private retryOnce(status: IndexStatus): void {
+    if (!this.retry || status.state === 'starting' || this.timer !== null || this.query.trim() === '') return;
+    this.retry = false;
+    this.runBoth();
+  }
+
   private filtersChanged(): void {
     this.refusal = null;
     if (this.timer === null && this.query.trim() !== '') {
@@ -225,6 +235,7 @@ export class QueryController {
   }
 
   private runBoth(): void {
+    this.retry = false;
     this.runSearch();
     this.runNames();
   }
@@ -261,6 +272,7 @@ export class QueryController {
     } catch (error) {
       if (this.searchCall !== call) return;
       const code = codeOf(error);
+      if (code === 'not-ready') this.retry = true;
       if (code === 'invalid-argument' && (where || scope !== null)) {
         await this.probe(api, call, query, scope);
         return;
@@ -329,6 +341,7 @@ export class QueryController {
       found = (await api.findNote(query, { limit: SHOWN_NAMES, signal: call.signal })).results;
     } catch (error) {
       if (this.namesCall !== call) return;
+      if (codeOf(error) === 'not-ready') this.retry = true;
       this.report('findNote', error);
       this.names = [];
       this.emit();
@@ -352,6 +365,7 @@ export class QueryController {
   }
 
   private abortAll(): void {
+    this.retry = false;
     this.searchCall?.abort();
     this.namesCall?.abort();
     this.searchCall = null;

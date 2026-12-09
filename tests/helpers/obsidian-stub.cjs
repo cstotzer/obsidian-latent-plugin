@@ -224,6 +224,8 @@ function fakeElement(tag = 'div', options = {}) {
       return event;
     },
     focus() { fakeElement.focused = element; },
+    /** A fixed box, so code that places something at an element gets numbers. */
+    getBoundingClientRect: () => ({ left: 10, top: 20, right: 110, bottom: 50, width: 100, height: 30 }),
     contains: (node) => node === element || element.children.some((child) => child.contains(node)),
     /** Every descendant, depth first. */
     all: () => element.children.flatMap((child) => [child, ...child.all()]),
@@ -277,8 +279,8 @@ class Menu {
     return this;
   }
   addSeparator() { return this; }
-  showAtMouseEvent() { Menu.shown.push(this); return this; }
-  showAtPosition() { Menu.shown.push(this); return this; }
+  showAtMouseEvent(event) { this.at = { event }; Menu.shown.push(this); return this; }
+  showAtPosition(position) { this.at = { position }; Menu.shown.push(this); return this; }
 }
 Menu.shown = [];
 

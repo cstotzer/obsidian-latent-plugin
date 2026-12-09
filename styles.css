@@ -27,12 +27,14 @@
 }
 
 /* The search panel (query-view): a box, a filter row, the notes named like the query, the hits and a
-   status line at the bottom. Only Obsidian's variables, so light and dark themes follow. */
-.latent-query-view {
+   status line at the bottom. Only Obsidian's variables, so light and dark themes follow. Only the results
+   scroll: the box, the filter row and the status line stay in place (Obsidian keeps its own bottom padding
+   for the status bar, so a sticky line would sit above that padding with hits showing below it). */
+.view-content.latent-query-view {
   display: flex;
   flex-direction: column;
   gap: var(--size-4-2);
-  padding: var(--size-4-2);
+  overflow: hidden;
 }
 
 .latent-qv-input {
@@ -88,8 +90,11 @@
 
 .latent-qv-results {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--size-4-2);
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .latent-qv-group {
@@ -152,11 +157,10 @@
 }
 
 .latent-qv-status {
-  position: sticky;
-  bottom: 0;
+  flex: 0 0 auto;
   margin-top: auto;
   padding: var(--size-4-1) var(--size-4-2);
-  background-color: var(--background-primary);
+  border-top: 1px solid var(--background-modifier-border);
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
 }

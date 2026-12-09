@@ -175,6 +175,47 @@ test('the names are shown when the search says not-ready', async () => {
   assert.equal(answer().answered, false);
 });
 
+test('a query answered not-ready runs once more when the index leaves starting (a restored query after a reload)', async () => {
+  const { controller, control, failWith, callsOf, answer, entries } = setup();
+  control.setStatus({ state: 'starting' });
+  controller.start();
+  failWith('search', latentError('not-ready'));
+  failWith('findNote', latentError('not-ready'));
+  await controller.setState({ query: 'lakehouse', chips: [tag('data')], scope: null });
+  await settle();
+  assert.equal(answer().error, 'The index is starting. Try again in a moment.');
+  assert.deepEqual(answer().names, []);
+  control.setStatus({ state: 'starting' });
+  await settle();
+  assert.equal(callsOf('search').length, 1, 'still starting: nothing runs again');
+  control.setStatus({ state: 'ready', counts: { notes: 3, sections: 6 } });
+  await settle();
+  assert.equal(callsOf('search').length, 2);
+  assert.equal(callsOf('findNote').length, 2);
+  assert.deepEqual(callsOf('search')[1].options.where, { all: [{ tag: 'data' }] });
+  assert.ok(answer().hits.length > 0);
+  assert.ok(answer().names.length > 0);
+  assert.equal(answer().error, '');
+  control.setStatus({ state: 'indexing', progress: { done: 1, total: 3 } });
+  await settle();
+  assert.equal(callsOf('search').length, 2, 'once only: an answered query is not run again on every status change');
+  assert.deepEqual(entries, []);
+  controller.stop();
+});
+
+test('a not-ready answer runs nothing more once the box was cleared or another query typed', async () => {
+  const { controller, control, failWith, callsOf, type } = setup();
+  control.setStatus({ state: 'starting' });
+  controller.start();
+  failWith('search', latentError('not-ready'));
+  await type('lakehouse');
+  await type('');
+  control.setStatus({ state: 'ready', counts: { notes: 3, sections: 6 } });
+  await settle();
+  assert.equal(callsOf('search').length, 1);
+  controller.stop();
+});
+
 test('a failed name lookup hides the group and leaves the hits', async () => {
   const { type, failWith, answer, entries } = setup();
   failWith('findNote', latentError('internal'));

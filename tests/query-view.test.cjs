@@ -228,6 +228,9 @@ test('the status line has a text per state, an unknown state as starting, and fo
   assert.equal(status(), 'Indexing: 3 of 12 notes');
   control.setStatus({ state: 'indexing', progress: undefined });
   assert.equal(status(), 'Indexing…');
+  control.setStatus({ state: 'indexing', progress: undefined, semantic: false });
+  assert.equal(status(), 'Indexing… Keyword search only.');
+  control.setStatus({ semantic: true });
   control.setStatus({ state: 'ready', counts: { notes: 5, sections: 20 } });
   assert.equal(status(), 'Ready: 5 notes, 20 sections');
   control.setStatus({ state: 'error' });
@@ -313,6 +316,8 @@ test('"+ Filter" offers exactly Tag, Folder and Property, and nothing offers sug
   assert.equal(addButton(ui).text, '+ Filter');
   addButton(ui).trigger('click');
   assert.deepEqual(Menu.shown.at(-1).items.map((item) => item.title), ['Tag', 'Folder', 'Property']);
+  // Under the button, not at the mouse: a keyboard press has no mouse position (VERIFY-1, 5.3 d).
+  assert.deepEqual(Menu.shown.at(-1).at, { position: { x: 10, y: 50 } });
   const all = ui.root.all();
   assert.equal(all.filter((element) => element.tag === 'datalist' || element.getAttr('list') !== null).length, 0);
 });
@@ -391,6 +396,28 @@ test('a confirmed chip is edited by a click; × removes it and searches again', 
   assert.equal(chipsOf(ui).length, 0);
   assert.equal(ui.callsOf('search').at(-1).options.where, undefined);
   assert.ok(ui.callsOf('search').length > searches);
+});
+
+test('a click on a confirmed chip opens it for editing although the browser reports the focus leaving the removed label', async () => {
+  const ui = await open();
+  await ui.type('lakehouse');
+  const chip = addChip(ui, 'tag');
+  inputOf(ui, chip).value = 'data';
+  inputOf(ui, chip).trigger('keydown', { key: 'Enter' });
+  await settle();
+  const searches = ui.callsOf('search').length;
+  // The label has the focus; removing it makes the browser send focusout from the chip (VERIFY-1, 5.3 a).
+  const held = chipsOf(ui)[0];
+  const empty = held.empty;
+  held.empty = () => {
+    held.trigger('focusout', { relatedTarget: null });
+    empty();
+  };
+  ui.one('latent-qv-chip-label', held).trigger('click');
+  assert.equal(chipsOf(ui).length, 1);
+  assert.equal(inputOf(ui, chipsOf(ui)[0]).value, 'data');
+  await settle();
+  assert.equal(ui.callsOf('search').length, searches, 'opening a chip for editing changes no filter');
 });
 
 test('Escape while editing a confirmed chip keeps its value', async () => {
