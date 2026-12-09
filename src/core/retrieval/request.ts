@@ -35,6 +35,7 @@ export const MAX_QUERY_LENGTH = 1000;
 export const DEFAULT_LIMIT = 10;
 export const MAX_LIMIT = 100;
 export const QUERY_TOO_LONG_MESSAGE = 'The query is too long (1,000 characters at most).';
+export const NOT_RETURNABLE_MESSAGE = 'A filter may name only properties listed in "Returnable properties".';
 const MAX_FILTER_DEPTH = 8;
 const MAX_FILTERS = 64;
 
@@ -55,7 +56,7 @@ function checkProperty(node: Record<string, unknown>, isReturnable: (name: strin
   const { property, op, value } = node;
   if (!isText(property) || property === '') refuse();
   // Which notes match tells a property's value: only returnable ones may be asked about.
-  if (!isReturnable(property)) refuse('A filter may name only properties listed in "Returnable properties".');
+  if (!isReturnable(property)) refuse(NOT_RETURNABLE_MESSAGE);
   const finite = typeof value === 'number' && Number.isFinite(value);
   if (op === 'exists') {
     if ('value' in node) refuse();
@@ -76,8 +77,11 @@ function checkModified(range: unknown): void {
   }
 }
 
-/** Refuses a filter that is not one of the kinds; collects the kinds used. */
-function checkFilter(filter: unknown, isReturnable: (name: string) => boolean): string[] {
+/**
+ * Refuses a `where` filter that is not one of the kinds (`invalid-argument`); returns the kinds used.
+ * A caller's filter and a search scope's filter are checked by these rules alone.
+ */
+export function checkWhere(filter: unknown, isReturnable: (name: string) => boolean): string[] {
   const kinds = new Set<string>();
   let count = 0;
   const visit = (node: unknown, depth: number): void => {
@@ -111,7 +115,7 @@ function checkRanked(
 ): { limit: number; level: SearchLevel; where: Filter | undefined; filterKinds: string[] } {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) refuse();
   if (!LEVELS.includes(level)) refuse();
-  const filterKinds = where === undefined ? [] : checkFilter(where, isReturnable);
+  const filterKinds = where === undefined ? [] : checkWhere(where, isReturnable);
   return { limit, level, where, filterKinds };
 }
 
