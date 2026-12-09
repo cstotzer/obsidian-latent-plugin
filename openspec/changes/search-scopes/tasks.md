@@ -27,8 +27,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## 5. Docs
 
-- [ ] 5.1 `docs/api.md` (design Q8): the section "Search scopes" (example with `supports('scopes')`, `scopes()`, `search(query, { scope: 'Wiki pages', where })`; AND; unusable listed and refused; case; the filter never shown; only narrows, not access control; the fake's `scopes` and `control.setScopes`) and `scope` in the options of `search` and `related`. Read the example against `v1.ts` (names, option, result fields).
-- [ ] 5.2 `README.md` ("Searching": the "Search scopes" group, the filter as the API's `where` JSON with one example, problems under the row, synced with the vault), `AGENTS.md` (status line with `search-scopes`; the "Retrieval" pitfall: scopes are checked with `checkWhere` on every call, never a scope name or filter in a log or error, `SearchScope` is not `IndexScope`) and `docs/architecture.md` (`settings.ts` and `search-scopes.ts` in the retrieval table, the new group, `TabView.update()`, the API row, the "Today" line).
+- [x] 5.1 `docs/api.md` (design Q8): the section "Search scopes" (example with `supports('scopes')`, `scopes()`, `search(query, { scope: 'Wiki pages', where })`; AND; unusable listed and refused; case; the filter never shown; only narrows, not access control; the fake's `scopes` and `control.setScopes`) and `scope` in the options of `search` and `related`. Read the example against `v1.ts` (names, option, result fields).
+- [x] 5.2 `README.md` ("Searching": the "Search scopes" group, the filter as the API's `where` JSON with one example, problems under the row, synced with the vault), `AGENTS.md` (status line with `search-scopes`; the "Retrieval" pitfall: scopes are checked with `checkWhere` on every call, never a scope name or filter in a log or error, `SearchScope` is not `IndexScope`) and `docs/architecture.md` (`settings.ts` and `search-scopes.ts` in the retrieval table, the new group, `TabView.update()`, the API row, the "Today" line).
 
 ## 6. Manual checks (run in VERIFY)
 

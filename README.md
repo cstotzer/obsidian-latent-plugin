@@ -55,6 +55,10 @@ The dialog says **Keyword search only** when results come from words alone: whil
 
 **Partial: some notes are not indexed yet** means the results may miss notes that are still being read or embedded.
 
+### Search scopes
+
+A **search scope** gives a part of your vault a name, so a plugin or an AI tool can search just that part by name without knowing your folders or tags. Define scopes in Latent's settings, in the group **Search scopes**: **Add scope**, give it a name (1 to 40 characters, not the same as another scope's, ignoring case) and a filter. The filter is the same filter the API's `where` option takes, written as JSON, for example `{ "folder": "Wiki/pages" }` or `{ "all": [{ "folder": "Projects" }, { "not": { "tag": "archive" } }] }`. Name and filter are checked when you leave their box. A scope with a problem is still saved and shows what is wrong under its row ("The filter is not JSON.", "The filter names a property that is not in Returnable properties."), and plugins cannot use it until it is fixed. Scopes are stored in the plugin's `data.json`, so they sync with your vault. A scope only narrows a search inside what Latent may index; it never adds notes and it is no access control. Plugins list the scopes and pass one to `search` or `related`, see [docs/api.md](docs/api.md).
+
 ## Related notes
 
 The command **Latent: Show related notes** (desktop and phone, while a note is open) lists the notes closest in meaning to the open one, whether or not they are linked. Typing narrows the list. It needs an index with vectors on this device, but not the embedding model: with **Index on this device** off, it answers from your last build, and says **Partial** when notes are missing from it or the open note changed since.
