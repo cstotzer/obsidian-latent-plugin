@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { assertPlain } = require('./helpers/plain-data.cjs');
 const { setup, disk, notes } = require('./helpers/index-setup.cjs');
+const { searchSetup } = require('./helpers/search-setup.cjs');
 const { recordingLog } = require('./helpers/recording-log.cjs');
 const { fakeTimers } = require('./helpers/fake-timers.cjs');
 
@@ -151,4 +152,58 @@ test('a reload never says ready with nothing to find', async () => {
   assert.equal(last.state, 'ready');
   assert.deepEqual(last.counts, keywords.stats());
   assert.equal(last.counts.notes, 3);
+});
+
+test('a cancel of the first run after a load: ready with the keyword index counts, and keyword search finds a note', async () => {
+  const files = { 'Tiere/Zebrafink.md': 'Der Zebrafink singt.', 'Tiere/Amsel.md': 'Die Amsel pfeift.', 'Tiere/Star.md': 'Der Star spottet.' };
+  const device = disk();
+  await setup({ files, device }).index.build();
+
+  const run = await searchSetup({ files, device, build: false });
+  const timers = fakeTimers();
+  const { v1 } = createLatentV1({
+    search: run.service,
+    related: null,
+    sections: null,
+    vaultIndex: run.index,
+    keywords: run.keywords,
+    scope: run.scope,
+    linkText: { linkText: (path) => path.replace(/\.md$/, '') },
+    timers,
+    now: () => 0,
+    log: recordingLog().log,
+  });
+  const heard = [];
+  v1.onStatusChange((next) => {
+    heard.push(next);
+  });
+  const seen = [];
+  run.index.subscribe(() => seen.push(v1.status()));
+
+  await run.index.load();
+  assert.equal(v1.status().state, 'starting');
+  // The user cancels while the first run reads notes.
+  const read = run.reader.read;
+  let cancelled = false;
+  run.reader.read = (path) => {
+    if (!cancelled) {
+      cancelled = true;
+      run.index.cancel();
+    }
+    return read(path);
+  };
+  const result = await run.index.reconcile('load');
+  assert.equal(result.outcome, 'cancelled');
+  timers.advance(5_000);
+
+  for (const next of [...heard, ...seen]) {
+    assert.ok(next.state !== 'ready' || next.counts.notes > 0, JSON.stringify(next));
+  }
+  const last = v1.status();
+  assert.equal(last.state, 'ready');
+  assert.deepEqual(last.counts, run.keywords.stats());
+  assert.equal(last.counts.notes, 3);
+  assert.equal(heard.at(-1).state, 'ready');
+  const found = await v1.search('Zebrafink', { mode: 'keyword' });
+  assert.ok(found.results.some((hit) => hit.locator.path === 'Tiere/Zebrafink.md'));
 });
