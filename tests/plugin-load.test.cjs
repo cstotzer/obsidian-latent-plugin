@@ -80,10 +80,17 @@ async function loadPlugin({ desktop, desktopFails = false, files = {}, mkdirErro
   plugin.addSettingTab = (tab) => tabs.push(tab);
   const commands = [];
   plugin.addCommand = (command) => commands.push(command);
+  // The search panel: its view factory, its ribbon icon and the side leaf it asks for.
+  const views = [];
+  plugin.registerView = (type, creator) => views.push({ type, creator });
+  const ribbons = [];
+  plugin.addRibbonIcon = (icon, title, callback) => { ribbons.push({ icon, title, callback }); return {}; };
+  const sideLeaves = [];
+  app.workspace.ensureSideLeaf = async (type, side, options) => { sideLeaves.push({ type, side, options }); return { type }; };
   if (mkdirError) adapter.fail.mkdir = mkdirError;
   await plugin.onload();
   const ready = () => { app.workspace.layoutReady = true; for (const callback of layoutReady.splice(0)) callback(); };
-  return { app, listening, local, ready, layoutReady, triggered, plugin, adapter, tabs, saved, fake, commands, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
+  return { app, listening, local, ready, layoutReady, triggered, plugin, adapter, tabs, saved, fake, commands, views, ribbons, sideLeaves, notices: obsidianStub.Notice.shown, desktopImports: () => desktopImports };
 }
 
 test.afterEach(() => { delete globalThis.window; obsidianStub.Platform.isDesktopApp = true; obsidianStub.Platform.isMobileApp = false; });
@@ -250,6 +257,7 @@ for (const desktop of [true, false]) {
         ['resume-indexing', 'Resume indexing'],
         ['search-notes', 'Search notes'],
         ['show-related-notes', 'Show related notes'],
+        ['open-search-view', 'Open search view'],
       ]);
       assert.equal(typeof commands[0].callback, 'function');
       assert.deepEqual(created, [], 'no worker at load');
@@ -772,4 +780,35 @@ test('the API: offered before the layout is ready, with the ready event; gone af
   await plugin.diagnostics.close();
   assert.match(adapter.files[LOG], / INFO {2}\[public-api\] API registered /);
   assert.match(adapter.files[LOG], / INFO {2}\[public-api\] API unregistered /);
+});
+
+test('the search panel: the view, the ribbon icon and the command are registered, and both ask for the same right side leaf', async () => {
+  const { views, ribbons, commands, sideLeaves, plugin } = await loadPlugin({});
+  assert.deepEqual(views.map((view) => view.type), ['latent-search']);
+  const view = views[0].creator({ app: {} });
+  assert.equal(view.getViewType(), 'latent-search');
+  assert.equal(view.getDisplayText(), 'Latent search');
+  assert.deepEqual(ribbons.map(({ icon, title }) => [icon, title]), [['scan-search', 'Open Latent search']]);
+  const command = commands.find((entry) => entry.id === 'open-search-view');
+  assert.equal(command.name, 'Open search view');
+  assert.equal(typeof command.callback, 'function');
+  command.callback();
+  command.callback();
+  ribbons[0].callback();
+  await settle();
+  assert.equal(sideLeaves.length, 3);
+  for (const leaf of sideLeaves) assert.deepEqual(leaf, { type: 'latent-search', side: 'right', options: { active: true, reveal: true } });
+  await plugin.diagnostics.close();
+});
+
+test('the search panel gets the API object of the plugin, and none once it is unloaded', async () => {
+  const { views, plugin } = await loadPlugin({});
+  const view = views[0].creator({ app: { workspace: { on: () => ({}), requestSaveLayout() {} } } });
+  await view.onOpen();
+  assert.match(view.contentEl.all().find((element) => element.hasClass('latent-qv-status')).text, /^(Starting…|Ready|Indexing)/);
+  const v1 = plugin.api.v1;
+  assert.equal(typeof v1.search, 'function');
+  plugin.onunload();
+  assert.equal(plugin.api, undefined);
+  await view.onClose();
 });

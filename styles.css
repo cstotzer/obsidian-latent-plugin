@@ -25,3 +25,150 @@
   margin-top: var(--size-4-1);
   white-space: pre-line;
 }
+
+/* The search panel (query-view): a box, a filter row, the notes named like the query, the hits and a
+   status line at the bottom. Only Obsidian's variables, so light and dark themes follow. Only the results
+   scroll: the box, the filter row and the status line stay in place (Obsidian keeps its own bottom padding
+   for the status bar, so a sticky line would sit above that padding with hits showing below it). */
+.view-content.latent-query-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  overflow: hidden;
+}
+
+.latent-qv-input {
+  width: 100%;
+}
+
+.latent-qv-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-1);
+}
+
+.latent-qv-chips {
+  display: contents;
+}
+
+.latent-qv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  padding: 0 var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  font-size: var(--font-ui-small);
+}
+
+.latent-qv-chip.is-refused,
+.latent-qv-scope.is-refused {
+  border-color: var(--text-error);
+}
+
+.latent-qv-chip-label {
+  cursor: pointer;
+}
+
+.latent-qv-chip input {
+  max-width: 10em;
+}
+
+.latent-qv-chip-remove {
+  padding: 0 var(--size-4-1);
+  box-shadow: none;
+  background: none;
+  color: var(--text-muted);
+}
+
+.latent-qv-refusal {
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+}
+
+.latent-qv-results {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.latent-qv-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.latent-qv-heading {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-transform: uppercase;
+  padding: var(--size-4-1) var(--size-4-2);
+}
+
+.latent-qv-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.latent-qv-row:hover,
+.latent-qv-row:focus-visible {
+  background-color: var(--background-modifier-hover);
+}
+
+.latent-qv-title {
+  font-weight: var(--font-semibold);
+}
+
+.latent-qv-path,
+.latent-qv-alias {
+  color: var(--text-muted);
+}
+
+.latent-qv-snippet {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+/* The score bar: its width is the hit's score relative to the best hit's, set as --latent-score (0 to 1). */
+.latent-qv-score {
+  height: var(--size-4-1);
+  width: calc(var(--latent-score, 0) * 100%);
+  border-radius: var(--radius-s);
+  background-color: var(--interactive-accent);
+}
+
+.latent-qv-answer,
+.latent-qv-empty {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.latent-qv-error {
+  color: var(--text-error);
+}
+
+.latent-qv-status {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* Larger touch targets on a phone or tablet. */
+.is-mobile .latent-qv-row,
+.is-mobile .latent-qv-add,
+.is-mobile .latent-qv-chip,
+.is-mobile .latent-qv-chip-remove {
+  min-height: var(--size-4-8);
+}

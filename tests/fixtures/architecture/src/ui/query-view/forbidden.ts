@@ -1,0 +1,12 @@
+import { readFile } from 'node:fs';
+import { value } from '../../core/allowed';
+import type { Other } from '../../core/other';
+import { thing } from '../../adapters/obsidian/allowed';
+import { handle } from '../../api/allowed';
+import { view } from '../allowed';
+import { nested } from '../nested/forbidden';
+import { own } from '../../../packages/obsidian-latent/src/allowed';
+import { main } from '../../main';
+export * from '../../core/allowed';
+const lazy = import('../../core/allowed');
+type T = import('../../api/allowed').Own;
