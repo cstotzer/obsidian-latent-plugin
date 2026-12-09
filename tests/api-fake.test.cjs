@@ -580,9 +580,10 @@ test('findNote: the first of equal aliases, a title over an alias of the same na
 });
 
 test('findNote: a comma text is one alias, not two (scenario "A comma text is one alias")', async () => {
-  const { v1 } = createFakeLatent({ notes: { 'a.md': '---\naliases: Q3, roadmap\n---\nx', 'b.md': 'y' } });
+  const { v1 } = createFakeLatent({ notes: { 'a.md': '---\nAliases: Q3, roadmap\n---\nx', 'b.md': '---\nalias: Other\n---\ny' } });
   const hit = (await v1.findNote('q3, roadmap')).results[0];
   assert.deepEqual([hit.path, hit.matchedOn, hit.alias], ['a.md', 'alias', 'Q3, roadmap']);
+  assert.deepEqual((await v1.findNote('other')).results, []);
   assert.equal((await v1.findNote('roadmap')).results.filter((h) => h.alias === 'roadmap').length, 0);
 });
 
