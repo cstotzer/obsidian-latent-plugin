@@ -4,12 +4,15 @@
 
 import type {
   Filter,
+  FindNoteResponse,
   Hit,
   IndexChange,
   LatentV1,
   LinkHit,
   LinksResponse,
   Locator,
+  NoteMatch,
+  OutlineEntry,
   RelatedTarget,
   SearchLevel,
   SearchMode,
@@ -24,10 +27,12 @@ import {
   PIPELINE,
   PLAIN,
   PLAN,
+  PLAN_ALIAS,
   SCOPE_DONE,
   SCOPE_PRIVATE,
   SCOPE_PROJECTS,
   SECRET,
+  SECRET_ALIAS,
   SECRET_WORD,
   type ConformanceFixture,
 } from './fixture';
@@ -51,7 +56,7 @@ export interface ConformanceBackend {
 }
 
 /** Something a backend cannot do, so that the cases which need it are skipped. */
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline';
 
 /** How `runConformance` reaches the test runner. */
 export interface ConformanceOptions {
@@ -63,13 +68,16 @@ export interface ConformanceOptions {
   readonly unsupported?: readonly ConformanceGap[];
 }
 
-const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links'];
+const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline'];
 const MEMBERS = ['supports', 'status', 'search', 'related', 'readSection', 'onStatusChange', 'onIndexChange'] as const;
 const STATUS_KEYS = ['state', 'progress', 'counts', 'updatedAt', 'error', 'semantic'];
 const RESPONSE_KEYS = ['results', 'partial', 'mode'];
 const HIT_KEYS = ['locator', 'title', 'link', 'snippet', 'score'];
 const LOCATOR_KEYS = ['path', 'headings', 'headingOrdinals', 'lines'];
-const SECTION_KEYS = ['locator', 'link', 'text', 'stale', 'truncated'];
+const SECTION_KEYS = ['locator', 'link', 'text', 'stale', 'truncated', 'outline'];
+const OUTLINE_KEYS = ['level', 'heading', 'line', 'locator'];
+const FIND_KEYS = ['results'];
+const MATCH_KEYS = ['path', 'title', 'link', 'matchedOn', 'alias'];
 const SETTLE_KEYS = ['settled', 'pending'];
 const SCOPE_KEYS = ['name', 'usable'];
 const LINKS_KEYS = ['outgoing', 'backlinks', 'totals', 'unresolved', 'partial', 'mode'];
@@ -141,7 +149,10 @@ const surface: Group = {
     for (const member of MEMBERS) check.ok('members', typeof v1[member] === 'function', `${member} is no function`);
     for (const feature of FEATURES) {
       const optional =
-        feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle' || feature === 'scopes' || feature === 'links';
+        feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle' || feature === 'scopes' ||
+        feature === 'links' ||
+        feature === 'find-note' ||
+        feature === 'outline';
       if (optional && !has(feature)) continue;
       check.equal(`supports '${feature}'`, v1.supports(feature), true);
     }
@@ -661,6 +672,152 @@ const linkGraph: Group = {
   },
 };
 
+/** The envelope, the keys, the order of fields and plain JSON of one find-note answer; never an excluded note. */
+function checkFound({ check, fixture }: Context, name: string, answer: FindNoteResponse, limit: number): void {
+  check.plain(`answer of ${name}`, answer);
+  check.keysOnly(`envelope of ${name}`, answer, FIND_KEYS);
+  check.ok(`results of ${name}`, Array.isArray(answer.results), `results is ${show(answer.results)}`);
+  check.ok(`limit of ${name}`, answer.results.length <= limit, `${answer.results.length} notes for a limit of ${limit}`);
+  const seen = new Set<string>();
+  for (const hit of answer.results) {
+    check.keysOnly(`hit of ${name}`, hit, MATCH_KEYS);
+    for (const key of ['path', 'title', 'link', 'matchedOn'] as const) {
+      check.ok(`hit of ${name}`, typeof hit[key] === 'string' && hit[key] !== '', `${key} is ${show(hit[key])}`);
+    }
+    check.ok(`link of ${name}`, !/\.md|\[\[|\]\]|\|/i.test(hit.link), `${show(hit.link)} holds '.md', brackets or '|'`);
+    check.equal(`alias of ${name}`, 'alias' in hit, hit.matchedOn === 'alias');
+    if ('alias' in hit) check.ok(`alias of ${name}`, typeof hit.alias === 'string' && hit.alias !== '', `alias is ${show(hit.alias)}`);
+    check.ok(`once in ${name}`, !seen.has(hit.path), `${hit.path} comes twice`);
+    seen.add(hit.path);
+    check.ok(`an excluded note in ${name}`, !isExcludedPath(fixture, hit.path), `returned ${hit.path}`);
+  }
+}
+
+const findNote: Group = {
+  name: 'find-note',
+  needs: ['find-note'],
+  async run(context) {
+    const { v1, check, has, fixture } = context;
+    if (!has('find-note')) return;
+    const hitFor = (answer: FindNoteResponse, path: string): NoteMatch | undefined => answer.results.find((hit) => hit.path === path);
+
+    // A title: the note first, found by its title.
+    const lakehouse = await v1.findNote('Lakehouse');
+    checkFound(context, "find 'Lakehouse'", lakehouse, 10);
+    check.equal("first note of 'Lakehouse'", [lakehouse.results[0]?.path, lakehouse.results[0]?.matchedOn, lakehouse.results[0]?.title], [LAKEHOUSE, 'title', 'Lakehouse']);
+    check.ok("a title hit has no alias", !('alias' in (lakehouse.results[0] ?? {})), 'a title hit names an alias');
+
+    // An alias: found though `aliases` is not a returnable property, with the alias as written.
+    const aliased = await v1.findNote(PLAN_ALIAS);
+    checkFound(context, `find '${PLAN_ALIAS}'`, aliased, 10);
+    const byAlias = hitFor(aliased, PLAN);
+    check.equal(`the plan found by its alias`, [byAlias?.matchedOn, byAlias?.alias, byAlias?.title], ['alias', PLAN_ALIAS, 'Plan']);
+
+    // A folder: found by its path, no alias.
+    const folder = await v1.findNote('Projects');
+    checkFound(context, "find 'Projects'", folder, 10);
+    const byPath = hitFor(folder, PLAN);
+    check.equal('the plan found by its folder', [byPath?.matchedOn, byPath !== undefined && 'alias' in byPath], ['path', false]);
+
+    // Limits, the signal and a changed answer.
+    for (const limit of [1, 2]) checkFound(context, `find 'e' with limit ${limit}`, await v1.findNote('e', { limit }), limit);
+    check.equal("find 'e' with limit 1", (await v1.findNote('e', { limit: 1 })).results.length, 1);
+    const first = await v1.findNote('Lakehouse');
+    (first.results as NoteMatch[]).length = 0;
+    check.ok('a changed answer', (await v1.findNote('Lakehouse')).results.length > 0, 'the next answer is empty');
+    const changed = await v1.findNote(PLAN_ALIAS);
+    (changed.results[0] as { alias?: string; path: string }).alias = 'changed';
+    (changed.results[0] as { path: string }).path = 'changed.md';
+    const next = await v1.findNote(PLAN_ALIAS);
+    check.ok('a changed answer', next.results.every((hit) => hit.path !== 'changed.md' && hit.alias !== 'changed'), 'the next answer holds the change');
+
+    // The excluded note is never found: by its title, its alias, its folder or its path.
+    for (const query of ['Secret', SECRET_ALIAS, fixture.excludedFolder, SECRET.replace(/\.md$/, '')]) {
+      const answer = await v1.findNote(query, { limit: 50 });
+      checkFound(context, `find '${query}'`, answer, 50);
+      check.ok(`the excluded note by '${query}'`, !JSON.stringify(answer).includes('Secret') && !JSON.stringify(answer).includes(SECRET_ALIAS), 'the excluded note is named');
+    }
+
+    // Aliases are names, not returnable properties: a search hit of the same note shows none, and a filter on them is refused.
+    const found = await v1.search('budget platform project', { level: 'note' });
+    check.ok('a search hit of the aliased note', found.results.some((hit) => hit.locator.path === PLAN), 'the plan is not found by its words');
+    check.ok('a search hit shows no alias', !JSON.stringify(found).includes(PLAN_ALIAS), 'the alias is in a search answer');
+
+    // Refusals: nothing the caller sent comes back in a message.
+    const invalid = (name: string, call: () => Promise<unknown>, inputs: readonly string[]): Promise<void> =>
+      check.rejects(name, call, 'invalid-argument', inputs);
+    await invalid('a filter on aliases', () => v1.search('lakehouse', { where: { property: 'aliases', op: 'exists' } }), ['aliases']);
+    await invalid('an empty query', () => v1.findNote(''), []);
+    await invalid('a blank query', () => v1.findNote('   '), []);
+    const long = 'q'.repeat(1001);
+    await invalid('a query of 1,001 characters', () => v1.findNote(long), [long.slice(0, 20)]);
+    await invalid('limit 0', () => v1.findNote('Lakehouse', { limit: 0 }), ['Lakehouse']);
+    await invalid('limit 51', () => v1.findNote('Lakehouse', { limit: 51 }), ['Lakehouse']);
+    await invalid('limit 1.5', () => v1.findNote('Lakehouse', { limit: 1.5 }), ['Lakehouse']);
+    const stopped = new AbortController();
+    stopped.abort();
+    await check.rejects('an aborted signal', () => v1.findNote('Lakehouse', { signal: stopped.signal }), 'aborted', ['Lakehouse']);
+  },
+};
+
+const outline: Group = {
+  name: 'outline',
+  needs: ['read-section', 'outline'],
+  async run({ v1, check, has }) {
+    if (!has('read-section') || !has('outline')) return;
+    const week1: Locator = { path: PIPELINE, headings: ['Week 1'] };
+    const read = await v1.readSection(week1, { outline: true });
+    check.plain('answer', read);
+    check.keysOnly('section', read, SECTION_KEYS);
+    const entries: readonly OutlineEntry[] = read.outline ?? [];
+    check.equal(
+      'headings of the pipeline note',
+      entries.map((entry) => [entry.level, entry.heading, entry.line]),
+      [[1, 'Week 1', 0], [2, 'Notes', 4], [1, 'Week 2', 8], [2, 'Notes', 12], [2, 'Notes', 16]],
+    );
+    check.equal('ordinals of a repeated heading', entries[4]?.locator.headingOrdinals, [1, 2]);
+    check.equal('the first heading of its name has no ordinals', 'headingOrdinals' in (entries[3]?.locator ?? {}), false);
+
+    // Every entry reads back: the same locator, not stale, starting with its heading line.
+    for (const entry of entries) {
+      const name = `entry '${entry.heading}' at line ${entry.line}`;
+      check.keysOnly(name, entry, OUTLINE_KEYS);
+      checkLocator(check, name, entry.locator);
+      const back = await v1.readSection(entry.locator);
+      check.equal(`locator read back of ${name}`, back.locator, entry.locator);
+      check.equal(`stale of ${name}`, back.stale, false);
+      const line = back.text.split('\n', 1)[0];
+      check.ok(`text of ${name}`, line.startsWith('#') && line.includes(entry.heading), `starts with ${show(line)}`);
+      check.ok(`no outline without the option, ${name}`, !('outline' in back), 'the read lists an outline unasked');
+    }
+
+    // Whole: the same list from the whole note, from another section and under a small maxChars.
+    check.equal('outline of the whole note', (await v1.readSection({ path: PIPELINE }, { outline: true })).outline, entries);
+    const second: Locator = { path: PIPELINE, headings: ['Week 2', 'Notes'], headingOrdinals: [1, 2] };
+    check.equal('outline from another section', (await v1.readSection(second, { outline: true })).outline, entries);
+    const cut = await v1.readSection(week1, { outline: true, maxChars: 20 });
+    check.equal('truncated with maxChars 20', cut.truncated, true);
+    check.equal('outline with maxChars 20', cut.outline, entries);
+    check.equal('a note without headings', (await v1.readSection({ path: PLAIN }, { outline: true })).outline, []);
+
+    // Absent unless asked.
+    check.ok('no option', !('outline' in (await v1.readSection(week1))), 'an outline without the option');
+    check.ok('outline false', !('outline' in (await v1.readSection(week1, { outline: false }))), 'an outline for false');
+
+    // A changed answer changes nothing of the next.
+    (entries[0] as { heading: string }).heading = 'changed';
+    (read.outline as OutlineEntry[]).length = 0;
+    check.equal('a changed answer', (await v1.readSection(week1, { outline: true })).outline?.[0]?.heading, 'Week 1');
+
+    // Refusals: the excluded note, with or without a section, and a bad value.
+    for (const locator of [{ path: SECRET }, { path: SECRET, headings: ['Secret'] }]) {
+      await check.rejects('an excluded note with outline', () => v1.readSection(locator, { outline: true }), 'excluded', [SECRET, 'Secret', SECRET_WORD]);
+    }
+    await check.rejects('a missing section', () => v1.readSection({ path: PIPELINE, headings: ['Quokka'] }, { outline: true }), 'not-found', ['Quokka']);
+    await check.rejects('outline as text', () => v1.readSection(week1, { outline: 'yes' as unknown as boolean }), 'invalid-argument', ['yes']);
+  },
+};
+
 const events: Group = {
   name: 'events',
   needs: ['events', 'set-note'],
@@ -704,6 +861,7 @@ const unload: Group = {
     if (has('settle')) await refused('settle', () => v1.settle([GERMAN]));
     if (has('scopes')) await refused('scopes', () => v1.scopes());
     if (has('links')) await refused('links', () => v1.links(GERMAN));
+    if (has('find-note')) await refused('findNote', () => v1.findNote('Lakehouse'));
     check.equal('status', v1.status().state, 'starting');
     // A change after the unload, when the backend can still make one.
     await control?.setNote?.(PLAIN, 'Changed after the unload.\n');
@@ -711,7 +869,7 @@ const unload: Group = {
   },
 };
 
-const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, scopes, linkGraph, events, unload];
+const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, scopes, linkGraph, findNote, outline, events, unload];
 
 function contextFor(
   group: string,
@@ -730,6 +888,8 @@ function contextFor(
     settle: () => (v1.supports('settle') ? null : "supports('settle')"),
     scopes: () => (v1.supports('scopes') ? null : "supports('scopes')"),
     links: () => (v1.supports('links') ? null : "supports('links')"),
+    'find-note': () => (v1.supports('find-note') ? null : "supports('find-note')"),
+    outline: () => (v1.supports('outline') ? null : "supports('outline')"),
   };
   return {
     v1,

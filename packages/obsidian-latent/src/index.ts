@@ -6,6 +6,8 @@ export { isLatentError, type LatentError, type LatentErrorCode, type NotReadyRea
 export type {
   Feature,
   Filter,
+  FindNoteOptions,
+  FindNoteResponse,
   Hit,
   IndexChange,
   IndexState,
@@ -17,6 +19,9 @@ export type {
   LinksOptions,
   LinksResponse,
   Locator,
+  MatchedOn,
+  NoteMatch,
+  OutlineEntry,
   PropertyOperator,
   ReadSectionOptions,
   RelatedOptions,

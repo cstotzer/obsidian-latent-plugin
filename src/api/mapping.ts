@@ -2,10 +2,11 @@
 // a field added in core never reaches a caller unless it is mapped here, and a caller who changes a
 // result changes nothing of Latent's. Absent keys are left out. The link is added here, from the port.
 
-import type { Hit, LinkHit, LinksResponse, Locator, SearchResponse, SectionText } from '../../packages/obsidian-latent/src';
+import type { FindNoteResponse, Hit, LinkHit, LinksResponse, Locator, NoteMatch, OutlineEntry, SearchResponse, SectionText } from '../../packages/obsidian-latent/src';
 import type { LinkText } from '../core/ports/link-text';
+import type { FindNoteResponse as CoreFindNoteResponse, NoteMatch as CoreNoteMatch } from '../core/retrieval/find-note';
 import type { LinkHit as CoreLinkHit, LinksResponse as CoreLinksResponse } from '../core/retrieval/links';
-import type { SectionText as CoreSectionText } from '../core/retrieval/read-section';
+import type { OutlineEntry as CoreOutlineEntry, SectionText as CoreSectionText } from '../core/retrieval/read-section';
 import type { Locator as CoreLocator, SearchHit, SearchResponse as CoreSearchResponse } from '../core/retrieval/search';
 
 function mapLocator({ path, headings, headingOrdinals, lines }: CoreLocator): Locator {
@@ -27,8 +28,28 @@ export function mapResponse({ results, partial, mode }: CoreSearchResponse, link
   return { results: results.map((hit) => mapHit(hit, links)), partial, mode };
 }
 
-export function mapSection({ locator, text, stale, truncated }: CoreSectionText, links: LinkText): SectionText {
-  return { locator: mapLocator(locator), link: linkFor(locator, links), text, stale, ...(truncated ? { truncated } : {}) };
+function mapOutlineEntry({ level, heading, line, locator }: CoreOutlineEntry): OutlineEntry {
+  return { level, heading, line, locator: mapLocator(locator) };
+}
+
+export function mapSection({ locator, text, stale, truncated, outline }: CoreSectionText, links: LinkText): SectionText {
+  return {
+    locator: mapLocator(locator),
+    link: linkFor(locator, links),
+    text,
+    stale,
+    ...(truncated ? { truncated } : {}),
+    ...(outline ? { outline: outline.map(mapOutlineEntry) } : {}),
+  };
+}
+
+function mapNoteMatch({ path, title, matchedOn, alias }: CoreNoteMatch, links: LinkText): NoteMatch {
+  return { path, title, link: links.linkText(path), matchedOn, ...(matchedOn === 'alias' && alias !== undefined ? { alias } : {}) };
+}
+
+/** A find-note answer field by field; `alias` only on an alias hit. */
+export function mapFindNote({ results }: CoreFindNoteResponse, links: LinkText): FindNoteResponse {
+  return { results: results.map((hit) => mapNoteMatch(hit, links)) };
 }
 
 function mapLinkHit({ path, title, mentions, degree, hub, score }: CoreLinkHit, links: LinkText): LinkHit {

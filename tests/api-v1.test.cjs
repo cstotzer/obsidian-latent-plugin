@@ -27,8 +27,8 @@ const noContent = (entries) => {
 test('apiVersion and supports', () => {
   const { v1 } = apiSetup();
   assert.equal(v1.apiVersion, '1.0.0');
-  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links']) assert.equal(v1.supports(feature), true, feature);
-  for (const feature of ['outline', 'find-note', 'x', '', undefined, 5]) assert.equal(v1.supports(feature), false, String(feature));
+  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline']) assert.equal(v1.supports(feature), true, feature);
+  for (const feature of ['heading-search', 'x', '', undefined, 5]) assert.equal(v1.supports(feature), false, String(feature));
 });
 
 test('search passes its arguments to core untouched and maps the answer', async () => {
@@ -123,9 +123,10 @@ test('a disposed object: calls reject unloaded without reaching core, status is 
   await assert.rejects(run.v1.settle(['a.md']), unloaded);
   await assert.rejects(run.v1.scopes(), unloaded);
   await assert.rejects(run.v1.links('a.md'), unloaded);
+  await assert.rejects(run.v1.findNote('a'), unloaded);
   assert.deepEqual(
-    [run.calls.search.length, run.calls.related.length, run.calls.readSection.length, run.calls.settle.length, run.calls.scopes.length, run.calls.links.length],
-    [0, 0, 0, 0, 0, 0],
+    [run.calls.search.length, run.calls.related.length, run.calls.readSection.length, run.calls.settle.length, run.calls.scopes.length, run.calls.links.length, run.calls.findNote.length],
+    [0, 0, 0, 0, 0, 0, 0],
   );
   assert.deepStrictEqual(run.v1.status(), { state: 'starting', counts: { notes: 0, sections: 0 }, semantic: false });
 });
@@ -274,7 +275,7 @@ const coreLinks = () => ({
 test('links is a feature and the version stays 1.0.0', () => {
   const { v1 } = apiSetup();
   assert.equal(v1.supports('links'), true);
-  assert.equal(v1.supports('outline'), false);
+  assert.equal(v1.supports('heading-search'), false);
   assert.equal(v1.apiVersion, '1.0.0');
 });
 
@@ -374,4 +375,124 @@ test('a links call in flight when Latent unloads rejects unloaded', async () => 
   const call = run.v1.links('a.md');
   run.dispose();
   await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });
+});
+
+// --- find note and the outline (public-api spec; find-note-and-outline design Q4 to Q7) ---------------
+
+const coreMatch = (path, matchedOn, over = {}) => ({ path, title: path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''), matchedOn, score: -1, chunkId: 'SECRET-chunk', ...over });
+
+test('find-note and outline are features, heading-search is not, and the version stays 1.0.0', () => {
+  const { v1 } = apiSetup();
+  assert.equal(v1.supports('find-note'), true);
+  assert.equal(v1.supports('outline'), true);
+  assert.equal(v1.supports('heading-search'), false);
+  assert.equal(v1.apiVersion, '1.0.0');
+});
+
+test('findNote passes its arguments to core untouched and maps each hit field by field, alias only on an alias hit', async () => {
+  const core = { results: [coreMatch('Projects/Plan.md', 'alias', { alias: 'Q3 roadmap' }), coreMatch('Notes/Lakehouse.md', 'title', { alias: 'ignored' }), coreMatch('Notes/Plain.md', 'path')], internal: 7 };
+  const run = apiSetup({ findNote: async () => core });
+  const options = { limit: 3 };
+  const answer = await run.v1.findNote('q3', options);
+  assert.equal(run.calls.findNote[0][0], 'q3');
+  assert.equal(run.calls.findNote[0][1], options);
+  assert.deepStrictEqual(answer, {
+    results: [
+      { path: 'Projects/Plan.md', title: 'Plan', link: 'Plan', matchedOn: 'alias', alias: 'Q3 roadmap' },
+      { path: 'Notes/Lakehouse.md', title: 'Lakehouse', link: 'Lakehouse', matchedOn: 'title' },
+      { path: 'Notes/Plain.md', title: 'Plain', link: 'Plain', matchedOn: 'path' },
+    ],
+  });
+  assert.deepEqual(Object.keys(answer.results[0]), ['path', 'title', 'link', 'matchedOn', 'alias']);
+  assert.deepEqual(Object.keys(answer.results[1]), ['path', 'title', 'link', 'matchedOn']);
+  assertPlain(answer);
+});
+
+test('findNote: the link is the one a note-level hit of the note carries', async () => {
+  const seen = [];
+  const run = apiSetup({ findNote: async () => ({ results: [coreMatch('a/b.md', 'title')] }), linkText: (path, headings) => { seen.push([path, headings]); return `[${path}]`; } });
+  assert.equal((await run.v1.findNote('b')).results[0].link, '[a/b.md]');
+  assert.deepEqual(seen, [['a/b.md', undefined]]);
+});
+
+test('findNote: a changed answer changes nothing of core or of the next answer', async () => {
+  const core = { results: [coreMatch('A.md', 'title')] };
+  const run = apiSetup({ findNote: async () => core });
+  const first = await run.v1.findNote('a');
+  first.results[0].path = 'changed';
+  first.results.push('x');
+  assert.equal(core.results[0].path, 'A.md');
+  assert.equal(core.results.length, 1);
+  assert.equal((await run.v1.findNote('a')).results[0].path, 'A.md');
+});
+
+test('findNote: codes are kept; an unloaded object rejects unloaded without reaching core', async () => {
+  for (const [error, code] of [
+    [new SearchError('invalid-argument'), 'invalid-argument'],
+    [new SearchError('aborted'), 'aborted'],
+  ]) {
+    const run = apiSetup({ findNote: async () => { throw error; } });
+    await assert.rejects(run.v1.findNote('Geheimwort'), (thrown) => isLatentError(thrown) && thrown.code === code);
+  }
+  await assert.rejects(apiSetup({ findNote: async () => { throw notReady('starting'); } }).v1.findNote('a'), { code: 'not-ready', reason: 'starting' });
+  const unloaded = apiSetup();
+  unloaded.dispose();
+  await assert.rejects(unloaded.v1.findNote('a'), { name: 'LatentError', code: 'not-ready', reason: 'unloaded' });
+  assert.equal(unloaded.calls.findNote.length, 0);
+});
+
+test('findNote writes one debug line with the count and the time, no query, path, title or alias', async () => {
+  const run = apiSetup({ findNote: async () => ({ results: [coreMatch('Privat/Geheimnis.md', 'alias', { alias: 'Geheimwort' })] }) });
+  await run.v1.findNote('Geheimwort');
+  assert.deepEqual(lines(run.entries), [['debug', 'API call', { call: 'findNote', ms: 5, results: 1 }]]);
+  noContent(run.entries);
+});
+
+test('findNote: a refusal is a debug line with its code; a failure is warned about', async () => {
+  const run = apiSetup({
+    findNote: async (query) => { throw query === 'x' ? new SearchError('invalid-argument') : new TypeError('Privat/Geheimnis.md Geheimwort'); },
+  });
+  await assert.rejects(run.v1.findNote('x'), { code: 'invalid-argument' });
+  await assert.rejects(run.v1.findNote('y'), { code: 'internal' });
+  assert.deepEqual(lines(run.entries), [
+    ['debug', 'API call', { call: 'findNote', ms: 5, code: 'invalid-argument' }],
+    ['debug', 'API call', { call: 'findNote', ms: 5, code: 'internal' }],
+    ['warn', 'API call failed', { call: 'findNote', code: 'internal', ms: 5 }],
+  ]);
+  noContent(run.entries);
+});
+
+test('a findNote call in flight when Latent unloads rejects unloaded', async () => {
+  const run = apiSetup({ findNote: async () => ({ results: [] }) });
+  const call = run.v1.findNote('a');
+  run.dispose();
+  await assert.rejects(call, { code: 'not-ready', reason: 'unloaded' });
+});
+
+test('readSection: the outline is mapped entry by entry, a read without it has exactly the old keys', async () => {
+  const outline = [
+    { level: 1, heading: 'Week 1', line: 0, locator: { path: 'p.md', headings: ['Week 1'], lines: [0, 2] }, extra: 1 },
+    { level: 2, heading: 'Notes', line: 4, locator: { path: 'p.md', headings: ['Week 2', 'Notes'], headingOrdinals: [1, 2], lines: [14, 16] } },
+  ];
+  const withOutline = apiSetup({ readSection: async () => ({ locator: { path: 'p.md' }, text: 't', stale: false, outline }) });
+  const options = { outline: true };
+  const answer = await withOutline.v1.readSection({ path: 'p.md' }, options);
+  assert.equal(withOutline.calls.readSection[0][1], options);
+  assert.deepStrictEqual(answer.outline, [
+    { level: 1, heading: 'Week 1', line: 0, locator: { path: 'p.md', headings: ['Week 1'], lines: [0, 2] } },
+    { level: 2, heading: 'Notes', line: 4, locator: { path: 'p.md', headings: ['Week 2', 'Notes'], headingOrdinals: [1, 2], lines: [14, 16] } },
+  ]);
+  assertPlain(answer);
+  answer.outline[0].locator.headings.push('changed');
+  assert.deepEqual(outline[0].locator.headings, ['Week 1']);
+
+  const plain = apiSetup({ readSection: async () => ({ locator: { path: 'p.md' }, text: 't', stale: false }) });
+  assert.deepEqual(Object.keys(await plain.v1.readSection({ path: 'p.md' })), ['locator', 'link', 'text', 'stale']);
+});
+
+test('readSection with the outline: excluded is kept as a code, and the log line holds no heading', async () => {
+  const run = apiSetup({ readSection: async () => { throw new SearchError('excluded'); } });
+  await assert.rejects(run.v1.readSection({ path: 'Privat/Geheimnis.md' }, { outline: true }), { code: 'excluded' });
+  assert.deepEqual(lines(run.entries), [['debug', 'API call', { call: 'readSection', ms: 5, code: 'excluded' }]]);
+  noContent(run.entries);
 });

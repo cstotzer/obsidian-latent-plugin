@@ -18,13 +18,14 @@ function apiSetup({
   settle = async () => ({ settled: true, pending: [], notes: 0, timedOut: false }),
   scopes = () => [],
   links = async () => ({ outgoing: [], backlinks: [], totals: { outgoing: 0, backlinks: 0, unresolved: 0 }, unresolved: [], partial: false }),
+  findNote = async () => ({ results: [] }),
   state = 'ready',
   progress,
   stats = { notes: 0, sections: 0 },
   started = true,
   linkText = (path, headings) => [path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''), ...(headings ?? [])].join('#'),
 } = {}) {
-  const calls = { search: [], related: [], readSection: [], settle: [], scopes: [], links: [] };
+  const calls = { search: [], related: [], readSection: [], settle: [], scopes: [], links: [], findNote: [] };
   const record = (name, work) => (...args) => {
     calls[name].push(args);
     return work(...args);
@@ -46,6 +47,7 @@ function apiSetup({
     settle: { settle: record('settle', settle) },
     scopes: { list: record('scopes', scopes) },
     links: { links: record('links', links) },
+    findNote: { findNote: record('findNote', findNote) },
     vaultIndex: {
       status: () => ({ state: core.state, ...(core.progress ? { progress: core.progress } : {}), counts: { notes: 0, sections: 0 } }),
       subscribe: (listener) => add(statusListeners, listener),

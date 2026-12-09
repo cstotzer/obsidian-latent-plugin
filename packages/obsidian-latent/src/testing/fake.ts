@@ -4,6 +4,7 @@
 import { createLatentError, type LatentError, type LatentErrorCode, type NotReadyReason } from '../errors';
 import type {
   Filter,
+  FindNoteResponse,
   Hit,
   IndexChange,
   IndexStatus,
@@ -12,14 +13,18 @@ import type {
   LinkHit,
   LinksResponse,
   Locator,
+  NoteMatch,
+  OutlineEntry,
   SearchResponse,
   SearchScope,
   SectionText,
   SettleResult,
   Unsubscribe,
 } from '../v1';
+import { prepareName } from './names';
 import { filled, parseNote, tokenize, type HeadingStep, type Lines, type ParsedNote, type Section } from './markdown';
 import {
+  checkFindNote,
   checkLinks,
   checkReadSection,
   checkRelated,
@@ -29,6 +34,7 @@ import {
   isUsableFilter,
   MAX_SCOPE_NAME_LENGTH,
   throwIfAborted,
+  type FindNoteRequest,
   type LinksRequest,
   type RankedRequest,
   type ReadRequest,
@@ -100,7 +106,7 @@ export interface FakeControl {
   setScopes(scopes: readonly FakeScope[]): void;
   /** Replaces the links: the next `links` call sees the new ones. */
   setLinks(links: FakeLinks): void;
-  /** Makes the next `search`, `related`, `readSection`, `settle`, `scopes` or `links` reject with this code, once. */
+  /** Makes the next `search`, `related`, `readSection`, `settle`, `scopes`, `links` or `findNote` reject with this code, once. */
   failNext(code: LatentErrorCode, reason?: NotReadyReason): void;
   /** As when Latent is disabled: every later call rejects `not-ready`, reason `unloaded`. */
   unload(): void;
@@ -116,7 +122,7 @@ export interface FakeLatent {
   readonly control: FakeControl;
 }
 
-const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links'];
+const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline'];
 const SNIPPET_LENGTH = 160;
 /** A note with this many neighbours or more is a hub. */
 const HUB_DEGREE = 30;
@@ -325,7 +331,7 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     return { results, partial: partial(), mode: 'semantic' };
   }
 
-  function readSection({ path, headings, lines: given, maxChars }: ReadRequest): SectionText {
+  function readSection({ path, headings, lines: given, maxChars, outline }: ReadRequest): SectionText {
     const { parsed } = noteAt(path);
     const { lines, bodyStart } = parsed;
     let extent: Lines;
@@ -351,7 +357,20 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
       // A hit holds the section's own lines, a read the lines of everything under the heading.
       stale: given !== null && !sameLines(given, extent) && !sameLines(given, own),
       ...(truncated ? { truncated: true as const } : {}),
+      ...(outline ? { outline: outlineOf(path, parsed) } : {}),
     };
+  }
+
+  /** One entry per heading, in document order; each locator is the one a read of that section returns. */
+  function outlineOf(path: string, parsed: ParsedNote): OutlineEntry[] {
+    return parsed.headings.map(
+      (heading): OutlineEntry => ({
+        level: heading.level,
+        heading: heading.path[heading.path.length - 1].text,
+        line: heading.line,
+        locator: locatorOf(path, heading.path, heading.extent),
+      }),
+    );
   }
 
   /** The notes a note links to (`out`) or that link to it (`in`) with their counts: held, not excluded, never the note itself. */
@@ -421,6 +440,29 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     };
   }
 
+  /** Notes by the best of their title, aliases and path (without `.md`); never an excluded one. */
+  function findNote({ query, limit }: FindNoteRequest): FindNoteResponse {
+    const score = prepareName(query);
+    const kinds = { title: 0, alias: 1, path: 2 };
+    const found: { match: NoteMatch; score: number }[] = [];
+    for (const [path, { parsed }] of inScope()) {
+      const title = titleOf(path);
+      const best: { current: { match: NoteMatch; score: number } | null } = { current: null };
+      const consider = (name: string, matchedOn: 'title' | 'alias' | 'path'): void => {
+        const value = score(name);
+        // A strict comparison keeps the first of equal scores: title, then aliases in order, then path.
+        if (value === null || (best.current !== null && value <= best.current.score)) return;
+        best.current = { score: value, match: { path, title, link: linkOf(path, null), matchedOn, ...(matchedOn === 'alias' ? { alias: name } : {}) } };
+      };
+      consider(title, 'title');
+      for (const alias of parsed.aliases) consider(alias, 'alias');
+      consider(path.replace(/\.md$/i, ''), 'path');
+      if (best.current !== null) found.push(best.current);
+    }
+    found.sort((a, b) => b.score - a.score || kinds[a.match.matchedOn as 'title'] - kinds[b.match.matchedOn as 'title'] || (a.match.path < b.match.path ? -1 : a.match.path > b.match.path ? 1 : 0));
+    return { results: found.slice(0, limit).map(({ match }) => match) };
+  }
+
   /** The named paths that are held and not excluded: each once, in the caller's order. */
   function settle({ paths }: SettleRequest): SettleResult {
     const pending = [...new Set(paths)].filter((path) => held.has(path) && !isExcluded(path));
@@ -451,6 +493,7 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     readSection: (locator, readOptions) => answer(() => checkReadSection(locator, readOptions), readSection),
     settle: (paths, settleOptions) => answer(() => checkSettle(paths, settleOptions), settle),
     links: (path, linksOptions) => answer(() => checkLinks(path, linksOptions, isReturnable, scopeFilter), linksOf),
+    findNote: (query, findOptions) => answer(() => checkFindNote(query, findOptions), findNote),
     scopes: () =>
       answer(
         () => ({ signal: undefined }),

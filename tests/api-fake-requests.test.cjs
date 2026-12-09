@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { checkSearch, checkRelated, checkReadSection, checkSettle, checkLinks, throwIfAborted, compileFilter, isUsableFilter } = loadSource(
+const { checkSearch, checkRelated, checkReadSection, checkSettle, checkLinks, checkFindNote, throwIfAborted, compileFilter, isUsableFilter } = loadSource(
   '../packages/obsidian-latent/src/testing/requests.ts',
 );
 const { isLatentError } = loadSource('../packages/obsidian-latent/src/errors.ts');
@@ -226,4 +226,28 @@ test('links: where and scope are checked as for a search, and ANDed', () => {
 test('links: the signal is passed on and further keys are ignored', () => {
   const { signal } = new AbortController();
   assert.equal(links('a.md', { signal, level: 'section', mode: 'keyword' }).signal, signal);
+});
+
+test('findNote: defaults, a trimmed query, a limit of 1 to 50, the signal passed on, further keys ignored', () => {
+  assert.deepEqual(checkFindNote('  q3  '), { query: 'q3', limit: 10, signal: undefined });
+  assert.equal(checkFindNote('x', { limit: 1 }).limit, 1);
+  assert.equal(checkFindNote('x', { limit: 50 }).limit, 50);
+  assert.equal(checkFindNote('x', { where: { tag: 'x' }, scope: 'wiki' }).limit, 10);
+  const signal = new AbortController().signal;
+  assert.equal(checkFindNote('x', { signal }).signal, signal);
+});
+
+test('findNote: the query and the options are refused as Latent refuses them, and the message repeats nothing', () => {
+  for (const query of ['', '   ', undefined, null, 7, {}, 'x'.repeat(1001)]) refused(() => checkFindNote(query));
+  for (const limit of [0, 51, 1.5, '10', NaN, null, -1]) refused(() => checkFindNote('x', { limit }));
+  for (const options of ['five', 3, [], null, true]) refused(() => checkFindNote('x', options));
+  refused(() => checkFindNote(MARK.repeat(200)));
+  assert.equal(checkFindNote('x'.repeat(1000)).query.length, 1000);
+});
+
+test('readSection: outline is true, false or absent', () => {
+  assert.equal(checkReadSection({ path: 'a.md' }).outline, false);
+  assert.equal(checkReadSection({ path: 'a.md' }, { outline: true }).outline, true);
+  assert.equal(checkReadSection({ path: 'a.md' }, { outline: false }).outline, false);
+  for (const outline of ['yes', 1, 0, null, {}, []]) refused(() => checkReadSection({ path: 'a.md' }, { outline }));
 });

@@ -14,22 +14,29 @@ const { RelatedService } = loadSource('core/retrieval/related.ts');
 const { SectionReader } = loadSource('core/retrieval/read-section.ts');
 const { SettleService } = loadSource('core/retrieval/settle.ts');
 const { LinksService } = loadSource('core/retrieval/links.ts');
+const { FindNoteService } = loadSource('core/retrieval/find-note.ts');
+const { ObsidianNoteNames } = loadSource('adapters/obsidian/note-names.ts', { obsidian: obsidianStub });
+const { ObsidianFuzzyMatch } = loadSource('adapters/obsidian/fuzzy-match.ts', { obsidian: obsidianStub });
 const { ObsidianLinkGraph } = loadSource('adapters/obsidian/link-graph.ts', { obsidian: obsidianStub });
 const { createLatentV1 } = loadSource('api/latent-v1.ts');
 const { ObsidianLinkText } = loadSource('adapters/obsidian/link-text.ts', { obsidian: obsidianStub });
 
 const nameOf = (path) => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '');
 
-/** The parts of Obsidian the link adapter asks, from the notes as they are now. */
+/** The parts of Obsidian the link and note-names adapters ask, from the notes as they are now. */
 function fakeApp(files) {
   return {
-    vault: { getAbstractFileByPath: (path) => (path in files ? new obsidianStub.TFile(path) : null) },
+    vault: {
+      getAbstractFileByPath: (path) => (path in files ? new obsidianStub.TFile(path) : null),
+      getMarkdownFiles: () => Object.keys(files).filter((path) => path.endsWith('.md')).map((path) => ({ path, basename: nameOf(path), extension: 'md' })),
+    },
     metadataCache: {
       fileToLinktext(file) {
         const same = Object.keys(files).filter((path) => nameOf(path) === nameOf(file.path));
         return same.length === 1 || !file.path.includes('/') ? nameOf(file.path) : file.path.replace(/\.md$/, '');
       },
       getFileCache: (file) => ({
+        frontmatter: noteContent(file.path, files[file.path]).frontmatter,
         headings: noteContent(file.path, files[file.path]).headings.map(({ text }) => ({ heading: text })),
       }),
     },
@@ -58,6 +65,7 @@ function builtInBackend({ semantic, logs }) {
     const sectionLog = recordingLog();
     const apiLog = recordingLog();
     const linksLog = recordingLog();
+    const findLog = recordingLog();
     const related = new RelatedService({ ...run.deps, log: relatedLog.log });
     related.start();
     const sections = new SectionReader({
@@ -75,6 +83,16 @@ function builtInBackend({ semantic, logs }) {
       log: linksLog.log,
     });
     links.start();
+    // Names from the real adapters over the notes as they are now; the matcher is the stub's `prepareFuzzySearch`.
+    const app = fakeApp(files);
+    const findNote = new FindNoteService({
+      scope: run.scope,
+      names: new ObsidianNoteNames(app),
+      matcher: new ObsidianFuzzyMatch(),
+      now: run.deps.now,
+      log: findLog.log,
+    });
+    findNote.start();
     // Narrow on purpose (index-settle design Q5): `setNote` indexes at once, so there is nothing to hurry, and no
     // fake timers or IndexSync can hang the suite. The real waiting is proven in tests/retrieval-settle.test.cjs.
     const settle = new SettleService({
@@ -89,17 +107,18 @@ function builtInBackend({ semantic, logs }) {
       related,
       sections,
       links,
+      findNote,
       vaultIndex: run.index,
       keywords: run.keywords,
       scope: run.scope,
       scopes: run.searchScopes,
-      linkText: new ObsidianLinkText(fakeApp(files)),
+      linkText: new ObsidianLinkText(app),
       timers: fakeTimers(),
       now: run.deps.now,
       log: apiLog.log,
     });
     logs.api.push(apiLog.entries);
-    logs.retrieval.push(run.searchLog, run.keywordEntries, relatedLog.entries, sectionLog.entries, linksLog.entries, run.scopeLogEntries);
+    logs.retrieval.push(run.searchLog, run.keywordEntries, relatedLog.entries, sectionLog.entries, linksLog.entries, findLog.entries, run.scopeLogEntries);
     logs.other.push(run.entries, run.scopeEntries, run.device.log.entries);
 
     let changes = 0;

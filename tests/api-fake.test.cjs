@@ -33,8 +33,8 @@ test('a caller finds the fake with getAPI and whenReady, and searches it', async
   assert.equal(getAPI(app, 1), v1);
   assert.equal(await whenReady(app, 1), v1);
   assert.equal(v1.apiVersion, '1.0.0');
-  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links'].every((feature) => v1.supports(feature)));
-  assert.ok(!v1.supports('outline'));
+  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline'].every((feature) => v1.supports(feature)));
+  assert.ok(!v1.supports('heading-search'));
 
   const response = await v1.search('lakehouse advantages');
   assertPlain(response);
@@ -535,4 +535,102 @@ test('links: control.setLinks replaces the links and does not keep the given map
   control.setLinks(next);
   next[A].out[B] = 7;
   assert.deepEqual(hitsOf((await v1.links(A)).outgoing), [[C, 2]]);
+});
+
+// --- find note and the outline (public-api spec, "The fake finds notes", "The fake lists outlines") -----
+
+const named = () => ({
+  'Projects/Plan.md': '---\naliases: [Q3 roadmap, Plan B]\n---\n# Plan\n\nThe plan.',
+  'Notes/Lakehouse.md': '# Lakehouse\n\nA platform.',
+  'Notes/Lakes.md': 'Lakes.',
+  'Notes/Pipeline.md': '# Week 1\n\n## Notes\n\nfirst\n\n# Week 2\n\n## Notes\n\nsecond\n\n## Notes\n\nthird',
+  'Private/Secret.md': '---\naliases: [Passwords]\n---\n# Secret\n\nHidden.',
+});
+const namer = (over) => createFakeLatent({ notes: named(), excluded: ['Private/'], ...over });
+
+test('findNote: a title, an alias and a folder find their notes, each once, with matchedOn', async () => {
+  const { v1 } = namer();
+  const byTitle = await v1.findNote('Lakehouse');
+  assertPlain(byTitle);
+  assert.deepEqual(byTitle.results[0], { path: 'Notes/Lakehouse.md', title: 'Lakehouse', link: 'Notes/Lakehouse', matchedOn: 'title' });
+  const byAlias = await v1.findNote('q3 roadmap');
+  assert.deepEqual(byAlias.results, [{ path: 'Projects/Plan.md', title: 'Plan', link: 'Projects/Plan', matchedOn: 'alias', alias: 'Q3 roadmap' }]);
+  const byFolder = await v1.findNote('Projects');
+  assert.deepEqual(byFolder.results.map((hit) => [hit.path, hit.matchedOn, 'alias' in hit]), [['Projects/Plan.md', 'path', false]]);
+  for (const query of ['la', 'plan', 'notes']) {
+    const paths = (await v1.findNote(query)).results.map((hit) => hit.path);
+    assert.equal(new Set(paths).size, paths.length, query);
+  }
+});
+
+test('findNote: the best score first, a title before an alias before a path on a tie, then by path; a typo still finds', async () => {
+  const { v1 } = namer();
+  // 'lake' is a prefix of both titles; the shorter... equal bands: path order.
+  assert.deepEqual((await v1.findNote('lake')).results.map((hit) => hit.path), ['Notes/Lakehouse.md', 'Notes/Lakes.md']);
+  assert.equal((await v1.findNote('Lakes')).results[0].path, 'Notes/Lakes.md');
+  assert.equal((await v1.findNote('lkhs')).results[0].path, 'Notes/Lakehouse.md');
+  assert.deepEqual((await v1.findNote('nothing-like-it')).results, []);
+});
+
+test('findNote: the first of equal aliases, a title over an alias of the same name', async () => {
+  const { v1 } = createFakeLatent({ notes: { 'a/Roadmap.md': '---\naliases: [Roadmap, Other]\n---\nx' } });
+  assert.deepEqual((await v1.findNote('roadmap')).results.map((hit) => [hit.matchedOn, 'alias' in hit]), [['title', false]]);
+  const twice = createFakeLatent({ notes: { 'a/X.md': '---\naliases: [Same, Same]\n---\nx' } }).v1;
+  assert.equal((await twice.findNote('same')).results[0].alias, 'Same');
+});
+
+test('findNote: aliases as a comma text; non-strings and blanks are dropped', async () => {
+  const { v1 } = createFakeLatent({ notes: { 'a.md': '---\naliases: One, Two ,  \n---\nx', 'b.md': '---\naliases: [Three, 4]\n---\nx' } });
+  assert.equal((await v1.findNote('two')).results[0].alias, 'Two');
+  assert.equal((await v1.findNote('three')).results[0].alias, 'Three');
+  assert.deepEqual((await v1.findNote('4')).results, []);
+});
+
+test('findNote: the limit cuts, never an excluded note whatever its name', async () => {
+  const { v1 } = namer();
+  assert.equal((await v1.findNote('la', { limit: 1 })).results.length, 1);
+  for (const query of ['Secret', 'Passwords', 'Private']) {
+    assert.deepEqual((await v1.findNote(query)).results, [], query);
+  }
+});
+
+test('findNote: invalid arguments, a pre-aborted signal, failNext and unload apply', async () => {
+  const { v1, control } = namer();
+  for (const query of ['', '  ', undefined, 7, 'x'.repeat(1001)]) await rejects(v1.findNote(query), 'invalid-argument');
+  for (const limit of [0, 51, 1.5]) await rejects(v1.findNote('la', { limit }), 'invalid-argument');
+  const stopped = new AbortController();
+  stopped.abort();
+  await rejects(v1.findNote('la', { signal: stopped.signal }), 'aborted');
+  control.failNext('internal');
+  await rejects(v1.findNote('la'), 'internal');
+  assert.equal((await v1.findNote('la')).results.length > 0, true);
+  control.unload();
+  await rejects(v1.findNote('la'), 'not-ready', 'unloaded');
+});
+
+test('readSection with the outline: every heading of the whole note, each locator reads back', async () => {
+  const { v1 } = namer();
+  const section = await v1.readSection({ path: 'Notes/Pipeline.md', headings: ['Week 1'] }, { outline: true });
+  assertPlain(section);
+  assert.deepEqual(section.outline.map((entry) => [entry.level, entry.heading, entry.line]), [[1, 'Week 1', 0], [2, 'Notes', 2], [1, 'Week 2', 6], [2, 'Notes', 8], [2, 'Notes', 12]]);
+  assert.deepEqual(section.outline[4].locator, { path: 'Notes/Pipeline.md', headings: ['Week 2', 'Notes'], headingOrdinals: [1, 2], lines: [12, 14] });
+  assert.ok(!('headingOrdinals' in section.outline[1].locator));
+  for (const entry of section.outline) {
+    const back = await v1.readSection(entry.locator);
+    assert.equal(back.stale, false);
+    assert.deepEqual(back.locator, entry.locator);
+    assert.ok(back.text.startsWith('#'));
+  }
+});
+
+test('the outline: absent without the option, empty for a note without headings, whole under a small maxChars', async () => {
+  const { v1 } = namer();
+  assert.ok(!('outline' in (await v1.readSection({ path: 'Notes/Pipeline.md' }))));
+  assert.ok(!('outline' in (await v1.readSection({ path: 'Notes/Pipeline.md' }, { outline: false }))));
+  assert.deepEqual((await v1.readSection({ path: 'Notes/Lakes.md' }, { outline: true })).outline, []);
+  const cut = await v1.readSection({ path: 'Notes/Pipeline.md' }, { outline: true, maxChars: 10 });
+  assert.equal(cut.truncated, true);
+  assert.equal(cut.outline.length, 5);
+  await rejects(v1.readSection({ path: 'Private/Secret.md' }, { outline: true }), 'excluded');
+  await rejects(v1.readSection({ path: 'Notes/Pipeline.md' }, { outline: 'yes' }), 'invalid-argument');
 });

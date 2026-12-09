@@ -63,6 +63,7 @@ export interface ReadRequest {
   readonly headings: readonly HeadingStep[] | null;
   readonly lines: Lines | null;
   readonly maxChars: number;
+  readonly outline: boolean;
   readonly signal: AbortSignal | undefined;
 }
 
@@ -237,9 +238,30 @@ export function checkRelated(target: unknown, options: unknown, isReturnable: Re
 
 export function checkReadSection(locator: unknown, options?: unknown): ReadRequest {
   const checked = checkLocator(locator);
-  const { maxChars = DEFAULT_MAX_CHARS, signal } = optionsOf(options);
+  const { maxChars = DEFAULT_MAX_CHARS, outline = false, signal } = optionsOf(options);
   if (!isCount(maxChars, 1) || maxChars > MAX_MAX_CHARS) refuse();
-  return { ...checked, maxChars, signal: signal as AbortSignal | undefined };
+  if (typeof outline !== 'boolean') refuse();
+  return { ...checked, maxChars, outline, signal: signal as AbortSignal | undefined };
+}
+
+const DEFAULT_FIND_LIMIT = 10;
+const MAX_FIND_LIMIT = 50;
+
+export interface FindNoteRequest {
+  /** Trimmed. */
+  readonly query: string;
+  readonly limit: number;
+  readonly signal: AbortSignal | undefined;
+}
+
+/** `findNote`: a query of 1 to 1,000 characters and a limit of 1 to 50 (10 by default), as Latent checks them. */
+export function checkFindNote(query: unknown, options?: unknown): FindNoteRequest {
+  if (!isText(query)) refuse();
+  const trimmed = query.trim();
+  if (trimmed === '' || trimmed.length > MAX_QUERY_LENGTH) refuse();
+  const { limit = DEFAULT_FIND_LIMIT, signal } = optionsOf(options);
+  if (!isCount(limit, 1) || limit > MAX_FIND_LIMIT) refuse();
+  return { query: trimmed, limit, signal: signal as AbortSignal | undefined };
 }
 
 /** The most characters of a search scope's name. */

@@ -47,6 +47,13 @@ async function failsOnly(wrap, group, message) {
   assert.match(failures[group], message);
 }
 
+/** As `failsOnly`, for a break that a second group sharing the call (here the outline's reads) catches too. */
+async function failsIn(wrap, groups, group, message) {
+  const { failures } = await collect(backend(wrap));
+  assert.deepEqual(Object.keys(failures).sort(), [...groups].sort(), JSON.stringify(failures, null, 2));
+  assert.match(failures[group], message);
+}
+
 test('a hit from an excluded note fails privacy', () =>
   failsOnly(
     (v1) => ({
@@ -68,8 +75,9 @@ test('an extra key on a hit fails search shape', () =>
     /^search shape \/ hit[^:]*: .*chunkId/,
   ));
 
+// The outline group reads an excluded note too, so it fails with privacy.
 test('not-found for an excluded note fails privacy', () =>
-  failsOnly(
+  failsIn(
     (v1) => ({
       async readSection(locator, options) {
         try {
@@ -79,6 +87,7 @@ test('not-found for an excluded note fails privacy', () =>
         }
       },
     }),
+    ['privacy', 'outline'],
     'privacy',
     /^privacy \/ readSection[^:]*: .*not-found/,
   ));
@@ -159,9 +168,11 @@ test('another major version fails surface', () => failsOnly(() => ({ apiVersion:
 test('an extra status field fails status', () =>
   failsOnly((v1) => ({ status: () => ({ ...v1.status(), vectors: 3 }) }), 'status', /^status \/ keys: .*vectors/));
 
+// The outline group reads sections back too, so it fails with the round trip.
 test('a section read that says it is stale fails the round trip', () =>
-  failsOnly(
+  failsIn(
     (v1) => ({ readSection: async (locator, options) => ({ ...(await v1.readSection(locator, options)), stale: true }) }),
+    ['round trip', 'outline'],
     'round trip',
     /^round trip \/ stale[^:]*: .*true/,
   ));
@@ -371,4 +382,84 @@ test('a backend without links that does not list it fails and says what to list'
   const { failures } = await collect(backend(noLinks));
   assert.match(failures['link-graph'], /^link-graph \/ needs: .*links.*; list 'links' in unsupported$/);
   assert.match(failures.surface, /^surface \/ needs: .*links.*; list 'links' in unsupported$/);
+});
+
+// --- find note and the outline (find-note-and-outline design Q7) ------------------------------------------
+
+test('a find-note that returns the excluded note for its alias fails find-note and names the path', () =>
+  failsOnly(
+    (v1) => ({
+      async findNote(query, options) {
+        const response = await v1.findNote(query, options);
+        if (query !== 'Passwords') return response;
+        const leak = { path: SECRET, title: 'Secret', link: 'Private/Secret', matchedOn: 'alias', alias: 'Passwords' };
+        return { ...response, results: [...response.results, leak] };
+      },
+    }),
+    'find-note',
+    /^find-note \/ an excluded note in find 'Passwords': .*Private\/Secret\.md/,
+  ));
+
+test('a find-note hit with a score fails find-note', () =>
+  failsOnly(
+    (v1) => ({ findNote: async (query, options) => ({ results: (await v1.findNote(query, options)).results.map((hit) => ({ ...hit, score: 0.5 })) }) }),
+    'find-note',
+    /^find-note \/ hit of find 'Lakehouse': keys the contract does not name: \["score"\]/,
+  ));
+
+test('an alias hidden because it is not returnable fails find-note', () =>
+  failsOnly(
+    (v1) => ({
+      findNote: async (query, options) => ({
+        results: (await v1.findNote(query, options)).results.map(({ alias, ...rest }) => (rest.matchedOn === 'alias' ? { ...rest, matchedOn: 'path' } : rest)),
+      }),
+    }),
+    'find-note',
+    /^find-note \/ the plan found by its alias/,
+  ));
+
+test('an outline that drops a heading fails outline', () =>
+  failsOnly(
+    (v1) => ({
+      async readSection(locator, options) {
+        const section = await v1.readSection(locator, options);
+        return section.outline ? { ...section, outline: section.outline.slice(1) } : section;
+      },
+    }),
+    'outline',
+    /^outline \/ headings of the pipeline note/,
+  ));
+
+test('an outline locator that does not read back fails outline', () =>
+  failsOnly(
+    (v1) => ({
+      async readSection(locator, options) {
+        const section = await v1.readSection(locator, options);
+        if (!section.outline) return section;
+        return { ...section, outline: section.outline.map((entry) => ({ ...entry, locator: { path: entry.locator.path, headings: ['Quokka'] } })) };
+      },
+    }),
+    'outline',
+    /^outline \//,
+  ));
+
+const noFindNote = (v1) => ({
+  supports: (feature) => feature !== 'find-note' && feature !== 'outline' && v1.supports(feature),
+  findNote: async () => {
+    throw createLatentError('internal');
+  },
+});
+
+test('a backend without find-note and outline that lists both is skipped with the reasons', async () => {
+  const { names, failures } = await collect(backend(noFindNote), { unsupported: ['find-note', 'outline'] });
+  assert.deepEqual(failures, {});
+  assert.ok(names.some((name) => /^skipped: x: find-note \(.*find-note.*\)$/.test(name)));
+  assert.ok(names.some((name) => /^skipped: x: outline \(.*(outline|read-section).*\)$/.test(name)));
+});
+
+test('a backend without find-note and outline that does not list them fails and says what to list', async () => {
+  const { failures } = await collect(backend(noFindNote));
+  assert.match(failures['find-note'], /^find-note \/ needs: .*find-note.*; list 'find-note' in unsupported$/);
+  assert.match(failures.outline, /^outline \/ needs: .*outline.*; list 'outline' in unsupported$/);
+  assert.match(failures.surface, /^surface \/ needs: .*; list '(find-note|outline)' in unsupported$/);
 });
