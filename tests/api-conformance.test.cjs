@@ -40,13 +40,13 @@ for (const semantic of [true, false]) {
 }
 
 /** What the suite sends and what its vault holds; none of it may be logged. */
-const QUERIES = ['lakehouse', 'pipeline', 'Datenqualität', 'Prüfungen', 'quokka', 'qqqqqqqq', 'platform pipeline'];
+const QUERIES = ['lakehouse', 'pipeline', 'Datenqualität', 'Prüfungen', 'quokka', 'qqqqqqqq', 'platform pipeline', 'Q3 roadmap'];
 const HEADINGS = ['Advantages', 'Operations', 'Week 1', 'Week 2', 'Budget'];
 const TEXT = ['warehouse', 'compaction', 'cheap storage', 'Gute Datenqualität', 'finden Fehler', 'the morning', 'the evening', 'team-a', 'team-b', 'Missing page', 'Other gap'];
 const PATHS = ['Notes/', 'Latent DE/', 'Projects/', 'Private/', 'Plain'];
 // The names of the fixture's search scopes and a filter value of one: a scope's name or filter is never logged.
 const SCOPES = ['Projects', 'Private notes', '"status"'];
-const EXCLUDED = ['Private/', 'Secret', 'zebrafinch'];
+const EXCLUDED = ['Private/', 'Secret', 'zebrafinch', 'Passwords'];
 
 const held = (groups, words) =>
   groups.flat().flatMap((entry) => {

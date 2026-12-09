@@ -234,6 +234,8 @@ export function validateLinks(path: unknown, options: unknown, rules: RequestRul
 
 export interface ReadSectionOptions {
   readonly maxChars?: number;
+  /** Also answer the headings of the whole note (find-note-and-outline design Q5). */
+  readonly outline?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -243,6 +245,7 @@ export interface ReadSectionRequest {
   readonly headings: readonly HeadingStep[] | null;
   readonly lines: readonly [number, number] | null;
   readonly maxChars: number;
+  readonly outline: boolean;
   readonly signal: AbortSignal | undefined;
 }
 
@@ -304,9 +307,37 @@ export function validateRelated(target: unknown, options: unknown, rules: Reques
 export function validateReadSection(locator: unknown, options?: unknown): ReadSectionRequest {
   const checked = checkLocator(locator);
   if (options !== undefined && !isObject(options)) refuse();
-  const { maxChars = DEFAULT_MAX_CHARS, signal } = (options ?? {}) as ReadSectionOptions;
+  const { maxChars = DEFAULT_MAX_CHARS, outline = false, signal } = (options ?? {}) as ReadSectionOptions;
   if (!isCount(maxChars, 1) || maxChars > MAX_MAX_CHARS) refuse();
-  return { ...checked, maxChars, signal };
+  if (typeof outline !== 'boolean') refuse();
+  return { ...checked, maxChars, outline, signal };
+}
+
+export interface FindNoteOptions {
+  /** 1 to 50, default 10. */
+  readonly limit?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface FindNoteRequest {
+  /** Trimmed. */
+  readonly query: string;
+  readonly limit: number;
+  readonly signal: AbortSignal | undefined;
+}
+
+export const DEFAULT_FIND_LIMIT = 10;
+export const MAX_FIND_LIMIT = 50;
+
+/** Find-note design Q3, Q6: a query of 1 to 1,000 characters and a limit of 1 to 50; the messages hold no input. */
+export function validateFindNote(query: unknown, options?: unknown): FindNoteRequest {
+  if (!isText(query) || query.trim() === '') refuse('The query is empty.');
+  const trimmed = query.trim();
+  if (trimmed.length > MAX_QUERY_LENGTH) refuse(QUERY_TOO_LONG_MESSAGE);
+  if (options !== undefined && !isObject(options)) refuse();
+  const { limit = DEFAULT_FIND_LIMIT, signal } = (options ?? {}) as FindNoteOptions;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FIND_LIMIT) refuse();
+  return { query: trimmed, limit, signal };
 }
 
 export interface SettleOptions {

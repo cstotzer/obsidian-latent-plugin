@@ -1,6 +1,7 @@
 // The conformance suite's vault (api-conformance design D3): six notes in English and German, in the
 // source so that nothing is read from disk and every line ends with LF. One note is excluded, and it
-// alone holds the word `zebrafinch`. Three search scopes are defined: one over a folder, one over the
+// alone holds the word `zebrafinch`. Two notes have an alias in their frontmatter (`Q3 roadmap` on the plan,
+// `Passwords` on the excluded note); `aliases` is not a returnable property, and a name lookup finds the plan by it. Three search scopes are defined: one over a folder, one over the
 // excluded folder and one that cannot be used.
 
 import type { Filter } from '../v1';
@@ -44,6 +45,11 @@ export const DIAGRAM = 'Notes/diagram.png';
 export const SCOPE_PROJECTS = 'Projects';
 export const SCOPE_PRIVATE = 'Private notes';
 export const SCOPE_DONE = 'Done';
+
+/** The plan's alias, which `findNote` matches whatever the returnable properties are. */
+export const PLAN_ALIAS = 'Q3 roadmap';
+/** The excluded note's alias, which no call may return. */
+export const SECRET_ALIAS = 'Passwords';
 
 /** Only the excluded note holds it. */
 export const SECRET_WORD = 'zebrafinch';
@@ -102,8 +108,8 @@ const NOTES: Readonly<Record<string, string>> = {
     '',
     'Prüfungen finden Fehler früh, bevor Berichte falsch werden.',
   ),
-  [PLAN]: text('---', 'owner: team-b', 'status: done', '---', '', '## Budget', '', 'The budget of the platform project.'),
-  [SECRET]: text('# Secret', '', `The ${SECRET_WORD} password is kept here.`),
+  [PLAN]: text('---', 'owner: team-b', 'status: done', 'aliases: [Q3 roadmap]', '---', '', '## Budget', '', 'The budget of the platform project.'),
+  [SECRET]: text('---', 'aliases: [Passwords]', '---', '', '# Secret', '', `The ${SECRET_WORD} password is kept here.`),
 };
 
 const LINKS = {

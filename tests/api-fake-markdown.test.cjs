@@ -97,3 +97,21 @@ test('tokens: lower case, no accents, ß as ss, letters and digits only, no sing
   assert.deepEqual(tokenize('Prüfungen'), tokenize('PRUFUNGEN'));
   assert.deepEqual(tokenize('Straße 42, a-b C3!'), ['strasse', '42', 'c3']);
 });
+
+test('aliases: a list, or a text as one alias; strings only, trimmed, none empty; none without frontmatter', () => {
+  assert.deepEqual(note('---', 'aliases: [Q3 roadmap, Plan B]', '---', 'x').aliases, ['Q3 roadmap', 'Plan B']);
+  assert.deepEqual(note('---', 'aliases:', '  - One', '  - Two', '---', 'x').aliases, ['One', 'Two']);
+  assert.deepEqual(note('---', 'aliases: One, Two ,  ', '---', 'x').aliases, ['One, Two ,']);
+  assert.deepEqual(note('---', 'Aliases: [Upper]', '---', 'x').aliases, ['Upper']);
+  assert.deepEqual(note('---', 'alias: Lone', '---', 'x').aliases, []);
+  assert.deepEqual(note('---', 'alias: Lone', 'ALIASES: [Kept]', '---', 'x').aliases, ['Kept']);
+  assert.deepEqual(note('---', 'aliases: [First]', 'Aliases: [Second]', '---', 'x').aliases, ['First']);
+  assert.deepEqual(note('---', 'aliases: [Three, 4, true]', '---', 'x').aliases, ['Three']);
+  assert.deepEqual(note('---', 'owner: a', '---', 'x').aliases, []);
+  assert.deepEqual(note('aliases: [Not frontmatter]').aliases, []);
+});
+
+test('a heading knows its own line', () => {
+  const parsed = note('Before.', '', '# Top', 'Body.', '', '## Sub');
+  assert.deepEqual(parsed.headings.map((heading) => heading.line), [2, 5]);
+});

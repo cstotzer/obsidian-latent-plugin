@@ -14,9 +14,11 @@ import { IdbIndexDatabases } from './adapters/index-db/idb-index-database';
 import { copyLog } from './adapters/obsidian/copy-log';
 import { ObsidianDeviceIndexing } from './adapters/obsidian/device-indexing';
 import { ObsidianExcludedFiles } from './adapters/obsidian/excluded-files';
+import { ObsidianFuzzyMatch } from './adapters/obsidian/fuzzy-match';
 import { ObsidianIndexId } from './adapters/obsidian/index-id';
 import { ObsidianLinkGraph } from './adapters/obsidian/link-graph';
 import { ObsidianLinkText } from './adapters/obsidian/link-text';
+import { ObsidianNoteNames } from './adapters/obsidian/note-names';
 import { ObsidianNoteReader } from './adapters/obsidian/note-reader';
 import { ObsidianVaultEvents } from './adapters/obsidian/vault-events';
 import { ObsidianVaultNotes } from './adapters/obsidian/vault-notes';
@@ -38,6 +40,7 @@ import { KeywordIndex } from './core/retrieval/keyword-index';
 import { QueryEmbedder } from './core/retrieval/query-embedder';
 import { searchScopesSection, type SearchScopeSettings } from './core/retrieval/settings';
 import { SectionReader } from './core/retrieval/read-section';
+import { FindNoteService } from './core/retrieval/find-note';
 import { LinksService } from './core/retrieval/links';
 import { RelatedService } from './core/retrieval/related';
 import { SearchService } from './core/retrieval/search';
@@ -138,6 +141,8 @@ export default class LatentPlugin extends Plugin {
   private sectionReader: SectionReader | null = null;
   /** A note's links (retrieval), from Obsidian's link graph; a field for the manual checks, too. */
   private linksService: LinksService | null = null;
+  /** Find a note by a half-remembered name (retrieval), from Obsidian's file list and metadata cache; a field for the manual checks, too. */
+  private findNoteService: FindNoteService | null = null;
   /** The API other plugins use (public-api); there while the plugin is loaded. */
   api?: ApiHost['api'];
   private unregisterApi: (() => void) | null = null;
@@ -293,6 +298,7 @@ export default class LatentPlugin extends Plugin {
       this.relatedService?.start();
       this.sectionReader?.start();
       this.linksService?.start();
+      this.findNoteService?.start();
       void indexSync.start();
     });
 
@@ -413,6 +419,13 @@ export default class LatentPlugin extends Plugin {
     this.relatedService = new RelatedService(shared);
     this.sectionReader = new SectionReader(shared);
     this.linksService = new LinksService({ ...shared, graph: new ObsidianLinkGraph(this.app) });
+    this.findNoteService = new FindNoteService({
+      scope: shared.scope,
+      names: new ObsidianNoteNames(this.app),
+      matcher: new ObsidianFuzzyMatch(),
+      now: shared.now,
+      log: shared.log,
+    });
     // A model that failed to load is tried again once it was downloaded, imported or removed.
     let ready = downloads.state().kind === 'ready';
     // The download service drops its listeners when it is disposed on unload.
@@ -430,8 +443,8 @@ export default class LatentPlugin extends Plugin {
     index: Pick<Parameters<typeof createLatentV1>[0], 'keywords' | 'scope' | 'scopes'> & { vaultIndex: VaultIndex },
     indexSync: IndexSync,
   ): void {
-    const { searchService, relatedService, sectionReader, linksService } = this;
-    if (!searchService || !relatedService || !sectionReader || !linksService) throw new Error('The retrieval services are created first.');
+    const { searchService, relatedService, sectionReader, linksService, findNoteService } = this;
+    if (!searchService || !relatedService || !sectionReader || !linksService || !findNoteService) throw new Error('The retrieval services are created first.');
     const log = logger.forSource('public-api');
     // Settle (index-settle) waits on the vault index and moves notes forward in the sync; it is disposed with the API.
     const settle = new SettleService({ scope: index.scope, index: index.vaultIndex, sync: indexSync, timers });
@@ -442,6 +455,7 @@ export default class LatentPlugin extends Plugin {
       related: relatedService,
       sections: sectionReader,
       links: linksService,
+      findNote: findNoteService,
       linkText: new ObsidianLinkText(this.app),
       timers,
       now: () => performance.now(),

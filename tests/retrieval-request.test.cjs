@@ -220,6 +220,7 @@ test('read: locator and maxChars', () => {
     headings: [{ text: 'A', ordinal: 1 }],
     lines: [1, 2],
     maxChars: 20000,
+    outline: false,
     signal: undefined,
   });
   assert.deepEqual([validateReadSection({ path: 'a.md' }).headings, validateReadSection({ path: 'a.md' }).lines], [null, null]);
@@ -426,4 +427,53 @@ test('links: search and related still check their level', () => {
   refusedBy(() => related({ path: 'a.md' }, { level: 'paragraph' }));
   assert.equal(validate('q', { level: 'note' }).level, 'note');
   assert.equal(related({ path: 'a.md' }, { limit: 100 }).limit, 100);
+});
+
+// --- find note (find-note-and-outline design Q3, Q6) -----------------------------------------------
+
+const { validateFindNote, DEFAULT_FIND_LIMIT, MAX_FIND_LIMIT } = loadSource('core/retrieval/request.ts');
+
+const find = (query, options) => validateFindNote(query, options);
+
+test('findNote: defaults, a trimmed query, 10 hits', () => {
+  assert.deepEqual(find('  q3 plan  '), { query: 'q3 plan', limit: 10, signal: undefined });
+  assert.deepEqual([DEFAULT_FIND_LIMIT, MAX_FIND_LIMIT], [10, 50]);
+  assert.equal(find('x', {}).limit, 10);
+});
+
+test('findNote: the query is a string with something in it, 1,000 characters at most', () => {
+  for (const query of ['', '   ', '\n\t', undefined, null, 7, {}, ['x']]) refusedBy(() => find(query));
+  assert.equal(find('x'.repeat(1000)).query.length, 1000);
+  assert.throws(() => find('x'.repeat(1001)), (error) => {
+    assert.equal(error.code, 'invalid-argument');
+    assert.equal(error.message, 'The query is too long (1,000 characters at most).');
+    return true;
+  });
+});
+
+test('findNote: the limit is an integer from 1 to 50', () => {
+  for (const limit of [0, 51, 1.5, '10', NaN, null, -1, Infinity]) refusedBy(() => find('x', { limit }));
+  assert.equal(find('x', { limit: 1 }).limit, 1);
+  assert.equal(find('x', { limit: 50 }).limit, 50);
+});
+
+test('findNote: options that are not an object are refused, further keys are ignored, the signal is kept', () => {
+  for (const options of ['five', 3, [], null, true]) refusedBy(() => find('x', options));
+  assert.equal(find('x', { where: { tag: 'x' }, scope: 'wiki', level: 'section' }).limit, 10);
+  const signal = new AbortController().signal;
+  assert.equal(find('x', { signal }).signal, signal);
+});
+
+test('findNote: a refusal message holds nothing the caller sent', () => {
+  for (const options of [{ limit: 0 }, 'SECRET-OPTIONS']) {
+    assert.throws(() => find('SECRET-QUERY', options), (error) => !/SECRET/.test(error.message));
+  }
+});
+
+test('read: outline is true, false or absent, nothing else', () => {
+  assert.equal(validateReadSection({ path: 'a.md' }).outline, false);
+  assert.equal(validateReadSection({ path: 'a.md' }, { outline: false }).outline, false);
+  assert.equal(validateReadSection({ path: 'a.md' }, { outline: undefined }).outline, false);
+  assert.equal(validateReadSection({ path: 'a.md' }, { outline: true }).outline, true);
+  for (const outline of ['yes', 1, 0, null, {}, []]) refusedBy(() => validateReadSection({ path: 'a.md' }, { outline }));
 });

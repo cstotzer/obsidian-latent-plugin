@@ -24,6 +24,8 @@ export type { LatentErrorCode, NotReadyReason } from '../errors';
 export type {
   Feature,
   Filter,
+  FindNoteOptions,
+  FindNoteResponse,
   Hit,
   IndexChange,
   IndexState,
@@ -35,6 +37,9 @@ export type {
   LinksOptions,
   LinksResponse,
   Locator,
+  MatchedOn,
+  NoteMatch,
+  OutlineEntry,
   PropertyOperator,
   ReadSectionOptions,
   RelatedOptions,

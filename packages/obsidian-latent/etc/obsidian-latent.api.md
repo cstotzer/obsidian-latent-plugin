@@ -13,7 +13,7 @@ export interface AppLike {
 }
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | (string & {});
 
 // @public
 export type Filter = {
@@ -36,6 +36,17 @@ export type Filter = {
         readonly before?: string;
     };
 };
+
+// @public
+export interface FindNoteOptions {
+    readonly limit?: number;
+    readonly signal?: AbortSignal;
+}
+
+// @public
+export interface FindNoteResponse {
+    readonly results: readonly NoteMatch[];
+}
 
 // @public
 export function getAPI(app: AppLike, version: 1): LatentV1 | undefined;
@@ -101,6 +112,7 @@ export type LatentErrorCode = 'not-ready' | 'invalid-argument' | 'not-found' | '
 // @public
 export interface LatentV1 {
     readonly apiVersion: string;
+    findNote(query: string, options?: FindNoteOptions): Promise<FindNoteResponse>;
     links(path: string, options?: LinksOptions): Promise<LinksResponse>;
     onIndexChange(listener: (change: IndexChange) => void): Unsubscribe;
     onStatusChange(listener: (status: IndexStatus) => void): Unsubscribe;
@@ -160,7 +172,27 @@ export interface Locator {
 }
 
 // @public
+export type MatchedOn = 'title' | 'alias' | 'path' | (string & {});
+
+// @public
+export interface NoteMatch {
+    readonly alias?: string;
+    readonly link: string;
+    readonly matchedOn: MatchedOn;
+    readonly path: string;
+    readonly title: string;
+}
+
+// @public
 export type NotReadyReason = 'starting' | 'loading' | 'no-vectors' | 'source-not-indexed' | 'model-missing' | 'unloaded' | 'timeout' | (string & {});
+
+// @public
+export interface OutlineEntry {
+    readonly heading: string;
+    readonly level: number;
+    readonly line: number;
+    readonly locator: Locator;
+}
 
 // @public
 export type PropertyOperator = 'exists' | 'eq' | 'ne' | 'contains' | 'lt' | 'lte' | 'gt' | 'gte';
@@ -168,6 +200,7 @@ export type PropertyOperator = 'exists' | 'eq' | 'ne' | 'contains' | 'lt' | 'lte
 // @public
 export interface ReadSectionOptions {
     readonly maxChars?: number;
+    readonly outline?: boolean;
     readonly signal?: AbortSignal;
 }
 
@@ -222,6 +255,7 @@ export interface SearchScope {
 export interface SectionText {
     readonly link: string;
     readonly locator: Locator;
+    readonly outline?: readonly OutlineEntry[];
     readonly stale: boolean;
     readonly text: string;
     readonly truncated?: true;

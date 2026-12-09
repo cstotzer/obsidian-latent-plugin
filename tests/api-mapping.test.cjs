@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { assertPlain } = require('./helpers/plain-data.cjs');
 
-const { mapResponse, mapSection } = loadSource('api/mapping.ts');
+const { mapResponse, mapSection, mapFindNote } = loadSource('api/mapping.ts');
 
 const links = { linkText: (path, headings) => `${path}|${(headings ?? []).join('>')}` };
 
@@ -70,4 +70,31 @@ test('changing a result changes neither core nor the next answer', () => {
   const second = mapResponse(answer, links);
   assert.deepEqual(second.results[0].locator, { path: 'a/b.md', headings: ['H', 'I'], headingOrdinals: [1, 2], lines: [3, 5] });
   assert.equal(second.results.length, 2);
+});
+
+test('a find-note answer: every field, alias only on an alias hit, nothing core adds later', () => {
+  const answer = mapFindNote({
+    results: [
+      { path: 'a/B.md', title: 'B', matchedOn: 'alias', alias: 'Bee', score: -1 },
+      { path: 'c.md', title: 'c', matchedOn: 'title', alias: 'stray' },
+      { path: 'd.md', title: 'd', matchedOn: 'path' },
+    ],
+    internal: 1,
+  }, links);
+  assert.deepStrictEqual(answer, {
+    results: [
+      { path: 'a/B.md', title: 'B', link: 'a/B.md|', matchedOn: 'alias', alias: 'Bee' },
+      { path: 'c.md', title: 'c', link: 'c.md|', matchedOn: 'title' },
+      { path: 'd.md', title: 'd', link: 'd.md|', matchedOn: 'path' },
+    ],
+  });
+  assertPlain(answer);
+});
+
+test('a section with an outline: each entry field by field; without one, no outline key', () => {
+  const entry = { level: 2, heading: 'H', line: 4, locator: { path: 'a.md', headings: ['H'], lines: [4, 5] }, extra: 1 };
+  const section = { locator: { path: 'a.md' }, text: '', stale: false };
+  assert.deepStrictEqual(mapSection({ ...section, outline: [entry] }, links).outline, [{ level: 2, heading: 'H', line: 4, locator: { path: 'a.md', headings: ['H'], lines: [4, 5] } }]);
+  assert.deepEqual(mapSection({ ...section, outline: [] }, links).outline, []);
+  assert.equal('outline' in mapSection(section, links), false);
 });

@@ -130,13 +130,37 @@ function getAllTags(cache) {
   return tags.length > 0 ? tags : null;
 }
 
-// The frontmatter aliases as Obsidian's parseFrontMatterAliases gives them: a list, or a
-// comma-separated string, under `aliases` or `alias`; null when none.
+// The frontmatter aliases as Obsidian 1.15.1's parseFrontMatterAliases gives them: the first key
+// `aliases` in any case; a list's strings, or a text as one alias (never split at commas); trimmed,
+// non-strings and blanks dropped; `alias` is not read; null when none.
 function parseFrontMatterAliases(frontmatter) {
-  const value = frontmatter?.aliases ?? frontmatter?.alias;
-  const names = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
-  const aliases = names.map((name) => String(name).trim()).filter(Boolean);
+  const key = Object.keys(frontmatter ?? {}).find((name) => name.toLowerCase() === 'aliases');
+  const value = key === undefined ? undefined : frontmatter[key];
+  const names = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  const aliases = names.filter((name) => typeof name === 'string').map((name) => name.trim()).filter(Boolean);
   return aliases.length > 0 ? aliases : null;
+}
+
+// A stand-in for Obsidian's prepareFuzzySearch: `(text) => { score, matches } | null`, higher (less
+// negative) is better. Letters of the query must appear in the text in order, case ignored; an
+// exact text scores 0, a prefix -1, anything else -2 minus a small penalty for gaps. Query spaces are
+// ignored, as the quick switcher splits a query into words.
+function prepareFuzzySearch(query) {
+  const wanted = query.toLowerCase().replace(/\s+/g, '');
+  return (text) => {
+    const lower = text.toLowerCase();
+    const matches = [];
+    let at = 0;
+    for (const letter of wanted) {
+      const found = lower.indexOf(letter, at);
+      if (found < 0) return null;
+      matches.push([found, found + 1]);
+      at = found + 1;
+    }
+    const gaps = matches.length === 0 ? 0 : matches[matches.length - 1][0] - matches[0][0] + 1 - matches.length;
+    const band = lower === wanted ? 0 : lower.startsWith(wanted) ? -1 : -2;
+    return { score: band - gaps / 100, matches };
+  };
 }
 
 // A heading as Obsidian writes it into a link: the characters a link cannot hold become spaces.
@@ -185,4 +209,4 @@ class SuggestModal extends Modal {
 }
 SuggestModal.opened = [];
 
-module.exports = { stripHeadingForLink, SuggestModal, fakeElement, parseFrontMatterAliases, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };
+module.exports = { stripHeadingForLink, SuggestModal, fakeElement, parseFrontMatterAliases, prepareFuzzySearch, TFile, TFolder, getAllTags, Plugin, PluginSettingTab, Notice, Platform, requestUrl, Modal, Setting };

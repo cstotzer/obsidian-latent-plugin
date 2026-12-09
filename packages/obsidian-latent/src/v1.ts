@@ -10,7 +10,7 @@ import type { LatentErrorCode } from './errors';
  * A feature of the API, for `supports`. An open enum: ask `supports` before using a feature that is
  * newer than 1.0.
  */
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | (string & {});
 
 /** What a hit stands for: one section of a note, or a whole note. */
 export type SearchLevel = 'section' | 'note';
@@ -83,8 +83,51 @@ export interface RelatedOptions {
 export interface ReadSectionOptions {
   /** How long the text may be: 20,000 by default, 1 to 100,000. */
   readonly maxChars?: number;
+  /**
+   * Also answer the headings of the whole note as `outline`: every heading, in document order, also
+   * when the locator names one section. Not cut by `maxChars`. Check `supports('outline')` first;
+   * without it the option is ignored. `false` by default.
+   */
+  readonly outline?: boolean;
   /** Stops the call, which then rejects with `aborted`. */
   readonly signal?: AbortSignal;
+}
+
+/** The options of `findNote`. */
+export interface FindNoteOptions {
+  /** How many notes at most: 10 by default, 1 to 50. */
+  readonly limit?: number;
+  /** Stops the call, which then rejects with `aborted`. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Which name of a note matched a `findNote` query. An open enum: a later 1.x may add values, so treat
+ * one you do not know like `path`.
+ */
+export type MatchedOn = 'title' | 'alias' | 'path' | (string & {});
+
+/** One note `findNote` found. */
+export interface NoteMatch {
+  /** The vault path of the note; `readSection({ path })` reads it. */
+  readonly path: string;
+  /** The note's name without `.md`. */
+  readonly title: string;
+  /** Link text that opens the note, written as `[[link]]` in any note of the vault. */
+  readonly link: string;
+  /** Which name matched. */
+  readonly matchedOn: MatchedOn;
+  /**
+   * The alias that matched, as the note writes it; present only when `matchedOn` is `alias`. Shown
+   * whatever "Returnable properties" says: aliases are names of the note, not properties to filter on.
+   */
+  readonly alias?: string;
+}
+
+/** The answer of `findNote`. */
+export interface FindNoteResponse {
+  /** Best match first; each note at most once. */
+  readonly results: readonly NoteMatch[];
 }
 
 /** One of the user's named search scopes, as `scopes()` lists it. */
@@ -237,6 +280,20 @@ export interface SectionText {
   readonly stale: boolean;
   /** Present only when the text was cut at `maxChars`. */
   readonly truncated?: true;
+  /** Present only when `outline: true` was asked (check `supports('outline')` first). */
+  readonly outline?: readonly OutlineEntry[];
+}
+
+/** One heading of a note, as `readSection` lists it with `outline: true`. */
+export interface OutlineEntry {
+  /** The heading's level, 1 to 6. */
+  readonly level: number;
+  /** The heading's own text. */
+  readonly heading: string;
+  /** The line of the heading, from 0. */
+  readonly line: number;
+  /** The section under this heading, ready to pass to `readSection` as it is. */
+  readonly locator: Locator;
 }
 
 /**
@@ -325,6 +382,20 @@ export interface LatentV1 {
    * @param options - see `LinksOptions`.
    */
   links(path: string, options?: LinksOptions): Promise<LinksResponse>;
+
+  /**
+   * Finds notes by a half-remembered name: the title (file name without `.md`), an alias or the path,
+   * matched the way Obsidian's quick switcher matches, so a typo or an abbreviation still finds the
+   * note. Check `supports('find-note')` first. Each note appears once, with the name that matched
+   * best; best first, on a tie title before alias before path, then by path. There is no score. It
+   * works while the index is still building, without the model and on every device. Aliases are
+   * always searched and shown, whatever "Returnable properties" says. A note the user excluded is
+   * never found; nothing found answers an empty list, not an error.
+   *
+   * @param query - 1 to 1,000 characters.
+   * @param options - see `FindNoteOptions`.
+   */
+  findNote(query: string, options?: FindNoteOptions): Promise<FindNoteResponse>;
 
   /**
    * The search scopes the user defined in Latent's settings, in the order of the settings. Check

@@ -277,7 +277,7 @@ test('one debug line per read; refusals at debug, failures at warn', async () =>
   assert.deepEqual(run.readLog[0], {
     level: 'debug',
     message: 'Section read',
-    details: [{ stale: false, truncated: false, chars: result.text.length, whole: false, ms: 1 }],
+    details: [{ stale: false, truncated: false, chars: result.text.length, whole: false, outline: false, entries: 0, ms: 1 }],
   });
   assert.equal(run.readLog[1].details[0].whole, true);
   assert.deepEqual(run.readLog.slice(2), [
@@ -293,4 +293,122 @@ test('an excluded read leaves no heading and no path in the log', async () => {
   await assert.rejects(run.read('Privat/a.md', ['Gehalt']));
   assert.equal(run.readLog.length, 1);
   assert.doesNotMatch(JSON.stringify(run.readLog), /Gehalt|Privat|\.md/);
+});
+
+// --- the outline (find-note-and-outline design Q5) ----------------------------------------------------
+
+const PIPELINE = [
+  '# Week 1', //   0
+  '', //           1
+  'Plan A.', //    2
+  '', //           3
+  '## Notes', //   4
+  '', //           5
+  'first', //      6
+  '', //           7
+  '# Week 2', //   8
+  '', //           9
+  '## Notes', //  10
+  '',
+  'second', //    12
+  '',
+  '## Notes', //  14
+  '',
+  'third', //     16
+].join('\n');
+
+const outlineOf = async (run, path, headings) => (await run.read(path, headings, undefined, { outline: true })).outline;
+
+test('the outline lists every heading of the note, from a section locator too, with ready locators', async () => {
+  const run = readerSetup({ files: { 'p.md': PIPELINE } });
+  const outline = await outlineOf(run, 'p.md', ['Week 1']);
+  assert.deepEqual(outline.map((entry) => [entry.level, entry.heading, entry.line]), [
+    [1, 'Week 1', 0], [2, 'Notes', 4], [1, 'Week 2', 8], [2, 'Notes', 10], [2, 'Notes', 14],
+  ]);
+  assert.deepEqual(outline[1].locator, { path: 'p.md', headings: ['Week 1', 'Notes'], lines: [4, 6] });
+  assert.deepEqual(outline[4].locator, { path: 'p.md', headings: ['Week 2', 'Notes'], headingOrdinals: [1, 2], lines: [14, 16] });
+  assert.ok(!('headingOrdinals' in outline[0].locator) && !('headingOrdinals' in outline[3].locator));
+  assert.deepEqual(Object.keys(outline[0]).sort(), ['heading', 'level', 'line', 'locator']);
+});
+
+test('every entry reads back: its text starts with its heading line, not stale, an equal locator', async () => {
+  const run = readerSetup({ files: { 'p.md': PIPELINE, 'g.md': GUIDE } });
+  for (const path of ['p.md', 'g.md']) {
+    const outline = await outlineOf(run, path);
+    for (const entry of outline) {
+      const back = await run.sectionReader.readSection(entry.locator);
+      assert.equal(back.stale, false, entry.heading);
+      assert.deepEqual(back.locator, entry.locator);
+      assert.ok(back.text.startsWith('#'), back.text.slice(0, 20));
+      assert.ok(back.text.split('\n')[0].includes(entry.heading));
+    }
+  }
+});
+
+test('the outline of a whole-note read, and no entry for the text before the first heading', async () => {
+  const run = readerSetup();
+  const result = await run.read('g.md', undefined, undefined, { outline: true });
+  assert.deepEqual(result.outline.map((entry) => entry.heading), ['Setup', 'Install', 'Operations', 'Notes', 'Notes']);
+  assert.deepEqual(result.outline.map((entry) => entry.level), [2, 3, 2, 2, 2]);
+  assert.match(result.text, /^Preamble line\./);
+});
+
+test('a heading with nothing under it has an entry, and it reads back as its heading line', async () => {
+  const run = readerSetup();
+  const outline = await outlineOf(run, 'g.md');
+  const operations = outline.find((entry) => entry.heading === 'Operations');
+  assert.deepEqual(operations.locator.lines, [18, 18]);
+  assert.equal((await run.sectionReader.readSection(operations.locator)).text, '## Operations');
+});
+
+test('a setext heading has an entry too', async () => {
+  const run = readerSetup({ files: { 's.md': 'Title\n=====\n\nBody.\n\nSub\n---\n\nMore.' } });
+  const outline = await outlineOf(run, 's.md');
+  assert.deepEqual(outline.map((entry) => [entry.level, entry.heading, entry.line]), [[1, 'Title', 0], [2, 'Sub', 5]]);
+  const back = await run.sectionReader.readSection(outline[1].locator);
+  assert.equal(back.stale, false);
+  assert.match(back.text, /^Sub\n---/);
+});
+
+test('a note without headings has an empty outline', async () => {
+  const run = readerSetup({ files: { 'n.md': 'Just text.\n\nMore text.' } });
+  assert.deepEqual(await outlineOf(run, 'n.md'), []);
+});
+
+test('the outline is whole: a small maxChars cuts the text, never the outline', async () => {
+  const run = readerSetup({ files: { 'p.md': PIPELINE } });
+  const result = await run.read('p.md', undefined, undefined, { outline: true, maxChars: 10 });
+  assert.equal(result.truncated, true);
+  assert.equal(result.outline.length, 5);
+});
+
+test('without the option, or with false, the answer has no outline key', async () => {
+  const run = readerSetup();
+  assert.ok(!('outline' in (await run.read('g.md', ['Setup']))));
+  assert.ok(!('outline' in (await run.read('g.md', ['Setup'], undefined, { outline: false }))));
+  assert.ok('outline' in (await run.read('g.md', ['Setup'], undefined, { outline: true })));
+});
+
+test('an excluded or undecided note with outline answers excluded before any read', async () => {
+  const run = readerSetup({ files: { 'Privat/a.md': '## Gehalt\n\n100' }, excludeRules: 'folder: Privat' });
+  const reads = [];
+  const read = run.deps.reader.read.bind(run.deps.reader);
+  run.deps.reader.read = (path) => { reads.push(path); return read(path); };
+  await assert.rejects(run.read('Privat/a.md', undefined, undefined, { outline: true }), fails('excluded'));
+  await assert.rejects(run.read('Privat/a.md', ['Gehalt'], undefined, { outline: true }), fails('excluded'));
+  assert.deepEqual(reads, []);
+});
+
+test('a section that is not found gives no outline', async () => {
+  const run = readerSetup();
+  await assert.rejects(run.read('g.md', ['Nowhere'], undefined, { outline: true }), fails('not-found'));
+});
+
+test('the read log says whether an outline was asked and how many entries, never a heading or a path', async () => {
+  const run = readerSetup({ files: { 'p.md': PIPELINE } });
+  await run.read('p.md', ['Week 1'], undefined, { outline: true });
+  await run.read('p.md', ['Week 1']);
+  const [asked, plain] = run.readLog.map((entry) => entry.details[0]);
+  assert.deepEqual([asked.outline, asked.entries, plain.outline, plain.entries], [true, 5, false, 0]);
+  assert.doesNotMatch(JSON.stringify(run.readLog), /Week|Notes|p\.md/);
 });
