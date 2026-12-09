@@ -150,6 +150,56 @@ const FILES = {
     ],
     allowed: [],
   },
+  'src/api/contract.ts': {
+    forbidden: [],
+    allowed: [
+      "export type Contract = { readonly apiVersion: string };",
+      "export const isLatentError = (error: unknown): boolean => error !== null;",
+    ],
+  },
+  'src/ui/search/open-hit.ts': {
+    forbidden: [],
+    allowed: [
+      "export const openHit = (target: unknown): unknown => target;",
+    ],
+  },
+  // The search panel uses only the public API (ADR 0010, decision 7): its own folder, the contract
+  // re-export and openHit, plus packages such as obsidian; every other target under src/ is reported.
+  'src/ui/query-view/forbidden.ts': {
+    forbidden: [
+      "import { readFile } from 'node:fs';",
+      "import { value } from '../../core/allowed';",
+      "import type { Other } from '../../core/other';",
+      "import { thing } from '../../adapters/obsidian/allowed';",
+      "import { handle } from '../../api/allowed';",
+      "import { view } from '../allowed';",
+      "import { nested } from '../nested/forbidden';",
+      "import { own } from '../../../packages/obsidian-latent/src/allowed';",
+      "import { main } from '../../main';",
+      "export * from '../../core/allowed';",
+      "const lazy = import('../../core/allowed');",
+      "type T = import('../../api/allowed').Own;",
+    ],
+    allowed: [],
+  },
+  'src/ui/query-view/allowed.ts': {
+    forbidden: [],
+    allowed: [
+      "import { Plugin } from 'obsidian';",
+      "import type { Contract } from '../../api/contract';",
+      "import { isLatentError } from '../../api/contract';",
+      "import { openHit } from '../search/open-hit';",
+      "import { sibling } from './own';",
+      "export const panel = [Plugin, isLatentError, openHit, sibling] as const;",
+      "export type Api = Contract;",
+    ],
+  },
+  'src/ui/query-view/own.ts': {
+    forbidden: [],
+    allowed: [
+      "export const sibling = 1;",
+    ],
+  },
   'src/adapters/obsidian/forbidden.ts': {
     forbidden: [
       "import { readFile } from 'node:fs';",

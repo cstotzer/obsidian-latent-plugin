@@ -21,21 +21,33 @@
 //   adapter -> ui, api, any other adapter (also the bare adapters folder)
 //   package -> anything under src/
 //   everything else -> entry (nothing imports main.ts)
+//   src/ui/query-view/ -> anything under src/ or packages/ but its own folder, src/api/contract.ts and
+//                         src/ui/search/open-hit.ts (the search panel uses only the public API, ADR 0010)
 // Only the target folder matters, so no module resolver is needed.
 import path from 'node:path';
 
 function layerOf(file, cwd) {
   const parts = path.relative(cwd, file).split(path.sep);
+  // The path as the rule below compares it: forward slashes, without the extension.
+  const rel = parts.join('/').replace(/\.[cm]?[jt]sx?$/, '');
   if (parts[0] === 'packages' && parts[1] === 'obsidian-latent') {
-    return { layer: 'package', testing: parts[2] === 'src' && parts[3] === 'testing' };
+    return { layer: 'package', testing: parts[2] === 'src' && parts[3] === 'testing', rel };
   }
   if (parts[0] !== 'src' || parts.length < 2) return null;
   // parts.length 2 covers a folder import such as '../core' (its index file).
-  if (['core', 'api', 'ui'].includes(parts[1])) return { layer: parts[1] };
+  if (['core', 'api', 'ui'].includes(parts[1])) return { layer: parts[1], rel };
   // '../adapters' itself (no system folder) counts as "another adapter" too.
-  if (parts[1] === 'adapters') return { layer: 'adapters', system: parts.length >= 3 ? parts[2] : null };
-  if (parts.length === 2 && /^main(\.ts)?$/.test(parts[1])) return { layer: 'entry' };
-  return { layer: 'src' };
+  if (parts[1] === 'adapters') return { layer: 'adapters', system: parts.length >= 3 ? parts[2] : null, rel };
+  if (parts.length === 2 && /^main(\.ts)?$/.test(parts[1])) return { layer: 'entry', rel };
+  return { layer: 'src', rel };
+}
+
+/** The search panel's folder: it may reach only what the public API gives (ADR 0010, decision 7). */
+const PANEL = 'src/ui/query-view';
+const isPanel = (layer) => layer?.layer === 'ui' && (layer.rel === PANEL || layer.rel.startsWith(`${PANEL}/`));
+const PANEL_MAY_IMPORT = ['src/api/contract', 'src/ui/search/open-hit'];
+function panelForbidden(to) {
+  return !isPanel(to) && !PANEL_MAY_IMPORT.includes(to.rel);
 }
 
 function describe(layer) {
@@ -71,6 +83,8 @@ export default {
       forbidden: "{{from}} must not import from {{to}} ('{{source}}'). See ADR 0001 and docs/architecture.md, Layers.",
       testing:
         "{{from}} must not import the testing entry of packages/obsidian-latent/ ('{{source}}'): it is for callers' tests and never part of the plugin.",
+      panel:
+        "{{from}} must not import from {{to}} ('{{source}}'): the query view uses only the public API. Import its types from src/api/contract.ts (ADR 0010, decision 7).",
       package: "{{from}} must not import from {{to}} ('{{source}}'): only src/api/ does (ADR 0001's amendment). Reach the API through src/api/.",
     },
   },
@@ -85,11 +99,15 @@ export default {
       const source = sourceNode.value;
       if (!source.startsWith('.')) return;
       const to = layerOf(path.resolve(path.dirname(file), source), cwd);
-      if (forbidden(from, to)) {
+      if (!to) return;
+      const data = { from: describe(from), to: describe(to), source };
+      if (isPanel(from) && panelForbidden(to)) {
+        context.report({ node, messageId: 'panel', data });
+      } else if (forbidden(from, to)) {
         context.report({
           node,
           messageId: to.testing ? 'testing' : to.layer === 'package' ? 'package' : 'forbidden',
-          data: { from: describe(from), to: describe(to), source },
+          data,
         });
       }
     }
