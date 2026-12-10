@@ -30,8 +30,8 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## 6. Docs
 
-- [ ] 6.1 `docs/api.md`: `relevance` in the `search` and `related` option tables; "Results" with `match` (values, absent without a cutoff, unknown as `strong`) and `cut` (absent without a cutoff, `[]` with `cut > 0`, read as a flag: G1); "The fake" (its option, the share rule, default `all`); "The conformance suite" (the `relevance` group and gap); "Additions after 1.0" with `relevance`.
-- [ ] 6.2 `AGENTS.md` (status line: the `search-cutoff-api` change; the "Retrieval" and "Search panel" pitfalls where they name L17b as later: the per-call level wins over the setting, `all` is core's `off`, the panel's weaker search is not stored), `docs/architecture.md` (`mapping.ts` copies `match` and `cut`; the panel's empty state), `README.md` (the panel's "Show weaker matches", one sentence). No other doc.
+- [x] 6.1 `docs/api.md`: `relevance` in the `search` and `related` option tables; "Results" with `match` (values, absent without a cutoff, unknown as `strong`) and `cut` (absent without a cutoff, `[]` with `cut > 0`, read as a flag: G1); "The fake" (its option, the share rule, default `all`); "The conformance suite" (the `relevance` group and gap); "Additions after 1.0" with `relevance`.
+- [x] 6.2 `AGENTS.md` (status line: the `search-cutoff-api` change; the "Retrieval" and "Search panel" pitfalls where they name L17b as later: the per-call level wins over the setting, `all` is core's `off`, the panel's weaker search is not stored), `docs/architecture.md` (`mapping.ts` copies `match` and `cut`; the panel's empty state), `README.md` (the panel's "Show weaker matches", one sentence). No other doc.
 
 ## 7. Checks
 

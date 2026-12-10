@@ -32,7 +32,7 @@ onload() {
 
 Latent can be disabled or updated while your plugin runs. A kept object then rejects every call with `not-ready`, reason `unloaded`, and calls no listener again. So call `getAPI` when you need it instead of keeping the object, and to subscribe again after a reload listen to the workspace event `LATENT_API_READY_EVENT` (`latent:api-ready`).
 
-`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle`, `scopes`, `links`, `find-note` and `outline` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
+`latent.apiVersion` is the version of this contract. `latent.supports(feature)` says whether a feature is there: `search`, `related`, `read-section`, `events` and `link` in 1.0, `settle`, `scopes`, `links`, `find-note`, `outline` and `relevance` (added later, see [Additions after 1.0](#additions-after-10)), and `false` for any other name.
 
 ## search
 
@@ -52,9 +52,25 @@ The query has 1 to 1,000 characters.
 | `mode` | `hybrid` | `hybrid` (meaning and keywords), `semantic` or `keyword` |
 | `where` | none | a filter, below |
 | `scope` | none | the name of one of the user's [search scopes](#search-scopes); it narrows the search together with `where` |
+| `relevance` | the user's setting | `all`, `loose`, `normal` or `strict`: how hard hits that are not close enough are dropped, see [Relevance](#relevance); check `supports('relevance')` |
 | `signal` | none | an `AbortSignal`; the call then rejects with `aborted` |
 
-`limit` is the most you get, not what you get: `search` and `related` return only what is close enough to the query or target, so they may return fewer hits, or none. An empty `results` is a complete answer, not an error. The user's setting "Result cutoff" decides how strict this is.
+`limit` is the most you get, not what you get: `search` and `related` return only what is close enough to the query or target, so they may return fewer hits, or none. An empty `results` is a complete answer, not an error. The user's setting "Result cutoff" decides how strict this is, unless the call names its own `relevance`.
+
+### Relevance
+
+Check `supports('relevance')` first; without it the option is ignored and the answer has no `match` and no `cut`.
+
+- `all` runs no cutoff (the user's setting `Off`); `loose`, `normal` and `strict` drop more, in that order. A call may ask for stricter or looser than the setting: the cutoff is about quality, not access control, and never reaches a note the user excluded.
+- Without `relevance` the user's setting "Result cutoff" applies. Any other value rejects `invalid-argument`.
+- When a cutoff ran, the answer says how many candidates it dropped (`cut`) and each hit how it passed (`match`), see [Results](#results). `results: []` with `cut` above 0 means nothing in the vault is close enough; you may ask again with `relevance: 'all'` or tell the user.
+
+```ts
+let answer = await latent.search(question);
+if (answer.results.length === 0 && (answer.cut ?? 0) > 0) {
+  answer = await latent.search(question, { relevance: 'all' }); // weaker matches, with no `match` or `cut`
+}
+```
 
 A `hybrid` search answers by keywords when search by meaning cannot run, and `mode` in the answer says what ran. A `semantic` search rejects with `not-ready` and a reason then.
 
@@ -78,7 +94,7 @@ const bySection = await latent.related({ locator: byNote.results[0].locator });
 const byText = await latent.related({ text: selection }, { level: 'section' });
 ```
 
-The target is exactly one of a note, a section or a text of at most 10,000 characters (about the first 512 tokens of it count). The options are `limit`, `level` (here `note` by default), `where`, `scope` (a [search scope](#search-scopes)) and `signal`. Related is by meaning only. A note or section target uses the vectors Latent already has; a text needs the embedding model on the device.
+The target is exactly one of a note, a section or a text of at most 10,000 characters (about the first 512 tokens of it count). The options are `limit`, `level` (here `note` by default), `where`, `scope` (a [search scope](#search-scopes)), `relevance` (see [Relevance](#relevance)) and `signal`. Related is by meaning only. A note or section target uses the vectors Latent already has; a text needs the embedding model on the device.
 
 ## readSection
 
@@ -201,7 +217,11 @@ The fake takes `scopes` in its options and `fake.control.setScopes(scopes)` to c
 
 ## Results
 
-`search` and `related` return `{ results, partial, mode }`, best first. `partial` is true while the index does not yet hold every note it should. Each hit is:
+`search` and `related` return `{ results, partial, mode }`, best first, and `cut` when a cutoff ran. `partial` is true while the index does not yet hold every note it should.
+
+`cut` is the number of candidates (sections, or notes at level `note`) that the cutoff dropped, `0` included; it is absent when no cutoff ran (`relevance: 'all'`, or no `relevance` and the setting at `Off`). Hits left out only because of `limit` do not count. Read it as a flag, not a measure (`cut > 0`): it depends on `limit`.
+
+Each hit is:
 
 | Field | Meaning |
 |---|---|
@@ -210,6 +230,7 @@ The fake takes `scopes` in its options and `fake.control.setScopes(scopes)` to c
 | `link` | link text for the note and section |
 | `snippet` | a piece of the text; may be empty |
 | `score` | in (0, 1]; ranks the hits of one response only, never compare across responses |
+| `match` | present when a cutoff ran: `strong` (close in meaning), `weak` (a little less close, and it shares words with the query) or `keyword` (it shares most of the query's words). An open enum: treat a value you do not know like `strong` |
 
 `readSection` returns `locator` (with the current lines), `link`, `text`, `stale` (the lines moved) and `truncated` (present only when the text was cut). Results are plain JSON data and yours to change.
 
@@ -306,7 +327,9 @@ test('my plugin searches Latent', async () => {
 });
 ```
 
-`notes` maps a vault path to Markdown, or to `{ markdown, modified }` when a `modified` filter matters. Further options: `returnableProperties` (the properties a filter may name), `scopes` (see [Search scopes](#search-scopes)), `status` and `semantic: false` (keyword only, as on a device without the model).
+`notes` maps a vault path to Markdown, or to `{ markdown, modified }` when a `modified` filter matters. Further options: `returnableProperties` (the properties a filter may name), `scopes` (see [Search scopes](#search-scopes)), `status`, `semantic: false` (keyword only, as on a device without the model) and `relevance` (the user's level when a call names none).
+
+The fake's `relevance` is `all` by default, so that no hit is cut (Latent's own default is `normal`): pass `relevance: 'normal'` to test how you handle a cut answer. It judges by the words a section shares with the query. For a query or a text, `strict` needs every distinct word, `normal` half of them, `loose` one; below half is `weak` at `loose`. For a note or section, the share is relative to the best neighbour's (`strict` three quarters, `normal` half, `loose` any), all `strong`. Without search by meaning every hit that passes is `keyword`.
 
 `control` drives it. `setNote(path, markdown)` adds or changes a note (`null` removes it) and calls your `onIndexChange` listener; `setStatus(partial)` calls your `onStatusChange` listener at once; `failNext(code, reason?)` makes the next call reject; `holdSettle(paths)` and `releaseSettle(paths)` keep notes pending for `settle`; `setScopes(scopes)` replaces the search scopes; `unload()` behaves as when the user disables Latent.
 
@@ -348,7 +371,9 @@ runConformance(
 );
 ```
 
-The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`, `scopes`, `links`, `find-note`, `outline`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
+The backend may be a promise, and may have a `dispose` that runs after each group of cases. `control` (`setNote`, `unload`) is what the event and unload cases need; `setNote` resolves once your index listeners have heard of the change. What your backend cannot do, list up front in `unsupported` (`set-note`, `unload`, `events`, `related`, `read-section`, `settle`, `scopes`, `links`, `find-note`, `outline`, `relevance`); those cases are then reported as skipped, through your `skip(name, reason)` when you give one. A need that is missing and not listed fails and names what to list.
+
+The `relevance` cases hold for any backend: an unknown level is refused, `all` gives no `match` and no `cut`, the other levels give a `match` on every hit and a whole `cut`, the counts never grow from `all` to `strict` (at a `limit` of 100), and a query nothing holds is not an error. Which query is cut is each backend's own and is not checked.
 
 Not checked: which hit ranks first, scores across calls, snippet text, the exact link text and timing.
 
@@ -362,5 +387,6 @@ Not checked: which hit ranks first, scores across calls, snippet text, the exact
 - `links`: a note's links, backlinks and unresolved link texts, see [Links](#links).
 - `find-note`: finds a note by a half-remembered title, alias or path, see [Find a note](#find-a-note).
 - `outline`: the `outline` option of `readSection`, the headings of a note with ready locators, see [The outline of a note](#the-outline-of-a-note).
+- `relevance`: the `relevance` option of `search` and `related`, `match` on a hit and `cut` on an answer, see [Relevance](#relevance).
 
 Planned the same way: metadata fields in results, and links relative to a source note or in Markdown form.

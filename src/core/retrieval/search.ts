@@ -42,7 +42,7 @@ export interface SearchHit {
   readonly snippet: string;
   /** In (0, 1]; orders the hits of one response only. */
   readonly score: number;
-  /** How the hit passed the relevance cutoff; absent with the cutoff off. Core only: not in the API. */
+  /** How the hit passed the relevance cutoff; absent with the cutoff off. The API calls it `match`. */
   readonly band?: Band;
 }
 
