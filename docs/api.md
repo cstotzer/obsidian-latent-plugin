@@ -54,6 +54,8 @@ The query has 1 to 1,000 characters.
 | `scope` | none | the name of one of the user's [search scopes](#search-scopes); it narrows the search together with `where` |
 | `signal` | none | an `AbortSignal`; the call then rejects with `aborted` |
 
+`limit` is the most you get, not what you get: `search` and `related` return only what is close enough to the query or target, so they may return fewer hits, or none. An empty `results` is a complete answer, not an error. The user's setting "Result cutoff" decides how strict this is.
+
 A `hybrid` search answers by keywords when search by meaning cannot run, and `mode` in the answer says what ran. A `semantic` search rejects with `not-ready` and a reason then.
 
 **Filters.** One kind per object, at most 8 deep and 64 filters in all. A filter that is not understood is refused with `invalid-argument`, never ignored.

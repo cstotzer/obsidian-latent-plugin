@@ -30,7 +30,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## 5. Docs
 
-- [ ] 5.1 Update `AGENTS.md` (status line: the `search-cutoff` change; in "Retrieval": the cutoff runs before fusion in `relevance.ts`, thresholds only in the catalog's `relevance` (ADR 0013), `stopword` imported only in `stop-words.ts` (re-run `tests/retrieval-stop-words.test.cjs` and the bundle check after a `stopword` update), re-run `npm run measure:relevance` after a model change; the command in "Commands"), `docs/architecture.md` (`relevance.ts` and `stop-words.ts` in retrieval, the "Search" group), `docs/api.md` (`search` and `related` may return fewer than `limit`, even none, when nothing is close enough; the user's "Result cutoff" decides; L17b adds a per-call option) and `README.md` ("Result cutoff" briefly: what the four steps do, in words). No other doc.
+- [x] 5.1 Update `AGENTS.md` (status line: the `search-cutoff` change; in "Retrieval": the cutoff runs before fusion in `relevance.ts`, thresholds only in the catalog's `relevance` (ADR 0013), `stopword` imported only in `stop-words.ts` (re-run `tests/retrieval-stop-words.test.cjs` and the bundle check after a `stopword` update), re-run `npm run measure:relevance` after a model change; the command in "Commands"), `docs/architecture.md` (`relevance.ts` and `stop-words.ts` in retrieval, the "Search" group), `docs/api.md` (`search` and `related` may return fewer than `limit`, even none, when nothing is close enough; the user's "Result cutoff" decides; L17b adds a per-call option) and `README.md` ("Result cutoff" briefly: what the four steps do, in words). No other doc.
 
 ## 6. Checks
 
