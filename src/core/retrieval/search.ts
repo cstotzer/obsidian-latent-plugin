@@ -193,13 +193,14 @@ export class SearchService {
     const status = deps.vaultIndex.status();
     let keyword: KeywordEntry[] | null = null;
     let meaning: MeaningEntry[] | null = null;
-    // What the query's words weigh; 0 when the keyword ranking did not run.
+    // What the query's words weigh and how many no section holds; 0 when the keyword ranking did not run.
     let total = 0;
+    let absentTerms = 0;
     let partial = false;
     if (mode !== 'semantic') {
       keyword = timed('keyword', () => {
         const ranking = deps.keywords.search(terms, { allow, candidates: perRanking });
-        total = ranking.total;
+        ({ total, absent: absentTerms } = ranking);
         return reduce(ranking.entries);
       });
       partial ||= status.keywordNotIndexed !== 0;
@@ -247,6 +248,7 @@ export class SearchService {
       belowFloor: outcome?.counts.belowFloor ?? 0,
       belowDrop: outcome?.counts.belowDrop ?? 0,
       keywordUnderMatched: outcome?.counts.keywordUnderMatched ?? 0,
+      absentTerms,
       stopWords,
       cut: outcome?.counts.cut ?? 0,
       bands: bandsOf(filled.results),
