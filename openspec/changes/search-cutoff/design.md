@@ -29,9 +29,13 @@ From the PM draft "search can answer no match" (status line: "accepted by Christ
 
 Routine, kept as in the draft (not put to him): logging under `retrieval` in the existing `Search` and `Related` lines (counts, bands, `topSimilarity` rounded; never a query, term, stop word, path or per-hit score); the setting through the settings store like every other; `public-api` untouched until L17b; no migration.
 
-## Decisions (Proposed, for gate P)
+## Decisions (accepted by Christoph on 2026-12-10)
 
-### Q1. The rule's home and shape (Proposed)
+At gate P Christoph asked to be guided through the important questions only ("Guide me through the important questions only, one-by-one. list options and your picks", cmsg_01JFeYtwwdns7gBVg3jASaW5Ci9GgpQGeLm7shFGFWUCUf) and answered "a", the pick below, to each of five. The other questions were presented as routine, kept as proposed, and he raised nothing on them.
+
+### Q1. The rule's home and shape (accepted by Christoph on 2026-12-10)
+
+Routine for its shape and order of steps, kept as proposed, accepted at gate P (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU). The `links` part: Christoph's question 3 of 5, "Should `links` get the cutoff?", answer "a": no, `links` unchanged, not cut (F3 stays a later fix) (cmsg_01JFeYtwwdns7gBVg3jASaW5HjNW67jXQs5PsiMwv6nzbq).
 
 - **One module, `src/core/retrieval/relevance.ts`**, pure and synchronous, no `obsidian`, no library: `thresholdsFor(preset, level)` (Q2), `cutMeaning(scored, thresholds, { floor: boolean, drop: number, confirmed })`, `cutKeywords(matched, counted)` and `combine(...)`, which returns the survivors of each ranking (still in rank order), a band per survivor, and the counts (Q4, Q9). `search.ts` and `related.ts` call it; nothing else decides a cutoff.
 - **The cosine reaches the cut:** `rankVectors` becomes `scoreVectors` returning `{ section, similarity }[]` (same order, same `candidates` cut, same `skip`); a thin `rankVectors` keeps its signature for `links.ts`, which **does not cut**: its query only orders neighbours ("A query only orders the links", spec) and dropping neighbours there would contradict that requirement.
@@ -40,13 +44,17 @@ Routine, kept as in the draft (not put to him): logging under `retrieval` in the
 - **`fuse` and `fillHits` see only survivors:** `fuse` is unchanged; `ScoredSection` gains an optional `band` that `fuse` carries from the survivors (the better band wins when a section is in both rankings: `strong` > `weak` > `keyword`), and `hitOf` copies it onto the core `SearchHit`.
 - **`mode` and `partial` keep their meaning:** `mode` names the rankings that ran, even when the cut emptied one; `partial` still means notes missing from the index, never "the cut removed something".
 
-### Q2. Levels (Proposed)
+### Q2. Levels (accepted by Christoph on 2026-12-10)
+
+Christoph's question 1 of 5, "What should "Off" do?", answer "a": exactly today's behaviour, stop words included (cmsg_01JFeYtwwdns7gBVg3jASaW5G9iKd3mkFkuYBLvo69CFWq).
 
 - `thresholdsFor(preset, level)`: `Normal` is the preset. `Strict` raises `floor` by `LEVEL_STEP` and lowers `drop` and `relatedDrop` by `LEVEL_STEP`; `Loose` does the opposite. `LEVEL_STEP` is one constant in `relevance.ts`, provisionally `0.02` (the measured margin between the closest off-topic best hit, 0.795, and the floor); the calibration (Q8) confirms or changes it. Drops never go below `0.01`.
 - `weakBand` is the same width at every level (it moves with the floor), and the keyword rule is the same at every level, so `Strict` ⊆ `Normal` ⊆ `Loose` holds for what passes the cut.
 - **`Off` is today's behaviour exactly:** no floor, no drop, no weak band, **stop words kept**, no half rule, no bands, `cut` 0. The cut is skipped entirely (the same calls as today). Reason: `Off` is the escape hatch and the reference for "today's ranking"; mixing stop word removal into it would make it neither. The draft's numbers suggest stop words help at every other level, so `Loose` removes them too.
 
-### Q3. Keywords (Proposed)
+### Q3. Keywords (accepted by Christoph on 2026-12-10)
+
+Routine, kept as proposed, accepted at gate P (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU).
 
 - **Lists:** `stopword`'s `eng`, `deu`, `fra`, `ita` and `spa` arrays, imported in one file only, `src/core/retrieval/stop-words.ts` (like `minisearch` in `keyword-index.ts`, kept by an AGENTS.md pitfall line, as for minisearch). At module load they are folded with `foldTerm` into one `Set` (so `für` matches the folded query term `fur`, `ß` → `ss`). One union, not language detection: a query mixes languages often enough, and a word that is a stop word in one of five languages is rarely the only informative word.
 - **Counted terms:** `queryTerms(query, { stopWords: true })` tokenizes and folds as today, removes duplicates, removes stop words, **then** caps at `MAX_QUERY_TERMS` (32), so a long question keeps its informative words; it returns `{ terms, dropped, stopWords }` (`stopWords` the number removed). Without the option (links, `Off`) it is today's function. If every term is a stop word, all terms count (`stopWords` 0).
@@ -54,19 +62,25 @@ Routine, kept as in the draft (not put to him): logging under `retrieval` in the
 - **Half, rounded up:** `required = ceil(n / 2)`: 1 → 1, 2 → 1, 3 → 2, 4 → 2, 5 → 3. One informative word must match; two need one.
 - **Snippets** use the counted terms, so a question's snippet is placed on `capital`, not on `the`.
 
-### Q4. Bands and `cut` in core (Proposed)
+### Q4. Bands and `cut` in core (accepted by Christoph on 2026-12-10)
+
+Routine, kept as proposed, accepted at gate P (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU).
 
 - **Bands:** `strong` (meaning survivor at or above the effective floor), `weak` (in `[floor − weakBand, floor)`, within the drop, and also a keyword survivor of the same search), `keyword` (keyword survivor that is not a meaning survivor). Stored as an optional `band` on `ScoredSection` and on the core `SearchHit`; absent at `Off`.
 - **`cut`:** the number of distinct fusion keys (sections, or notes at level `note`) that were among some ranking's candidates and survived in none; 0 at `Off`. Stored as `cut` on the core `SearchResponse` (core only).
 - **Not in `api.v1`:** `mapHit` and `mapResponse` copy fields by name and stay unchanged; a test pins that a hit from `api.v1.search` has no `band` key and the response no `cut` key. L17b adds `match` and `cut` there.
 
-### Q5. `related` (Proposed)
+### Q5. `related` (accepted by Christoph on 2026-12-10)
+
+Routine, kept as proposed, accepted at gate P (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU).
 
 - **Note or section target:** drop only, with the level's `relatedDrop`, measured from the best neighbour; no floor and no weak band. With a drop only, the best neighbour always survives, so such a call returns `[]` only when it has no candidate at all (as today). Reason: note-to-note similarities sit on a higher scale (best neighbour 0.89 / 0.93 / 0.96 at p10 / p50 / p90) that the query floor does not fit.
 - **Free-text target:** the query floor and the query `drop`, as a `semantic` search. The weak band needs a keyword confirmation that `related` (meaning only, by spec) does not have, so a free-text related call passes nothing from the band.
 - `related` never removes stop words (it has no keyword ranking).
 
-### Q6. The setting (Proposed)
+### Q6. The setting (accepted by Christoph on 2026-12-10)
+
+Christoph's question 2 of 5, "Where does "Result cutoff" go?", answer "a": a new "Search" group with one dropdown, between "Index" and "Search scopes" (cmsg_01JFeYtwwdns7gBVg3jASaW5Lgswr2gvc29sibTVrQXb4a). The key `resultCutoff` and its description: routine, kept as proposed, accepted at gate P (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU).
 
 - Key `resultCutoff`, values `'off' | 'loose' | 'normal' | 'strict'`, default `'normal'`, stored in `data.json` (synced: the level is a preference about answers, not about the device).
 - Its own `SettingsSection`, `resultCutoffSection` in `src/core/retrieval/settings.ts` beside `searchScopesSection` (sections never share a key); `read` falls back to `normal` per field and names `resultCutoff` when it fell back; no migration, `SETTINGS_VERSION` stays `1`.
@@ -74,13 +88,17 @@ Routine, kept as in the draft (not put to him): logging under `retrieval` in the
 - The services read the level through a getter (`cutoff: () => CutoffLevel`) and the preset through `relevance: () => RelevancePreset` (from `DEFAULT_MODEL` in `main.ts`), so a change applies to the next call without a restart.
 - A change is saved through the settings store like every setting; there is no per-change log line today and none is added. A bad stored value is logged by the existing `plugin-settings` fall-back warn (name only).
 
-### Q7. The dialogs (Proposed)
+### Q7. The dialogs (accepted by Christoph on 2026-12-10)
+
+Christoph's question 4 of 5, the dialogs' empty text, answer "a": "No notes match closely enough." only when the cutoff removed results, else today's text (cmsg_01JFeYtwwdns7gBVg3jASaW5VZS6XhumUwmudJatXsSng7).
 
 - "Latent: Search notes": an empty answer with `cut > 0` shows "No notes match closely enough."; otherwise "No matching notes." as today.
 - "Latent: Show related notes": an empty answer with `cut > 0` shows "No notes match closely enough."; otherwise "No related notes found." as today (for a note target the cut cannot empty the list, so this shows only for a note whose neighbours are all filtered out, which stays "No related notes found.").
 - No link to weaker matches (L17b does that in the query view). The dialogs log nothing new.
 
-### Q8. Calibration (Proposed)
+### Q8. Calibration (accepted by Christoph on 2026-12-10)
+
+Routine, kept as proposed, accepted at gate P (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU).
 
 - **Script:** `tests-model/measure-relevance.cjs`, npm script `measure:relevance` (`node tests-model/measure-relevance.cjs <vault> [<vault>…]`), like `test:model`: needs `.models/` (fetched by `tests-model/helpers.cjs`), not in CI, not a `*.test.cjs` file (so `test:model` does not run it). It reads each vault through the real chunker and reader (`loadSource` of `core/vault-index`), embeds with the real model in Node as `test:model` does, builds a real `KeywordIndex`, and runs every query through `relevance.ts` at each level.
 - **Query set:** `tests-model/relevance-queries.json`, about 100 queries, at least a third German: answerable on the dev vault, answerable on the German fixture, near misses (tech, not in either), off topic. Queries only, written for this file; no vault text in the repo.
@@ -88,7 +106,9 @@ Routine, kept as in the draft (not put to him): logging under `retrieval` in the
 - **Output:** per group: the best cosine (min, median, max), hits kept per level (min / median / max), off-topic queries with any hit per level, answerable queries whose expected first note is not first; the cosine distribution of random section pairs; note-to-note best and tenth neighbours. It prints numbers only, no note text or path except the expected-note check (pass/fail per query id).
 - **How the numbers land:** APPLY runs it, writes the table into this file's "Calibration" section and sets `DEFAULT_MODEL.relevance` and `LEVEL_STEP`. If no floor keeps at least 90 % of the answerable queries' first hits while dropping every off-topic query at `Normal`, APPLY stops and reports (UPDATE).
 
-### Q9. Logging (Proposed)
+### Q9. Logging (accepted by Christoph on 2026-12-10)
+
+Routine, kept as proposed, accepted at gate P (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU).
 
 Source `retrieval`, in the existing debug lines, no new line, details only (never in the message):
 
@@ -99,9 +119,11 @@ Source `retrieval`, in the existing debug lines, no new line, details only (neve
 
 Never the query, a term, a stop word, a path, a heading or a per-hit score or similarity, at any level. `topSimilarity` is a number about the model, not content; it is what a user sends to re-calibrate. The recording-log test proves the fields and that no query word, stop word or path appears (redaction already replaces a `query` key; these lines carry none). `public-api`'s `API call` line is untouched (L17b).
 
-### Q10. ADR (Proposed)
+### Q10. ADR (accepted by Christoph on 2026-12-10)
 
-Yes: [ADR 0013](../../../docs/adr/0013-relevance-thresholds-belong-to-the-model.md), "Relevance thresholds belong to the model; the user picks a level", status **Proposed**. It constrains every future model (each needs measured numbers in its catalog entry), L17b's API option (a level, never a number) and L11's MCP tools, and spans retrieval, embedding-model and plugin-settings. Only Christoph accepts it.
+Christoph's question 5 of 5, "ADR 0013", answer "a": accept as drafted (cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU).
+
+Yes: [ADR 0013](../../../docs/adr/0013-relevance-thresholds-belong-to-the-model.md), "Relevance thresholds belong to the model; the user picks a level", status **Accepted** (by Christoph on 2026-12-10, cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU). It constrains every future model (each needs measured numbers in its catalog entry), L17b's API option (a level, never a number) and L11's MCP tools, and spans retrieval, embedding-model and plugin-settings.
 
 ## Libraries
 
@@ -182,4 +204,4 @@ Filled in by APPLY (task 4.1) from `npm run measure:relevance`: the table per gr
 
 ## Open Questions
 
-Q1 to Q10 above, each **Proposed** with a pick, and ADR 0013 (**Proposed**) wait for gate P.
+None is open: Q1 to Q10 and ADR 0013 were accepted by Christoph at gate P on 2026-12-10 (see "Decisions").

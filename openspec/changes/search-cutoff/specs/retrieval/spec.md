@@ -66,7 +66,7 @@ The keyword ranking of a search SHALL ignore the query's English, German, French
 - **THEN** that note is a hit
 
 ### Requirement: A keyword hit matches at least half of the query's words
-A section ranked by keywords SHALL pass the cutoff only when it matches at least half of the query's counted words, rounded up: one of one or two, two of three or four, and so on. A word SHALL count as matched as keyword matching defines it (exact, as the last word's prefix, or one edit away).
+A section ranked by keywords SHALL pass the cutoff only when it matches at least half of the query's counted words, rounded up: one of one or two, two of three or four, and so on. A word SHALL count as matched as keyword matching defines it (exact, as the last word's prefix, one edit away, or with two neighbouring letters swapped).
 
 #### Scenario: Three words, one matched
 - **GIVEN** a section that contains `kafka` and neither `partition` nor `rebalancing`
@@ -147,9 +147,9 @@ With "Result cutoff" at `Off`, a search and a related call SHALL return the same
 The cutoff SHALL see only notes the index scope and the call's filter let through: an excluded, undecided or filtered-out note SHALL NOT set the best similarity, SHALL NOT be counted in any cutoff count, and every hit that passes SHALL still be checked with the index scope before it is returned.
 
 #### Scenario: A close note that is excluded
-- **GIVEN** an excluded note that would be the best match of a query, and other notes just within the drop of it but far within the drop of each other
+- **GIVEN** an excluded note that would be the best match of a query, and other notes above the floor that lie more than the drop below the excluded note but within the drop of each other
 - **WHEN** a search for that query runs
-- **THEN** the excluded note is no hit, and the other notes are judged against the best of themselves
+- **THEN** the excluded note is no hit, and the other notes are hits, judged against the best of themselves
 
 ### Requirement: The cutoff is logged with counts only
 The debug lines of each search and each related call (source `retrieval`) SHALL also carry the cutoff: the level that ran, the counts below the floor, below the drop, of keyword hits matching too few words, of stop words removed and of candidates cut, the hits per band, and the best similarity rounded to two decimals. No log line SHALL hold the query, a term, a stop word, a path, a heading or a single hit's score or similarity.

@@ -1,6 +1,6 @@
 # 0013. Relevance thresholds belong to the model; the user picks a level
 
-- Status: Proposed
+- Status: Accepted (by Christoph on 2026-12-10, cmsg_01JFeYtwwdns7gBVg3jASaW52XM76cWAPjP99A33PYcvcU)
 - Date: 2026-12-10
 - Capabilities: retrieval, embedding-model, plugin-settings, and later public-api, mcp-endpoint and query-view
 
