@@ -7,6 +7,7 @@
   "scripts": {
     "test": "node --test \"tests/*.test.cjs\"",
     "test:model": "node --test --test-timeout=900000 \"tests-model/*.test.cjs\"",
+    "measure:relevance": "node tests-model/measure-relevance.cjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/obsidian-latent/tsconfig.json",
     "api:types": "tsc -p packages/obsidian-latent/tsconfig.api.json",

@@ -154,7 +154,40 @@ Limits: one mostly English vault, 32 hand-written queries, an approximated chunk
 
 ## Calibration
 
-Filled in by APPLY (task 4.1) from `npm run measure:relevance`: the table per group and level, the chosen preset and `LEVEL_STEP`, and the date and commit it ran at.
+Run on 2026-12-10 by APPLY-1 at `49a4d4c` with `npm run measure:relevance -- <dev vault>` and the preset as drafted (0.80 / 0.02 / 0.07 / 0.05, `LEVEL_STEP` 0.02). 103 queries, 47 of them German. Dev vault: 219 notes, 856 sections. German fixture: 21 notes, 31 sections.
+
+**The stop condition of Q8 is met, so neither the preset nor `LEVEL_STEP` was set from this run (task 4.1 stays open).** On the dev vault 4 of 27 off-topic queries still return hits at `Normal`, at every floor from 0.775 to 0.84 (more below), because they survive by keywords, not by meaning:
+
+| Query id | Counted terms | Matched in the vault by |
+| --- | --- | --- |
+| `off-de-01` | `backe`, `sauerteigbrot` | `back` (one edit from `backe`) |
+| `off-de-03` | `koche`, `risotto` | `woche` (one edit from `koche`) |
+| `off-en-09` | `bouldering`, `grades` | `grade` (one edit from `grades`) |
+| `off-en-03` | `won`, `2022`, `football`, `world`, `cup` | `won`, `world`, `cup` and others, as typed |
+
+Task 6.1 expects no hit for `Wie koche ich Risotto`, which this rule cannot give.
+
+| Vault, group (queries) | Best cosine min / median / max | `Off` | `Loose` | `Normal` | `Strict` |
+| --- | --- | --- | --- | --- | --- |
+| dev, answerable (39): expected note first | 0.811 / 0.885 / 0.952 | 34 | 32 | 32 | 32 |
+| dev, answerable: expected note among the hits | | 36 | 38 | 38 | 36 |
+| fixture, answerable (21): expected note first | 0.757 / 0.825 / 0.881 | 21 | 20 | 18 | 18 |
+| dev, near miss (16): with any hit | 0.754 / 0.787 / 0.817 | 16 | 12 | 6 | 4 |
+| dev, off topic (27): with any hit | 0.711 / 0.751 / 0.790 | 27 | 6 | 4 | 4 |
+| fixture, near miss (16): with any hit | 0.698 / 0.748 / 0.780 | 16 | 0 | 0 | 0 |
+| fixture, off topic (27): with any hit | 0.664 / 0.703 / 0.783 | 27 | 1 | 0 | 0 |
+
+Hits kept per query (min / median / max): dev answerable 2 / 10 / 10 at `Normal`, fixture answerable 0 / 1 / 3. The paraphrase scenario passes at `Normal`.
+
+Floor sweep at `Normal`, all vaults (drop 0.05, 0.07 and 0.09 give the same counts). "Lost" counts answerable queries whose expected note is first at `Off` (55) and not first at the floor:
+
+| Floor | Expected note first (of 60) | Lost | Off topic with a hit | Near miss with a hit |
+| --- | --- | --- | --- | --- |
+| 0.775 | 52 | 4 | 7 | 15 |
+| 0.785 | 52 | 4 | 5 | 11 |
+| 0.790 to 0.840 | 49 to 51 | 5 to 7 | 4 | 4 to 7 |
+
+Similarities: random section pairs p50 / p90 / p99 0.758 / 0.812 / 0.876 (dev) and 0.740 / 0.793 / 0.869 (fixture). Note-to-note best neighbour p10 / p50 / p90 0.877 / 0.909 / 0.951 (dev), tenth 0.835 / 0.869 / 0.896 (dev).
 
 ## Risks / Trade-offs
 
