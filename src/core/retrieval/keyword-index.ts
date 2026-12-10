@@ -60,6 +60,8 @@ const BOOSTS = { title: 3, aliases: 3, headings: 2, tags: 2, properties: 1, text
 const FIELDS = Object.keys(BOOSTS);
 const PREFIX_LETTERS = 3;
 const FUZZY_LETTERS = 5;
+/** From this many letters a typo match counts toward the cutoff's half rule (search-cutoff design Q3). */
+const TYPO_COUNT_LETTERS = 7;
 
 /** What a swapped spelling weighs against the word as typed (as minisearch weighs a fuzzy match). */
 const SWAP_WEIGHT = 0.45;
@@ -207,7 +209,11 @@ export class KeywordIndex implements KeywordSink {
     return { notes: this.notes.size, sections: this.sections.size };
   }
 
-  /** The sections that match any term, best first (BM25+), each with how many of the terms it matches. */
+  /**
+   * The sections that match any term, best first (BM25+), each with how many of the terms it matches. A
+   * short term counts only as typed (or as the last word's prefix): matched by a typo, its section is
+   * found but the term is not counted.
+   */
   search(terms: readonly string[], options: KeywordSearchOptions): KeywordEntry[] {
     if (terms.length === 0) return [];
     // A property no longer in "Indexed properties" must not match while its note waits to be read again.
@@ -227,10 +233,16 @@ export class KeywordIndex implements KeywordSink {
       fuzzy: (term) => (term.length >= FUZZY_LETTERS ? 1 : false),
       filter: (result) => options.allow((this.sections.get(result.id as number) as RankedSection).path),
     });
-    return results.slice(0, options.candidates).map((result) => ({
-      section: this.sections.get(result.id as number) as RankedSection,
+    const last = terms[terms.length - 1];
+    return results.slice(0, options.candidates).map((result) => {
       // A swapped spelling counts as the term it was made from.
-      matched: new Set(result.queryTerms.map((term) => swaps.get(term) ?? term)).size,
-    }));
+      const reported = new Set(result.queryTerms.map((term) => swaps.get(term) ?? term));
+      const asTyped = (term: string): boolean =>
+        result.terms.some((found) => found === term || (term === last && term.length >= PREFIX_LETTERS && found.startsWith(term)));
+      return {
+        section: this.sections.get(result.id as number) as RankedSection,
+        matched: [...reported].filter((term) => term.length >= TYPO_COUNT_LETTERS || asTyped(term)).length,
+      };
+    });
   }
 }

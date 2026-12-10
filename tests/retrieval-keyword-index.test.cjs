@@ -191,6 +191,22 @@ test('matched counts exact, last-word prefix, one-edit and swapped spellings', (
   assert.deepEqual(matchedOf({ 'a.md': 'Lakehouse' }, 'Lakehuose architecture'), [['a.md', 1]]);
 });
 
+test('a typo match counts only for a term of seven letters or more', () => {
+  // The section is still found: it is only not counted.
+  assert.deepEqual(matchedOf({ 'a.md': 'Woche' }, 'koche risotto'), [['a.md', 0]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'grade' }, 'grades bouldering'), [['a.md', 0]]);
+  // Swapped letters, below the limit.
+  assert.deepEqual(matchedOf({ 'a.md': 'zebra' }, 'zebar giraffe'), [['a.md', 0]]);
+  // Six letters do not count, seven do.
+  assert.deepEqual(matchedOf({ 'a.md': 'planet' }, 'planat giraffe'), [['a.md', 0]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'planets' }, 'planats giraffe'), [['a.md', 1]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'Lakehouse' }, 'Lakehuose architecture'), [['a.md', 1]]);
+  // Exact and last-word prefix matches count at any length; the prefix is the last word's only.
+  assert.deepEqual(matchedOf({ 'a.md': 'Woche' }, 'risotto woche'), [['a.md', 1]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'grades' }, 'bouldering grad'), [['a.md', 1]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'grades' }, 'grad bouldering'), []);
+});
+
 test('a term matched twice counts once', () => {
   // As typed in one section, and in the title and the text.
   assert.deepEqual(matchedOf({ 'zebra.md': 'zebra zebra' }, 'zebra giraffe'), [['zebra.md', 1]]);
