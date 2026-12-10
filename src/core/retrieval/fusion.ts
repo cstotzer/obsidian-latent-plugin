@@ -50,7 +50,7 @@ export function bestPerSection(parts: Iterable<ScoredSection>): ScoredSection[] 
 export function bestPerNote<T extends RankedSection | { readonly section: RankedSection }>(ranking: readonly T[]): T[] {
   const seen = new Set<string>();
   return ranking.filter((entry) => {
-    const { path } = 'section' in entry ? entry.section : (entry as RankedSection);
+    const { path } = 'section' in entry ? entry.section : entry;
     return !seen.has(path) && seen.add(path);
   });
 }
