@@ -19,7 +19,7 @@ Every group ends with `npm test`, `npm run lint`, `npm run typecheck`, `npm run 
 
 ## 4. Docs
 
-- [ ] 4.1 `AGENTS.md`: the status line names the `search-cutoff-term-weight` change; the "Retrieval" pitfall's relevance-cutoff part says that the keyword half is by weight (IDF over the sections the call may return, computed in `keyword-index.ts` from the search's own results, no table kept), a word no allowed section holds is left out, the rule is the same at every level, and the weights follow the filter and scope (design E3); never a weight in a log. `docs/architecture.md`: one sentence where it describes the cutoff (weights from the keyword search, the rule in `relevance.ts`). No other doc (`docs/api.md` "The fake" unchanged).
+- [x] 4.1 `AGENTS.md`: the status line names the `search-cutoff-term-weight` change; the "Retrieval" pitfall's relevance-cutoff part says that the keyword half is by weight (IDF over the sections the call may return, computed in `keyword-index.ts` from the search's own results, no table kept), a word no allowed section holds is left out, the rule is the same at every level, and the weights follow the filter and scope (design E3); never a weight in a log. `docs/architecture.md`: one sentence where it describes the cutoff (weights from the keyword search, the rule in `relevance.ts`). No other doc (`docs/api.md` "The fake" unchanged).
 
 ## 5. Checks
 
