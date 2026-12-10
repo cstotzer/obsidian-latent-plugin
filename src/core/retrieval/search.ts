@@ -17,6 +17,7 @@ import { bestPerNote, candidateCount, fuse } from './fusion';
 import { allowFor, fillHits } from './hits';
 import type { KeywordIndex, RankedSection } from './keyword-index';
 import type { QueryEmbedder } from './query-embedder';
+import type { Band } from './relevance';
 import type { SearchScopes } from './search-scopes';
 import { SEARCH_MODES, validateRequest, type SearchMode, type SearchOptions, type SearchRequest } from './request';
 import { queryTerms } from './text';
@@ -38,6 +39,8 @@ export interface SearchHit {
   readonly snippet: string;
   /** In (0, 1]; orders the hits of one response only. */
   readonly score: number;
+  /** How the hit passed the relevance cutoff; absent with the cutoff off. Core only: not in the API. */
+  readonly band?: Band;
 }
 
 export interface SearchResponse {
@@ -174,7 +177,7 @@ export class SearchService {
     let vectorHits = 0;
     let partial = false;
     if (mode !== 'semantic') {
-      const ranking = timed('keyword', () => reduce(deps.keywords.search(terms, { allow, candidates: cut })));
+      const ranking = timed('keyword', () => reduce(deps.keywords.search(terms, { allow, candidates: cut }).map(({ section }) => section)));
       keywordHits = ranking.length;
       rankings.push(ranking);
       partial ||= status.keywordNotIndexed !== 0;

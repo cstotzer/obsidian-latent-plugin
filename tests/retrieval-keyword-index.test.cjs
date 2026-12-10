@@ -26,7 +26,7 @@ function setup({ files = retrievalFiles(), indexed = ['summary'] } = {}) {
   for (const [path, text] of Object.entries(files)) put(path, text);
   const search = (query, { allow = () => true, candidates = 50 } = {}) =>
     index.search(queryTerms(query).terms, { allow, candidates });
-  const paths = (query, options) => [...new Set(search(query, options).map((hit) => hit.path))];
+  const paths = (query, options) => [...new Set(search(query, options).map((hit) => hit.section.path))];
   return { index, put, search, paths, entries, properties };
 }
 
@@ -60,12 +60,12 @@ test('two neighbouring letters swapped are one typo (spec scenario "A typo")', (
 
 test('an exact word ranks above a swapped one', () => {
   const { search } = setup({ files: { 'a.md': 'from', 'b.md': 'zebar', 'c.md': 'zebra' } });
-  assert.deepEqual(search('zebra').map((hit) => hit.path).slice(0, 1), ['c.md']);
+  assert.deepEqual(search('zebra').map((hit) => hit.section.path).slice(0, 1), ['c.md']);
 });
 
 test('a title match ranks above a text match', () => {
   const { search } = setup();
-  assert.equal(search('lakehouse')[0].path, 'Notes/Lakehouse.md');
+  assert.equal(search('lakehouse')[0].section.path, 'Notes/Lakehouse.md');
 });
 
 test('aliases and nested tags are searchable', () => {
@@ -90,12 +90,12 @@ test('a property taken from "Indexed properties" stops matching before the note 
 
 test('a hit carries the heading path with ordinals and the lines', () => {
   const { search } = setup({ files: { 'a.md': '# X\n\nzebra\n\n# X\n\ngiraffe' } });
-  assert.deepEqual(search('giraffe'), [{ path: 'a.md', headings: [{ text: 'X', ordinal: 2 }], lines: [6, 6] }]);
+  assert.deepEqual(search('giraffe'), [{ section: { path: 'a.md', headings: [{ text: 'X', ordinal: 2 }], lines: [6, 6] }, matched: 1 }]);
 });
 
 test('a note with no section is found by its title', () => {
   const { search, index } = setup({ files: { 'Zebrafish.md': '---\ntags: [x]\n---\n' } });
-  assert.deepEqual(search('zebrafish'), [{ path: 'Zebrafish.md', headings: [], lines: [0, 0] }]);
+  assert.deepEqual(search('zebrafish'), [{ section: { path: 'Zebrafish.md', headings: [], lines: [0, 0] }, matched: 1 }]);
   assert.deepEqual(index.stats(), { notes: 1, sections: 1 });
 });
 
@@ -178,4 +178,22 @@ test('heldLines: a note with no section holds no lines, its placeholder is not t
   const { index, put } = setup({ files: {} });
   put('empty.md', '');
   assert.deepEqual(index.heldLines('empty.md', []), { held: true, lines: null });
+});
+
+// --- search-cutoff design Q3: how many of the query's terms a section matches ------------------------
+
+const matchedOf = (files, query) => setup({ files }).search(query).map((hit) => [hit.section.path, hit.matched]);
+
+test('matched counts exact, last-word prefix, one-edit and swapped spellings', () => {
+  assert.deepEqual(matchedOf({ 'a.md': 'kafka partition' }, 'kafka partition rebalancing'), [['a.md', 2]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'kafka datenplattform' }, 'kafka datenplat'), [['a.md', 2]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'Lakehouse' }, 'Lakehouze architecture'), [['a.md', 1]]);
+  assert.deepEqual(matchedOf({ 'a.md': 'Lakehouse' }, 'Lakehuose architecture'), [['a.md', 1]]);
+});
+
+test('a term matched twice counts once', () => {
+  // As typed in one section, and in the title and the text.
+  assert.deepEqual(matchedOf({ 'zebra.md': 'zebra zebra' }, 'zebra giraffe'), [['zebra.md', 1]]);
+  // Typed and swapped spellings of one term.
+  assert.deepEqual(matchedOf({ 'a.md': 'zebra zebar' }, 'zebra'), [['a.md', 1]]);
 });

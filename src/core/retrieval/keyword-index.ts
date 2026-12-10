@@ -10,6 +10,7 @@ import type { NoteContent, NoteStamp } from '../ports/note-reader';
 import { formatPropertyValue } from '../vault-index/embedded-text';
 import type { KeywordSink } from '../vault-index/keyword-sink';
 import { sameHeadings, type HeadingStep, type Section } from '../vault-index/sections';
+import type { KeywordEntry } from './relevance';
 import { foldTerm, tokenize } from './text';
 
 /** A section as the rankings name it. */
@@ -68,16 +69,16 @@ const SWAPPED_BOOSTS = Object.fromEntries(Object.entries(BOOSTS).map(([field, bo
  * The spellings with two neighbouring letters swapped, for words long enough for a typo: one typo to
  * the writer, but two edits to minisearch's fuzzy match.
  */
-function swapped(terms: readonly string[]): string[] {
-  const out = new Set<string>();
+function swapped(terms: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
   for (const term of terms) {
     if (term.length < FUZZY_LETTERS) continue;
     for (let i = 0; i + 1 < term.length; i++) {
-      if (term[i] !== term[i + 1]) out.add(term.slice(0, i) + term[i + 1] + term[i] + term.slice(i + 2));
+      if (term[i] !== term[i + 1]) out.set(term.slice(0, i) + term[i + 1] + term[i] + term.slice(i + 2), term);
     }
   }
   for (const term of terms) out.delete(term);
-  return [...out];
+  return out;
 }
 
 const signature = (names: ReadonlySet<string>): string => JSON.stringify([...names].sort());
@@ -206,8 +207,8 @@ export class KeywordIndex implements KeywordSink {
     return { notes: this.notes.size, sections: this.sections.size };
   }
 
-  /** The sections that match any term, best first (BM25+). */
-  search(terms: readonly string[], options: KeywordSearchOptions): RankedSection[] {
+  /** The sections that match any term, best first (BM25+), each with how many of the terms it matches. */
+  search(terms: readonly string[], options: KeywordSearchOptions): KeywordEntry[] {
     if (terms.length === 0) return [];
     // A property no longer in "Indexed properties" must not match while its note waits to be read again.
     const current = signature(this.deps.indexedProperties());
@@ -215,9 +216,9 @@ export class KeywordIndex implements KeywordSink {
     const swaps = swapped(terms);
     const typed = terms.join(' ');
     const query: Query =
-      swaps.length === 0
+      swaps.size === 0
         ? typed
-        : { combineWith: 'OR', queries: [typed, { queries: [swaps.join(' ')], prefix: false, fuzzy: false, boost: SWAPPED_BOOSTS }] };
+        : { combineWith: 'OR', queries: [typed, { queries: [[...swaps.keys()].join(' ')], prefix: false, fuzzy: false, boost: SWAPPED_BOOSTS }] };
     const results = this.engine.search(query, {
       fields: outdated ? FIELDS.filter((field) => field !== 'properties') : FIELDS,
       boost: BOOSTS,
@@ -226,6 +227,10 @@ export class KeywordIndex implements KeywordSink {
       fuzzy: (term) => (term.length >= FUZZY_LETTERS ? 1 : false),
       filter: (result) => options.allow((this.sections.get(result.id as number) as RankedSection).path),
     });
-    return results.slice(0, options.candidates).map((result) => this.sections.get(result.id as number) as RankedSection);
+    return results.slice(0, options.candidates).map((result) => ({
+      section: this.sections.get(result.id as number) as RankedSection,
+      // A swapped spelling counts as the term it was made from.
+      matched: new Set(result.queryTerms.map((term) => swaps.get(term) ?? term)).size,
+    }));
   }
 }
