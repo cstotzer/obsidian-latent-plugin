@@ -115,3 +115,11 @@ test('a hit is shown like a search hit and opens its note at its section', async
   await settle();
   assert.deepEqual(opened, [{ newLeaf: false, file: 'a.md', state: { eState: { line: 7 } } }]);
 });
+
+test('an empty answer the cutoff emptied says that nothing matches closely enough (search-cutoff design Q7)', async () => {
+  for (const [cut, text] of [[2, 'No notes match closely enough.'], [0, 'No related notes found.']]) {
+    const { modal, show } = setup();
+    await show((call) => call.resolve(answer([], { cut })));
+    assert.equal(modal.emptyStateText, text);
+  }
+});

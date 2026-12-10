@@ -38,7 +38,8 @@ import { diagnosticsSection, type DiagnosticsSettings } from './core/diagnostics
 import { embeddingSection, type EmbeddingSettings } from './core/embedding/settings';
 import { KeywordIndex } from './core/retrieval/keyword-index';
 import { QueryEmbedder } from './core/retrieval/query-embedder';
-import { searchScopesSection, type SearchScopeSettings } from './core/retrieval/settings';
+import { resultCutoffSection, searchScopesSection, type ResultCutoffSettings, type SearchScopeSettings } from './core/retrieval/settings';
+import type { CutoffLevel } from './core/retrieval/relevance';
 import { SectionReader } from './core/retrieval/read-section';
 import { FindNoteService } from './core/retrieval/find-note';
 import { LinksService } from './core/retrieval/links';
@@ -72,6 +73,7 @@ import type { CopyLogOutcome, IndexActions, OpenFolderOutcome, SettingsContext }
 import { diagnosticsGroup } from './ui/settings/diagnostics-group';
 import { embeddingGroup } from './ui/settings/embedding-group';
 import { indexScopeGroup } from './ui/settings/index-scope-group';
+import { searchGroup } from './ui/settings/search-group';
 import { searchScopesGroup } from './ui/settings/search-scopes-group';
 import { LatentSettingTab } from './ui/settings/settings-tab';
 import { vaultIndexGroup } from './ui/settings/vault-index-group';
@@ -85,17 +87,19 @@ interface Values {
   diagnostics: DiagnosticsSettings;
   embedding: EmbeddingSettings;
   indexScope: IndexScopeSettings;
+  search: ResultCutoffSettings;
   searchScopes: SearchScopeSettings;
 }
 const sections: SectionList<Values> = {
   diagnostics: diagnosticsSection,
   embedding: embeddingSection,
   indexScope: indexScopeSection,
+  search: resultCutoffSection,
   searchScopes: searchScopesSection,
 };
 
 /** The groups of the settings tab; a capability adds one line here. */
-const groups = [embeddingGroup, indexScopeGroup, vaultIndexGroup, searchScopesGroup, diagnosticsGroup];
+const groups = [embeddingGroup, indexScopeGroup, vaultIndexGroup, searchGroup, searchScopesGroup, diagnosticsGroup];
 
 const LOG_FOLDER_NAME = 'logs';
 
@@ -230,6 +234,7 @@ export default class LatentPlugin extends Plugin {
       logger,
       { keywords, store: sectionStore, vaultIndex, scope: indexScope, scopes: searchScopes, vault: vaultNotes, reader: noteReader },
       downloads,
+      () => store.get('search').resultCutoff,
     );
     const indexSync = this.createIndexSync(logger, vaultIndex, noteReader, indexScope);
     // One notice follows every build by hand, and the first run on its own into an empty index.
@@ -406,6 +411,8 @@ export default class LatentPlugin extends Plugin {
       readonly store: PersistentSectionStore;
     },
     downloads: ModelDownloads,
+    /** "Result cutoff" as it is now. */
+    cutoff: () => CutoffLevel,
   ): SearchService {
     const embedder = this.embedder;
     if (!embedder) throw new Error('The embedder is created first.');
@@ -415,7 +422,15 @@ export default class LatentPlugin extends Plugin {
       modelMissing: () => index.vaultIndex.status().modelMissing,
     });
     this.queryEmbedder = queryEmbedder;
-    const shared = { ...index, queryEmbedder, now: (): number => performance.now(), log: logger.forSource('retrieval') };
+    const shared = {
+      ...index,
+      queryEmbedder,
+      cutoff,
+      // Of the model in use: a new model brings its own (ADR 0013).
+      relevance: () => DEFAULT_MODEL.relevance,
+      now: (): number => performance.now(),
+      log: logger.forSource('retrieval'),
+    };
     const searchService = new SearchService(shared);
     this.searchService = searchService;
     this.relatedService = new RelatedService(shared);

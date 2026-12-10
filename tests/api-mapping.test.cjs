@@ -98,3 +98,9 @@ test('a section with an outline: each entry field by field; without one, no outl
   assert.deepEqual(mapSection({ ...section, outline: [] }, links).outline, []);
   assert.equal('outline' in mapSection(section, links), false);
 });
+
+test('the cutoff stays in core: no band on a hit and no cut on a response (search-cutoff design Q4)', () => {
+  const response = mapResponse({ results: [{ ...noteHit, band: 'strong' }], partial: false, mode: 'hybrid', cut: 3 }, links);
+  assert.equal('band' in response.results[0], false);
+  assert.equal('cut' in response, false);
+});

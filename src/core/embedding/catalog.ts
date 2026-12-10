@@ -21,6 +21,21 @@ export interface ModelFile {
   readonly urls: readonly string[];
 }
 
+/**
+ * What "close enough" means for one model (retrieval, ADR 0013): cosine similarities that decide
+ * which hits the relevance cutoff keeps. Only this catalog writes these numbers.
+ */
+export interface RelevancePreset {
+  /** The least similarity of a section to a query. */
+  readonly floor: number;
+  /** The width of the band below `floor` that a keyword match confirms. */
+  readonly weakBand: number;
+  /** How far below the best hit of a query a hit may lie. */
+  readonly drop: number;
+  /** How far below the best neighbour of a note or section a neighbour may lie. */
+  readonly relatedDrop: number;
+}
+
 export interface ModelEntry {
   readonly id: string;
   /** The model's name as transformers.js knows it (also the cache path prefix). */
@@ -37,6 +52,8 @@ export interface ModelEntry {
   readonly passagePrefix: string;
   /** The model, tokenizer and configuration files the pipeline reads. */
   readonly files: readonly ModelFile[];
+  /** Measured on this model with `npm run measure:relevance`; a new model brings its own. */
+  readonly relevance: RelevancePreset;
 }
 
 /** Parts of this size are requested with a `Range` header (8 MiB). */
@@ -66,6 +83,8 @@ export const DEFAULT_MODEL: ModelEntry = {
   normalize: true,
   queryPrefix: '',
   passagePrefix: '',
+  // From `npm run measure:relevance`; they change with the model (ADR 0013).
+  relevance: { floor: 0.8, weakBand: 0.02, drop: 0.07, relatedDrop: 0.05 },
   files: [
     modelFile('model', 'onnx/model_quantized.onnx', 97858099, '704c1ebca5fbb7cd83ced41827658ac4c9990c64f7f2874d22b78044e5022e22'),
     modelFile('tokenizer', 'tokenizer.json', 25301671, '51947676cae1f991fa51c6b9a24e14ee5460e5f0b9f692f13bb3159829d1592a'),

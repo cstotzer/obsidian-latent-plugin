@@ -266,7 +266,8 @@ test('the debug line says a scope applied and no line holds a scope name or a fi
 
 test('a long section is one hit; scores, snippet and keys are as in a search', async () => {
   const long = `## Long\n\n${Array.from({ length: 80 }, (_, i) => `zebra sentence number ${i} of the long section.`).join('\n\n')}`;
-  const run = await relatedSetup({ files: { 'src.md': 'zebra', 'long.md': long, 'other.md': 'nothing at all' } });
+  // Off: the test needs a second, distant neighbour, which Normal would drop.
+  const run = await relatedSetup({ files: { 'src.md': 'zebra', 'long.md': long, 'other.md': 'nothing at all' }, resultCutoff: 'off' });
   assert.ok(run.store.sectionsOf('long.md').length >= 3);
   const { results } = await run.related({ path: 'src.md' }, { level: 'section' });
   assert.deepEqual(results.map((hit) => hit.locator.path), ['long.md', 'other.md']);
@@ -309,6 +310,7 @@ test('one debug line per call with counts and times', async () => {
   assert.deepEqual(rest, {
     target: 'path', level: 'note', limit: 10, filters: ['folder'], scoped: false, returned: 1, dropped: 0, unread: 0,
     partial: false, modelLoaded: false, textCut: false,
+    relevance: 'normal', belowFloor: 0, belowDrop: 0, cut: 0, topSimilarity: 1,
   });
   assert.equal(candidates, 1);
   assert.deepEqual(Object.keys(ms), ['embed', 'vector', 'snippets', 'total']);
@@ -345,4 +347,65 @@ test('no line holds a word of the text or a path', async () => {
   await run.exclude('folder: Privat');
   await assert.rejects(run.related({ path: 'Privat/Gehalt.md' }));
   assert.doesNotMatch(JSON.stringify(run.relatedLog), /Gehalt|Anneliese|Privat|zebra|\.md/);
+});
+
+// --- the relevance cutoff (search-cutoff design Q5, Q9) ----------------------------------------------
+
+/** A vector at cosine `similarity` to the note `source` (and to a free text). */
+const at = (similarity) => {
+  const vector = new Float32Array(384);
+  vector[0] = similarity;
+  vector[1] = Math.sqrt(1 - similarity * similarity);
+  return vector;
+};
+const bySimilarity = (text) => {
+  const marked = /sim(\d{3})/.exec(text);
+  return at(marked ? Number(marked[1]) / 1000 : 1);
+};
+const cutoffSetup = (notes, options) => relatedSetup({ files: notes, vectorFor: bySimilarity, ...options });
+const NEIGHBOURS = { 'source.md': 'source', 'close.md': 'sim950', 'distant.md': 'sim860' };
+const FAR = { 'source.md': 'source', 'a.md': 'sim500', 'b.md': 'sim400' };
+
+test('a note target returns only the close neighbour, and a section target the same way', async () => {
+  const run = await cutoffSetup(NEIGHBOURS);
+  const response = await run.related({ path: 'source.md' });
+  assert.deepEqual(response.results.map((hit) => hit.locator.path), ['close.md']);
+  assert.equal(response.cut, 1);
+  assert.deepEqual(await run.hitPaths({ locator: { path: 'source.md', headings: [] } }), ['close.md']);
+});
+
+test('a note whose neighbours are all far still returns its best', async () => {
+  const run = await cutoffSetup(FAR);
+  assert.deepEqual(await run.hitPaths({ path: 'source.md' }), ['a.md']);
+});
+
+test('a free text below the floor returns nothing, as a complete answer', async () => {
+  const run = await cutoffSetup({ 'a.md': 'sim790', 'b.md': 'sim700' });
+  const response = await run.related({ text: 'Wie backe ich Sauerteigbrot?' });
+  assert.deepEqual([response.results, response.partial], [[], false]);
+  assert.equal(response.cut, 2);
+});
+
+test('a free text at the floor passes within the drop', async () => {
+  const run = await cutoffSetup({ 'a.md': 'sim900', 'b.md': 'sim840', 'c.md': 'sim820' });
+  assert.deepEqual(await run.hitPaths({ text: 'x' }), ['a.md', 'b.md']);
+});
+
+test('off: every candidate, no cut', async () => {
+  const run = await cutoffSetup(NEIGHBOURS, { resultCutoff: 'off' });
+  const response = await run.related({ path: 'source.md' });
+  assert.deepEqual(response.results.map((hit) => hit.locator.path), ['close.md', 'distant.md']);
+  assert.equal(response.cut, 0);
+});
+
+test('the debug line holds the cutoff counts and the rounded best similarity, no path and no text', async () => {
+  const run = await cutoffSetup({ 'Ordner/source.md': 'Anneliese source', 'Ordner/b.md': 'sim868', 'c.md': 'sim500' });
+  await run.related({ path: 'Ordner/source.md' });
+  await run.related({ text: 'Gehaltsverhandlung' });
+  const [note, text] = run.relatedLog.filter((entry) => entry.message === 'Related').map((entry) => entry.details[0]);
+  assert.deepEqual([note.relevance, note.belowFloor, note.belowDrop, note.cut, note.topSimilarity], ['normal', 0, 1, 1, 0.87]);
+  // The text is the query: it is the source note's own direction.
+  assert.deepEqual([text.relevance, text.topSimilarity], ['normal', 1]);
+  assert.ok(text.belowFloor > 0);
+  assert.doesNotMatch(JSON.stringify(run.relatedLog), /Gehaltsverhandlung|Anneliese|Ordner|\.md/);
 });

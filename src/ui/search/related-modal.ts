@@ -7,7 +7,7 @@ import { isSearchError, type NotReadyReason } from '../../core/retrieval/errors'
 import type { RelatedService } from '../../core/retrieval/related';
 import type { SearchHit } from '../../core/retrieval/search';
 import { openHit } from './open-hit';
-import { renderHit } from './search-modal';
+import { NOTHING_CLOSE, renderHit } from './search-modal';
 
 const SHOWN_HITS = 20;
 /** Sections, not notes, are asked for: only a section hit says where in its note it is. */
@@ -82,11 +82,11 @@ export class RelatedModal extends SuggestModal<SearchHit> {
   private async fetch(): Promise<SearchHit[]> {
     this.showLine('Finding related notes…');
     try {
-      const { results, partial } = await this.deps.service.related(
+      const { results, partial, cut } = await this.deps.service.related(
         { path: this.deps.path },
         { level: 'section', limit: ASKED_SECTIONS, signal: this.call.signal },
       );
-      this.emptyStateText = 'No related notes found.';
+      this.emptyStateText = results.length === 0 && cut > 0 ? NOTHING_CLOSE : 'No related notes found.';
       this.showLine(partial ? 'Partial: some notes are not indexed yet.' : '');
       return onePerNote(results);
     } catch (error) {

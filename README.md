@@ -53,6 +53,8 @@ The command **Latent: Search notes** (desktop and phone) searches the notes in s
 
 The dialog says **Keyword search only** when results come from words alone: while the embedding model is not on the device, cannot be loaded or no vectors are built yet (also for the short moment the model is loading). Keyword search works on every device, also with **Index on this device** off: for it, Latent reads the notes in scope when Obsidian starts and keeps their words in memory only, never on disk. **Pause** stops that reading too. With **Index on this device** off, vectors are only as current as your last build.
 
+Notes that are not close enough to your search are left out, so you may get only a few hits, or **No notes match closely enough.** Set how strict this is with **Result cutoff** in Latent's settings, group **Search**: **Off** always shows the closest notes, even when none is about your search; **Loose**, **Normal** (the default) and **Strict** show fewer, closer notes as they get stricter. It also applies to related notes and to plugins that search through Latent.
+
 **Partial: some notes are not indexed yet** means the results may miss notes that are still being read or embedded.
 
 ### The search panel

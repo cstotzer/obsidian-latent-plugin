@@ -36,7 +36,7 @@ export function allowFor(where: Filter | undefined, { scope, vault, reader }: Al
   };
 }
 
-export function hitOf({ section, score }: ScoredSection, level: SearchLevel, snippet: string, lines: readonly [number, number]): SearchHit {
+export function hitOf({ section, score, band }: ScoredSection, level: SearchLevel, snippet: string, lines: readonly [number, number]): SearchHit {
   const { path, headings } = section;
   const locator: Locator =
     level === 'note'
@@ -47,7 +47,7 @@ export function hitOf({ section, score }: ScoredSection, level: SearchLevel, sni
           ...(headings.some((step) => step.ordinal > 1) ? { headingOrdinals: headings.map((step) => step.ordinal) } : {}),
           lines,
         };
-  return { locator, title: titleOf(path), snippet, score };
+  return { locator, title: titleOf(path), snippet, score, ...(band ? { band } : {}) };
 }
 
 export interface FillRequest {

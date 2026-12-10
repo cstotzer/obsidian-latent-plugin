@@ -464,7 +464,7 @@ const { recordingLog: keywordLog } = require('./helpers/recording-log.cjs');
 const { KeywordIndex } = loadRetrieval('core/retrieval/keyword-index.ts');
 
 const realKeywords = () => new KeywordIndex({ log: keywordLog().log, now: () => 0, indexedProperties: () => new Set() });
-const found = (keywords, word) => keywords.search([word], { allow: () => true, candidates: 10 }).map((hit) => hit.path);
+const found = (keywords, word) => keywords.search([word], { allow: () => true, candidates: 10 }).map((hit) => hit.section.path);
 
 test('nothing of the keyword index and no note text is saved', async () => {
   const { index, keywords, device } = setup({ files: { 'a.md': 'Zebrastreifen' }, keywords: realKeywords() });

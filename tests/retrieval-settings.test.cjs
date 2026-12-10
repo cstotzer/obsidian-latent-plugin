@@ -70,3 +70,31 @@ test('the store saves the section next to other keys with one change event and n
   assert.equal(store.storage.data.settingsVersion, 1);
   assert.deepEqual(events, [['searchScopes']]);
 });
+
+// --- "Result cutoff" (search-cutoff design Q6) -----------------------------------------------------
+
+const { resultCutoffSection, searchTabGroup } = loadSource('core/retrieval/settings.ts');
+
+test('the cutoff defaults to normal; nothing fell back', () => {
+  assert.deepEqual(resultCutoffSection.read({}), { value: { resultCutoff: 'normal' }, fellBack: [] });
+});
+
+test('each of the four values is read and written back', () => {
+  for (const level of ['off', 'loose', 'normal', 'strict']) {
+    const read = resultCutoffSection.read({ resultCutoff: level });
+    assert.deepEqual(read, { value: { resultCutoff: level }, fellBack: [] });
+    assert.deepEqual(resultCutoffSection.write(read.value), { resultCutoff: level });
+  }
+});
+
+test('any other stored value falls back to normal and names the key, never the value', () => {
+  for (const stored of ['SECRET', 0.8, null, ['strict']]) {
+    const read = resultCutoffSection.read({ resultCutoff: stored });
+    assert.deepEqual([read.value.resultCutoff, read.fellBack], ['normal', ['resultCutoff']]);
+    assert.equal(JSON.stringify(read).includes('SECRET'), false);
+  }
+});
+
+test('the Search group is between Index and Search scopes', () => {
+  assert.deepEqual(searchTabGroup, { id: 'search', heading: 'Search', order: 350 });
+});

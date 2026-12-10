@@ -1,26 +1,30 @@
 // The search service (hybrid-search design D1, D6 to D8, D11, D12): ranks by keywords and by meaning,
 // fuses both, and returns hits that carry only a path, headings, lines, a title, a snippet and a
 // score. The index scope is asked about every note that is ranked and again about every hit, and a
-// note is read only after it said yes.
+// note is read only after it said yes. Each ranking passes the relevance cutoff (relevance.ts) before
+// they are fused.
 //
 // Logging (source `retrieval`): modes, kinds, counts and times; never the query, a term, a filter
-// value, a property name, a heading, a snippet, note text or a path, at any level.
+// value, a property name, a heading, a snippet, note text, a path or a single similarity, at any level;
+// of the cutoff only its level, counts and the best similarity rounded to two decimals.
 
 import type { Log } from '../diagnostics/logger';
+import type { RelevancePreset } from '../embedding/catalog';
 import type { IndexScope } from '../index-scope/scope';
 import type { NoteReader } from '../ports/note-reader';
 import type { VaultNotes } from '../ports/vault-notes';
 import type { SectionStore } from '../vault-index/store';
 import type { VaultIndex } from '../vault-index/vault-index';
 import { checkAborted, errorKind, isSearchError, SearchError } from './errors';
-import { bestPerNote, candidateCount, fuse } from './fusion';
+import { bestPerNote, candidateCount, fuse, sectionKey, type FusionEntry } from './fusion';
 import { allowFor, fillHits } from './hits';
 import type { KeywordIndex, RankedSection } from './keyword-index';
 import type { QueryEmbedder } from './query-embedder';
+import { cutRankings, roundSimilarity, thresholdsFor, type Band, type CutoffLevel, type KeywordEntry, type MeaningEntry } from './relevance';
 import type { SearchScopes } from './search-scopes';
 import { SEARCH_MODES, validateRequest, type SearchMode, type SearchOptions, type SearchRequest } from './request';
 import { queryTerms } from './text';
-import { rankVectors } from './vector-search';
+import { scoreVectors } from './vector-search';
 
 export interface Locator {
   readonly path: string;
@@ -38,6 +42,8 @@ export interface SearchHit {
   readonly snippet: string;
   /** In (0, 1]; orders the hits of one response only. */
   readonly score: number;
+  /** How the hit passed the relevance cutoff; absent with the cutoff off. Core only: not in the API. */
+  readonly band?: Band;
 }
 
 export interface SearchResponse {
@@ -45,6 +51,8 @@ export interface SearchResponse {
   readonly partial: boolean;
   /** What ran. */
   readonly mode: SearchMode;
+  /** Candidates the relevance cutoff dropped from every ranking; 0 with the cutoff off. Core only. */
+  readonly cut: number;
 }
 
 /** Why a default search would answer by keyword alone. */
@@ -80,6 +88,10 @@ export interface SearchServiceDeps {
   readonly vault: Pick<VaultNotes, 'facts'>;
   readonly reader: Pick<NoteReader, 'read' | 'stamp'>;
   readonly queryEmbedder: Pick<QueryEmbedder, 'embed' | 'unavailable' | 'modelChanged'>;
+  /** "Result cutoff" as it is now. */
+  readonly cutoff: () => CutoffLevel;
+  /** The thresholds of the model in use. */
+  readonly relevance: () => RelevancePreset;
   /** A clock in milliseconds. */
   readonly now: () => number;
   readonly log: Log;
@@ -92,6 +104,13 @@ interface Timings {
   fuse: number;
   snippets: number;
   total: number;
+}
+
+/** How many of the returned hits passed by each band. */
+function bandsOf(hits: readonly SearchHit[]): Record<Band, number> {
+  const bands = { strong: 0, weak: 0, keyword: 0 };
+  for (const { band } of hits) if (band) bands[band]++;
+  return bands;
 }
 
 export class SearchService {
@@ -151,12 +170,15 @@ export class SearchService {
       return result;
     };
     checkAborted(signal);
-    const { terms, dropped: ignoredTerms } = queryTerms(request.query);
+    const relevance = deps.cutoff();
+    // Off is the search as it was without a cutoff: stop words count.
+    const { terms, dropped: ignoredTerms, stopWords = 0 } = queryTerms(request.query, { stopWords: relevance !== 'off' });
     const allow = allowFor(request.where, deps);
     // At level `note` a ranking is cut only after it is reduced to notes.
     const candidates = candidateCount(limit);
-    const cut = level === 'note' ? Number.MAX_SAFE_INTEGER : candidates;
-    const reduce = (ranking: RankedSection[]): RankedSection[] => (level === 'note' ? bestPerNote(ranking).slice(0, candidates) : ranking);
+    const perRanking = level === 'note' ? Number.MAX_SAFE_INTEGER : candidates;
+    const reduce = <T extends { readonly section: RankedSection }>(ranking: T[]): T[] =>
+      level === 'note' ? bestPerNote(ranking).slice(0, candidates) : ranking;
 
     let vector: Float32Array | null = null;
     let modelLoaded = false;
@@ -167,26 +189,31 @@ export class SearchService {
       checkAborted(signal);
     }
 
-    const rankings: RankedSection[][] = [];
     // Read where the rankings run: an index can finish while the query is embedded.
     const status = deps.vaultIndex.status();
-    let keywordHits = 0;
-    let vectorHits = 0;
+    let keyword: KeywordEntry[] | null = null;
+    let meaning: MeaningEntry[] | null = null;
     let partial = false;
     if (mode !== 'semantic') {
-      const ranking = timed('keyword', () => reduce(deps.keywords.search(terms, { allow, candidates: cut })));
-      keywordHits = ranking.length;
-      rankings.push(ranking);
+      keyword = timed('keyword', () => reduce(deps.keywords.search(terms, { allow, candidates: perRanking })));
       partial ||= status.keywordNotIndexed !== 0;
     }
     if (vector) {
       const query = vector;
-      const ranking = timed('vector', () => reduce(rankVectors(deps.store, query, allow, cut)));
-      vectorHits = ranking.length;
-      rankings.push(ranking);
+      meaning = timed('vector', () => reduce(scoreVectors(deps.store, query, allow, perRanking)));
       partial ||= status.notIndexed !== 0;
     }
     const ran: SearchMode = !vector ? 'keyword' : mode === 'semantic' ? 'semantic' : 'hybrid';
+    // Each ranking is cut before they are fused, and only the survivors are.
+    let outcome: ReturnType<typeof cutRankings> | null = null;
+    if (relevance !== 'off') {
+      const { floor, weakBand, drop } = thresholdsFor(deps.relevance(), relevance);
+      const key = level === 'note' ? (section: RankedSection) => section.path : sectionKey;
+      outcome = cutRankings({ meaning, keyword, counted: terms.length, floor, weakBand, drop, key });
+    }
+    const survivors = (entries: readonly { readonly section: RankedSection }[] | null, kept: FusionEntry[] | null | undefined) =>
+      entries ? [kept ?? entries.map(({ section }) => section)] : [];
+    const rankings = [...survivors(keyword, outcome?.keyword), ...survivors(meaning, outcome?.meaning)];
     const fused = timed('fuse', () => fuse(rankings, level));
 
     const from = deps.now();
@@ -202,17 +229,25 @@ export class SearchService {
       scoped: request.scoped,
       terms: terms.length,
       ignoredTerms,
-      keywordHits,
-      vectorHits,
+      keywordHits: keyword?.length ?? 0,
+      vectorHits: meaning?.length ?? 0,
       fused: fused.length,
       returned: filled.results.length,
       dropped: filled.dropped,
       unread: filled.unread,
       partial,
       modelLoaded,
+      relevance,
+      belowFloor: outcome?.counts.belowFloor ?? 0,
+      belowDrop: outcome?.counts.belowDrop ?? 0,
+      keywordUnderMatched: outcome?.counts.keywordUnderMatched ?? 0,
+      stopWords,
+      cut: outcome?.counts.cut ?? 0,
+      bands: bandsOf(filled.results),
+      topSimilarity: roundSimilarity(meaning?.[0]?.similarity ?? null),
       ms,
     });
-    return { results: filled.results, partial, mode: ran };
+    return { results: filled.results, partial, mode: ran, cut: outcome?.counts.cut ?? 0 };
   }
 
   /**

@@ -70,3 +70,25 @@ test('the revision is the commit in every model address, and the dtype is q8 (in
   }
   assert.equal(DEFAULT_MODEL.dtype, 'q8');
 });
+
+// --- relevance thresholds (search-cutoff, ADR 0013) -------------------------------------------------
+
+/** Throws unless the entry has all four thresholds, each in (0, 1), the band and drops below the floor. */
+function assertRelevance(entry) {
+  assert.ok(entry.relevance, `${entry.id} has relevance thresholds`);
+  const { floor, weakBand, drop, relatedDrop } = entry.relevance;
+  for (const [name, value] of Object.entries({ floor, weakBand, drop, relatedDrop })) {
+    assert.ok(typeof value === 'number' && value > 0 && value < 1, `${entry.id}: ${name} is in (0, 1)`);
+  }
+  for (const value of [weakBand, drop, relatedDrop]) assert.ok(value < floor, `${entry.id}: the band and drops are below the floor`);
+}
+
+test('every model entry carries its four relevance thresholds', () => {
+  assertRelevance(DEFAULT_MODEL);
+});
+
+test('an entry without relevance thresholds fails the check', () => {
+  const { relevance, ...without } = DEFAULT_MODEL;
+  assert.ok(relevance);
+  assert.throws(() => assertRelevance(without), /has relevance thresholds/);
+});

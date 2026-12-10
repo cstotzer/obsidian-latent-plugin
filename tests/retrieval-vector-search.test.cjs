@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { rankVectors } = loadSource('core/retrieval/vector-search.ts');
+const { rankVectors, scoreVectors } = loadSource('core/retrieval/vector-search.ts');
 const { MemorySectionStore } = loadSource('core/vault-index/store.ts');
 
 function storeOf(notes) {
@@ -63,4 +63,15 @@ test('a skipped section takes no candidate place; the next one fills it', () => 
   });
   assert.deepEqual(paths(ranking), ['c.md']);
   assert.ok(!seen.includes('b.md'), 'skip is asked only after allow');
+});
+
+// --- search-cutoff design Q1: the scores reach the cut --------------------------------------------
+
+test('scoreVectors: the same order and cap as the ranking, each section with its best similarity', () => {
+  const scored = scoreVectors(store, query, () => true, 10);
+  assert.deepEqual(scored.map((entry) => entry.section), rankVectors(store, query, () => true, 10));
+  // The best part of a.md, and the stored 32-bit values.
+  assert.deepEqual(scored.map((entry) => entry.similarity), [0.9, 0.7, 0.5].map(Math.fround));
+  assert.deepEqual(scoreVectors(store, query, () => true, 2).map((entry) => entry.section.path), ['a.md', 'c.md']);
+  assert.deepEqual(scoreVectors(store, query, () => true, 10, (section) => section.path === 'a.md').map((entry) => entry.section.path), ['c.md', 'b.md']);
 });

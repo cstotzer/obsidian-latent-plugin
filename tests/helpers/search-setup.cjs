@@ -30,13 +30,24 @@ function storedScopes(scopes) {
   return scopes.map(({ name, filter, where }) => ({ name, filter: filter ?? JSON.stringify(where) }));
 }
 
-async function searchSetup({ files = retrievalFiles(), build = true, start = true, scopes = [], ...options } = {}) {
+async function searchSetup({
+  files = retrievalFiles(),
+  build = true,
+  start = true,
+  scopes = [],
+  // "Result cutoff" as the settings hold it (change `cutoffState.level` in a test), the model's
+  // thresholds, and the vector of a text for both indexing and queries.
+  resultCutoff = 'normal',
+  preset = DEFAULT_MODEL.relevance,
+  vectorFor = conceptVector,
+  ...options
+} = {}) {
   const keywordLog = recordingLog();
   const keywords = new KeywordIndex({ log: keywordLog.log, now: () => 0, indexedProperties: () => new Set(['summary']) });
   const run = setup({ files, keywords, ...options });
   run.embedder.embed = async (texts) => {
     run.embedder.batches.push(texts);
-    return { vectors: texts.map(conceptVector), tokens: texts.map(() => 10), ms: 1 };
+    return { vectors: texts.map(vectorFor), tokens: texts.map(() => 10), ms: 1 };
   };
   if (build) await run.index.build();
   run.embedder.loads = 0;
@@ -57,7 +68,10 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
     scope: run.scope,
     log: scopeLog.log,
   });
+  const cutoffState = { level: resultCutoff };
   const deps = {
+    cutoff: () => cutoffState.level,
+    relevance: () => preset,
     keywords,
     store: run.store,
     vaultIndex: run.index,
@@ -73,7 +87,7 @@ async function searchSetup({ files = retrievalFiles(), build = true, start = tru
   if (start) service.start();
   const search = (query, searchOptions) => service.search(query, searchOptions);
   const paths = async (query, searchOptions) => (await search(query, searchOptions)).results.map((hit) => hit.locator.path);
-  return { ...run, service, deps, queryEmbedder, search, paths, searchLog: entries, searchScopes, scopeState, scopeLogEntries: scopeLog.entries, keywords, keywordEntries: keywordLog.entries };
+  return { ...run, service, deps, queryEmbedder, search, paths, cutoffState, searchLog: entries, searchScopes, scopeState, scopeLogEntries: scopeLog.entries, keywords, keywordEntries: keywordLog.entries };
 }
 
 module.exports = { searchSetup, conceptVector, storedScopes };

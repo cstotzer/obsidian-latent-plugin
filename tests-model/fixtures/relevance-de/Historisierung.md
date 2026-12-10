@@ -1,0 +1,1 @@
+Ändert sich ein Attribut einer Dimension, kann man den alten Wert überschreiben oder eine neue Version der Zeile mit Gültigkeitszeitraum anlegen. Die zweite Variante heisst Typ 2 und erlaubt Auswertungen zum damaligen Stand.

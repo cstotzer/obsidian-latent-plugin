@@ -65,3 +65,34 @@ test('at level note the rankings meet by path, and the better ranked section sta
   const hits = fuse([[section('b.md', 'B'), section('a.md', 'Spät')], [section('a.md', 'Früh')]], 'note');
   assert.deepEqual(names(hits), ['a.md#Früh', 'b.md#B']);
 });
+
+// --- search-cutoff design Q1, Q4: the band of a survivor -------------------------------------------
+
+const banded = (path, heading, band) => ({ ...section(path, heading), band });
+
+test('fuse carries the band, the better one when a section is in both rankings, and the scores do not change', () => {
+  const rankings = [
+    [banded('a.md', 'X', 'keyword'), banded('b.md', 'Y', 'keyword'), banded('c.md', 'Z', 'keyword')],
+    [banded('a.md', 'X', 'weak'), banded('b.md', 'Y', 'strong')],
+  ];
+  const hits = fuse(rankings, 'section');
+  assert.deepEqual(hits.map((hit) => [hit.section.path, hit.band]), [['a.md', 'weak'], ['b.md', 'strong'], ['c.md', 'keyword']]);
+  const plain = fuse(rankings.map((ranking) => ranking.map(({ band, ...rest }) => rest)), 'section');
+  assert.deepEqual(hits.map((hit) => hit.score), plain.map((hit) => hit.score));
+  assert.ok(plain.every((hit) => !('band' in hit)));
+  assert.ok(hits.every((hit) => !('band' in hit.section)));
+});
+
+test('at level note the better band of any section of the note wins', () => {
+  const hits = fuse([[banded('a.md', 'X', 'keyword')], [banded('a.md', 'Y', 'strong')]], 'note');
+  assert.deepEqual(hits.map((hit) => hit.band), ['strong']);
+});
+
+test('bestPerNote keeps the score fields of the entry it keeps', () => {
+  const ranking = [
+    { section: section('a.md', 'X'), similarity: 0.9 },
+    { section: section('a.md', 'Y'), similarity: 0.8 },
+    { section: section('b.md', 'Z'), similarity: 0.7 },
+  ];
+  assert.deepEqual(bestPerNote(ranking), [ranking[0], ranking[2]]);
+});

@@ -155,3 +155,11 @@ test('closing stops the search and the timer', async () => {
   assert.equal(calls[0].options.signal.aborted, true);
   assert.equal(timers.pendingCount, 0);
 });
+
+test('an empty answer the cutoff emptied says that nothing matches closely enough (search-cutoff design Q7)', async () => {
+  const { modal, ask } = setup();
+  await ask('australia', (call) => call.resolve(answer([], { cut: 3 })));
+  assert.equal(modal.emptyStateText, 'No notes match closely enough.');
+  await ask('australien', (call) => call.resolve(answer([], { cut: 0 })));
+  assert.equal(modal.emptyStateText, 'No matching notes.');
+});
