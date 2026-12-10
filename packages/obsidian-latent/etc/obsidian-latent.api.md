@@ -13,7 +13,7 @@ export interface AppLike {
 }
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | 'relevance' | (string & {});
 
 // @public
 export type Filter = {
@@ -55,6 +55,7 @@ export function getAPI(app: AppLike, version: 1): LatentV1 | undefined;
 export interface Hit {
     readonly link: string;
     readonly locator: Locator;
+    readonly match?: Match;
     readonly score: number;
     readonly snippet: string;
     readonly title: string;
@@ -172,6 +173,9 @@ export interface Locator {
 }
 
 // @public
+export type Match = 'strong' | 'weak' | 'keyword' | (string & {});
+
+// @public
 export type MatchedOn = 'title' | 'alias' | 'path' | (string & {});
 
 // @public
@@ -208,6 +212,7 @@ export interface ReadSectionOptions {
 export interface RelatedOptions {
     readonly level?: SearchLevel;
     readonly limit?: number;
+    readonly relevance?: Relevance;
     readonly scope?: string;
     readonly signal?: AbortSignal;
     readonly where?: Filter;
@@ -223,6 +228,9 @@ export type RelatedTarget = {
 };
 
 // @public
+export type Relevance = 'all' | 'loose' | 'normal' | 'strict';
+
+// @public
 export type SearchLevel = 'section' | 'note';
 
 // @public
@@ -233,6 +241,7 @@ export interface SearchOptions {
     readonly level?: SearchLevel;
     readonly limit?: number;
     readonly mode?: SearchMode;
+    readonly relevance?: Relevance;
     readonly scope?: string;
     readonly signal?: AbortSignal;
     readonly where?: Filter;
@@ -240,6 +249,7 @@ export interface SearchOptions {
 
 // @public
 export interface SearchResponse {
+    readonly cut?: number;
     readonly mode: SearchMode;
     readonly partial: boolean;
     readonly results: readonly Hit[];

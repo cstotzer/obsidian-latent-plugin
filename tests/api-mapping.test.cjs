@@ -99,8 +99,17 @@ test('a section with an outline: each entry field by field; without one, no outl
   assert.equal('outline' in mapSection(section, links), false);
 });
 
-test('the cutoff stays in core: no band on a hit and no cut on a response (search-cutoff design Q4)', () => {
-  const response = mapResponse({ results: [{ ...noteHit, band: 'strong' }], partial: false, mode: 'hybrid', cut: 3 }, links);
-  assert.equal('band' in response.results[0], false);
-  assert.equal('cut' in response, false);
+// --- the relevance cutoff (search-cutoff-api design Q2, pick 9) --------------------------------------
+
+test('a band becomes `match` and `cut` is copied, both only when core has them, and no other key', () => {
+  const banded = { ...sectionHit, band: 'weak' };
+  const answer = mapResponse({ results: [banded, noteHit], partial: false, mode: 'hybrid', cut: 3 }, links);
+  assert.deepStrictEqual(Object.keys(answer), ['results', 'partial', 'mode', 'cut']);
+  assert.equal(answer.cut, 3);
+  assert.deepStrictEqual(Object.keys(answer.results[0]), ['locator', 'title', 'link', 'snippet', 'score', 'match']);
+  assert.equal(answer.results[0].match, 'weak');
+  assert.ok(!('match' in answer.results[1]));
+  assert.ok(!('cut' in mapResponse(core(), links)));
+  assert.equal(mapResponse({ results: [], partial: false, mode: 'hybrid', cut: 0 }, links).cut, 0);
+  assertPlain(answer);
 });

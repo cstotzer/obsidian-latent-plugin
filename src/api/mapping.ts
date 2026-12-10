@@ -20,12 +20,12 @@ function mapLocator({ path, headings, headingOrdinals, lines }: CoreLocator): Lo
 
 const linkFor = ({ path, headings }: CoreLocator, links: LinkText): string => links.linkText(path, headings);
 
-function mapHit({ locator, title, snippet, score }: SearchHit, links: LinkText): Hit {
-  return { locator: mapLocator(locator), title, link: linkFor(locator, links), snippet, score };
+function mapHit({ locator, title, snippet, score, band }: SearchHit, links: LinkText): Hit {
+  return { locator: mapLocator(locator), title, link: linkFor(locator, links), snippet, score, ...(band ? { match: band } : {}) };
 }
 
-export function mapResponse({ results, partial, mode }: CoreSearchResponse, links: LinkText): SearchResponse {
-  return { results: results.map((hit) => mapHit(hit, links)), partial, mode };
+export function mapResponse({ results, partial, mode, cut }: CoreSearchResponse, links: LinkText): SearchResponse {
+  return { results: results.map((hit) => mapHit(hit, links)), partial, mode, ...(cut === undefined ? {} : { cut }) };
 }
 
 function mapOutlineEntry({ level, heading, line, locator }: CoreOutlineEntry): OutlineEntry {

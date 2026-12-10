@@ -13,8 +13,10 @@ import type {
   LinkHit,
   LinksResponse,
   Locator,
+  Match,
   NoteMatch,
   OutlineEntry,
+  Relevance,
   SearchResponse,
   SearchScope,
   SectionText,
@@ -90,6 +92,11 @@ export interface FakeLatentOptions {
   readonly scopes?: readonly FakeScope[];
   /** The links between the notes, answered by `links`; none by default. */
   readonly links?: FakeLinks;
+  /**
+   * The cutoff level a `search` or `related` uses when it names none, as the user's "Result cutoff"
+   * is in Latent. `all` by default, so that no hit is cut (Latent's own default is `normal`).
+   */
+  readonly relevance?: Relevance;
 }
 
 /** Drives the fake from a test. */
@@ -122,8 +129,18 @@ export interface FakeLatent {
   readonly control: FakeControl;
 }
 
-const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline'];
+const FEATURES: readonly string[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline', 'relevance'];
 const SNIPPET_LENGTH = 160;
+/** The share of the best candidate's words a neighbour of a note or section needs, per level. */
+const NEIGHBOUR_SHARE: Readonly<Record<Exclude<Relevance, 'all'>, number>> = { strict: 3 / 4, normal: 1 / 2, loose: 0 };
+
+/** How a candidate passed at a level, or null when it is cut. `share` is of the query's words it holds. */
+function matchOf(share: number, best: number, level: Exclude<Relevance, 'all'>, neighbour: boolean, byMeaning: boolean): Match | null {
+  if (neighbour) return share >= best * NEIGHBOUR_SHARE[level] ? (byMeaning ? 'strong' : 'keyword') : null;
+  if (level === 'strict' ? share < 1 : level === 'normal' && share < 1 / 2) return null;
+  if (!byMeaning) return 'keyword';
+  return share >= 1 / 2 ? 'strong' : 'weak';
+}
 /** A note with this many neighbours or more is a hub. */
 const HUB_DEGREE = 30;
 
@@ -260,12 +277,16 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     return structuredClone(defined<IndexStatus>({ state: 'ready', counts, semantic, ...overrides }));
   };
 
-  /** The sections that hold any of the words, best first, then by path and line. */
+  /**
+   * The sections that hold any of the words, best first, then by path and line, with the cutoff on
+   * them; `cut` is absent when none ran. A `neighbour` ranking (of a note or section) is judged
+   * against its best candidate.
+   */
   function rank(
     terms: readonly string[],
-    { level, limit, where }: RankedRequest,
-    skip: (path: string, section: Section) => boolean = () => false,
-  ): Hit[] {
+    { level, limit, where, relevance }: RankedRequest,
+    { neighbour = false, byMeaning = semantic, skip = () => false }: { neighbour?: boolean; byMeaning?: boolean; skip?: (path: string, section: Section) => boolean } = {},
+  ): { hits: Hit[]; cut?: number } {
     const wanted = [...new Set(terms)];
     const matches = where ? compileFilter(where) : null;
     const scored: { path: string; section: Section; score: number }[] = [];
@@ -281,8 +302,15 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     // The sort keeps the order of path and line among equal scores.
     scored.sort((a, b) => b.score - a.score);
     const seen = new Set<string>();
-    const hits = level === 'note' ? scored.filter(({ path }) => !seen.has(path) && seen.add(path)) : scored;
-    return hits.slice(0, limit).map(({ path, section, score }) => {
+    const candidates = level === 'note' ? scored.filter(({ path }) => !seen.has(path) && seen.add(path)) : scored;
+    const cutoff = relevance ?? options.relevance ?? 'all';
+    const best = candidates[0]?.score ?? 0;
+    const passed = candidates.flatMap((candidate): (typeof candidate & { match?: Match })[] => {
+      if (cutoff === 'all') return [candidate];
+      const match = matchOf(candidate.score, best, cutoff, neighbour, byMeaning);
+      return match ? [{ ...candidate, match }] : [];
+    });
+    const hits = passed.slice(0, limit).map(({ path, section, score, match }): Hit => {
       const headings = level === 'note' ? null : section.headings;
       return {
         locator: locatorOf(path, headings, level === 'note' ? undefined : section.lines),
@@ -290,16 +318,26 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
         link: linkOf(path, headings),
         snippet: section.text.slice(0, SNIPPET_LENGTH),
         score,
+        ...(match ? { match } : {}),
       };
     });
+    return { hits, ...(cutoff === 'all' ? {} : { cut: candidates.length - passed.length }) };
   }
+
+  /** A ranking as a response; `cut` only when a cutoff ran. */
+  const responseOf = ({ hits, cut }: { hits: Hit[]; cut?: number }, mode: SearchResponse['mode']): SearchResponse => ({
+    results: hits,
+    partial: partial(),
+    mode,
+    ...(cut === undefined ? {} : { cut }),
+  });
 
   const partial = (): boolean => status().state !== 'ready';
 
   function search(request: SearchRequest): SearchResponse {
     const { mode } = request;
     if (mode === 'semantic' && !semantic) throw createLatentError('not-ready', 'model-missing');
-    return { results: rank(tokenize(request.query), request), partial: partial(), mode: semantic ? mode : 'keyword' };
+    return responseOf(rank(tokenize(request.query), request, { byMeaning: semantic && mode !== 'keyword' }), semantic ? mode : 'keyword');
   }
 
   /** The note, after the exclusion was asked: an excluded one is never looked at. */
@@ -315,20 +353,19 @@ export function createFakeLatent(options: FakeLatentOptions): FakeLatent {
     const { target, level } = request;
     if (target.kind === 'text') {
       if (!semantic) throw createLatentError('not-ready', 'model-missing');
-      return { results: rank(tokenize(target.text), request), partial: partial(), mode: 'semantic' };
+      return responseOf(rank(tokenize(target.text), request), 'semantic');
     }
     const { parsed } = noteAt(target.path);
     if (!semantic) throw createLatentError('not-ready', 'no-vectors');
     const sources =
       target.kind === 'path' ? parsed.sections : parsed.sections.filter((section) => sameHeadings(section.headings, target.headings));
     if (target.kind === 'section' && sources.length === 0) throw createLatentError('not-found');
-    const results = rank(
-      sources.flatMap((section) => wordsOf(target.path, section)),
-      request,
-      (path, section) =>
+    const ranked = rank(sources.flatMap((section) => wordsOf(target.path, section)), request, {
+      neighbour: true,
+      skip: (path, section) =>
         path === target.path && (level === 'note' || target.kind === 'path' || sameHeadings(section.headings, target.headings)),
-    );
-    return { results, partial: partial(), mode: 'semantic' };
+    });
+    return responseOf(ranked, 'semantic');
   }
 
   function readSection({ path, headings, lines: given, maxChars, outline }: ReadRequest): SectionText {

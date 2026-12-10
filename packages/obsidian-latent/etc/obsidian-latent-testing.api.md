@@ -34,7 +34,7 @@ export interface ConformanceFixture {
 }
 
 // @public
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | 'relevance';
 
 // @public
 export interface ConformanceOptions {
@@ -70,6 +70,7 @@ export interface FakeLatentOptions {
     readonly excluded?: readonly string[];
     readonly links?: FakeLinks;
     readonly notes: Readonly<Record<string, FakeNote>>;
+    readonly relevance?: Relevance;
     readonly returnableProperties?: readonly string[];
     readonly scopes?: readonly FakeScope[];
     readonly semantic?: boolean;
@@ -95,7 +96,7 @@ export interface FakeScope {
 }
 
 // @public
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | 'relevance' | (string & {});
 
 // @public
 export type Filter = {
@@ -134,6 +135,7 @@ export interface FindNoteResponse {
 export interface Hit {
     readonly link: string;
     readonly locator: Locator;
+    readonly match?: Match;
     readonly score: number;
     readonly snippet: string;
     readonly title: string;
@@ -238,6 +240,9 @@ export interface Locator {
 }
 
 // @public
+export type Match = 'strong' | 'weak' | 'keyword' | (string & {});
+
+// @public
 export type MatchedOn = 'title' | 'alias' | 'path' | (string & {});
 
 // @public
@@ -274,6 +279,7 @@ export interface ReadSectionOptions {
 export interface RelatedOptions {
     readonly level?: SearchLevel;
     readonly limit?: number;
+    readonly relevance?: Relevance;
     readonly scope?: string;
     readonly signal?: AbortSignal;
     readonly where?: Filter;
@@ -289,6 +295,9 @@ export type RelatedTarget = {
 };
 
 // @public
+export type Relevance = 'all' | 'loose' | 'normal' | 'strict';
+
+// @public
 export function runConformance(name: string, createBackend: (fixture: ConformanceFixture) => ConformanceBackend | Promise<ConformanceBackend>, options: ConformanceOptions): void;
 
 // @public
@@ -302,6 +311,7 @@ export interface SearchOptions {
     readonly level?: SearchLevel;
     readonly limit?: number;
     readonly mode?: SearchMode;
+    readonly relevance?: Relevance;
     readonly scope?: string;
     readonly signal?: AbortSignal;
     readonly where?: Filter;
@@ -309,6 +319,7 @@ export interface SearchOptions {
 
 // @public
 export interface SearchResponse {
+    readonly cut?: number;
     readonly mode: SearchMode;
     readonly partial: boolean;
     readonly results: readonly Hit[];

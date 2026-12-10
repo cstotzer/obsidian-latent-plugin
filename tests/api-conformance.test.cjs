@@ -22,6 +22,7 @@ const fake = (options) => (fixture) => {
 
 runConformance('fake', fake(), { test });
 runConformance('fake keyword-only', fake({ semantic: false }), { test });
+runConformance('fake with a cutoff', fake({ relevance: 'normal' }), { test });
 
 const logs = { api: [], retrieval: [], other: [] };
 

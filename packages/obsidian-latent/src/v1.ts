@@ -10,13 +10,27 @@ import type { LatentErrorCode } from './errors';
  * A feature of the API, for `supports`. An open enum: ask `supports` before using a feature that is
  * newer than 1.0.
  */
-export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | (string & {});
+export type Feature = 'search' | 'related' | 'read-section' | 'events' | 'link' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | 'relevance' | (string & {});
 
 /** What a hit stands for: one section of a note, or a whole note. */
 export type SearchLevel = 'section' | 'note';
 
 /** How a search ranks: by meaning and keywords, by meaning alone, or by keywords alone. */
 export type SearchMode = 'hybrid' | 'semantic' | 'keyword';
+
+/**
+ * How hard `search` and `related` drop hits that are not close enough. `all` runs no cutoff and gives
+ * everything the ranking holds; `loose`, `normal` and `strict` drop more, in that order.
+ */
+export type Relevance = 'all' | 'loose' | 'normal' | 'strict';
+
+/**
+ * How a hit passed the cutoff. An open enum: a later 1.x may add values, so treat one you do not know
+ * like `strong` (it passed; only `weak` asks for care). `strong`: close in meaning. `weak`: a little
+ * less close in meaning, and it shares words with the query. `keyword`: it shares most of the query's
+ * words.
+ */
+export type Match = 'strong' | 'weak' | 'keyword' | (string & {});
 
 /** How a property filter compares. */
 export type PropertyOperator = 'exists' | 'eq' | 'ne' | 'contains' | 'lt' | 'lte' | 'gt' | 'gte';
@@ -54,6 +68,14 @@ export interface SearchOptions {
    * `supports('scopes')` first.
    */
   readonly scope?: string;
+  /**
+   * How hard to drop hits that are not close enough. Without it the user's setting "Result cutoff"
+   * applies; `all` runs no cutoff. A caller may ask for stricter or looser than the setting: the
+   * cutoff is about quality, not access control, and never reaches notes the user excluded. Rejects
+   * `invalid-argument` for any other value. Check `supports('relevance')` first; without it the option
+   * is ignored.
+   */
+  readonly relevance?: Relevance;
   /** Stops the call, which then rejects with `aborted`. */
   readonly signal?: AbortSignal;
 }
@@ -75,6 +97,14 @@ export interface RelatedOptions {
    * `supports('scopes')` first.
    */
   readonly scope?: string;
+  /**
+   * How hard to drop hits that are not close enough. Without it the user's setting "Result cutoff"
+   * applies; `all` runs no cutoff. A caller may ask for stricter or looser than the setting: the
+   * cutoff is about quality, not access control, and never reaches notes the user excluded. Rejects
+   * `invalid-argument` for any other value. Check `supports('relevance')` first; without it the option
+   * is ignored.
+   */
+  readonly relevance?: Relevance;
   /** Stops the call, which then rejects with `aborted`. */
   readonly signal?: AbortSignal;
 }
@@ -256,6 +286,11 @@ export interface Hit {
   readonly snippet: string;
   /** In (0, 1]. Scores rank the hits within one response only; do not compare them across responses. */
   readonly score: number;
+  /**
+   * How the hit passed the cutoff; absent when no cutoff ran (`relevance: 'all'`, or the user turned
+   * "Result cutoff" off and the call named no level).
+   */
+  readonly match?: Match;
 }
 
 /** The answer of `search` and `related`. */
@@ -266,6 +301,12 @@ export interface SearchResponse {
   readonly partial: boolean;
   /** What ran, which may differ from what was asked. */
   readonly mode: SearchMode;
+  /**
+   * How many candidates the cutoff dropped, `0` included; absent when no cutoff ran. Hits left out only
+   * because of `limit` do not count. Read it as a flag, not a measure: it depends on `limit`. `results`
+   * empty with `cut` above 0 means nothing in the vault is close enough.
+   */
+  readonly cut?: number;
 }
 
 /** The answer of `readSection`: a heading with everything under it, as the note is now. */
