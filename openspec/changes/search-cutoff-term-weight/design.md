@@ -9,7 +9,7 @@ The keyword index holds one minisearch 7.2.0 (BM25+) document per section (field
 ## Goals / Non-Goals
 
 **Goals:**
-- A keyword candidate passes when the counted terms it matches carry at least half of the query's total weight, each term weighted by its rarity (issue #81, accepted).
+- A keyword candidate passes when the counted terms it matches carry at least close to half of the query's total weight (a fixed tolerance below the half, accepted decision 3), each term weighted by its rarity (issue #81, accepted).
 - A term no section the search may return contains is left out (pick 2).
 - The weak band follows through the existing `confirmed` set.
 - No new memory per note, no new dependency, no API or setting change.
@@ -23,6 +23,7 @@ The keyword index holds one minisearch 7.2.0 (BM25+) document per section (field
 - **0. An IDF-weighted half rule rather than a longer stop-word list.** Decided by Christoph on 2026-12-10, issue kinetic-changes #81, section "Decided".
 - **1. A fix, not a feature**: branch `fix/search-cutoff-term-weight`, version `0.17.1`, beta `0.17.1-beta.N`. Christoph on 2026-12-11, "fix" (cmsg_01JFeYtwwdns7gBVg3jASaW589kEbq9TKwvaMS5P9Y3LJg), to "Is this a fix or a feature?" (cmsg_01JFeYtwwdns7gBVg3jASaW5B5dYL7QCSpbpcJqR4TJaqH). Declined: `feat/…`, `0.18.0`.
 - **2. A query word no section contains is left out of the total weight**; a word reached only by the fuzzy match counts where it counts today (7+ letters), with the weight of the index word it reached. Christoph on 2026-12-11, "leave out" (cmsg_01JFeYtwwdns7gBVg3jASaW5Cti2PY8x4tjScGLqzNvJEV), to "How much does a query word weigh when no section in the index contains it?" (cmsg_01JFeYtwwdns7gBVg3jASaW5US48yp7uzwyd6Z4bPxRMyK). Declined: full weight (no keyword hit could reach half).
+- **3. A tolerance for near-equal weights** (gate P, UPDATE-1): two words of about the same rarity are treated alike, so a candidate passes a little below the exact half (Q4). Accepted by Christoph on 2026-12-11, "ok" (cmsg_01JFeYtwwdns7gBVg3jASaW565J6LY5qj3ab1mvdhCUFZT), to "Should UPDATE-1 add the near-equal tolerance?" (cmsg_01JFeYtwwdns7gBVg3jASaW5BxY3iPw1a8bRLy6bQVJyEN), with the gate P go for UPDATE-1 "go" (cmsg_01JFeYtwwdns7gBVg3jASaW5DT5RQDZEXWGcZyWvSrDRQX). Declined: the strict half (which single-word section survives, "spark" or "streaming" alone, would hang on a small difference in document frequency, and on a phone without the model nothing brings it back). The value of the constant (0.8) stays Proposed (Q4).
 
 ## Decisions
 
@@ -30,7 +31,8 @@ The keyword index holds one minisearch 7.2.0 (BM25+) document per section (field
 
 **Pick: from the keyword search itself.** minisearch already returns every document that matches any query term (it scores them all before `filter` and before Latent's `slice(0, candidates)`), and each result names the query terms it matched (`queryTerms`) and the index words it matched (`terms`). So in `KeywordIndex.search`, in the same pass that computes `matched`, count for each counted term the results in which it counts (`df`); `N` is the number of documents the search may return (Q2). No second search, no table to keep up to date, nothing new in `put`, `remove` or `move`, and the weights are always those of what the engine holds right now (a discarded document is never a result).
 
-- **Cost per query:** one extra pass over the results already in hand (results × at most 32 terms), plus `N` (Q2: one `allow` per held note, memoized; the meaning ranking already asks `allow` for every stored section of every query). Microseconds to a millisecond on the dev vault.
+- **Cost per query:** one extra pass over the results already in hand (results × at most 32 terms), plus `N` (Q2: one `allow` per held note, memoized by `allowFor` in `hits.ts`). When the meaning ranking runs it already asks `allow` for every stored section, so `N` adds only a sum over memoized answers. **In keyword-only mode** (mode `keyword`, the default mode on a phone without the model, without vectors, or while the saved index loads) no meaning ranking runs and the pass of `allow` over every held note is new per query: one memoized `allow` per held note (219 on the dev vault), each an `IndexScope` decision and, with a `where`, one `facts` read for that note. Microseconds to about a millisecond on the dev vault.
+- **`links.ts`** (Proposed pick): `KeywordIndex.search` always computes the weights, one shape for every caller; `links.ts` gets them and leaves them unused. Its `allow` is a lookup in its own set of candidate paths, so the extra `N` pass and the `df` counting cost it a set lookup per held note and a pass over results it already has: negligible. Considered: an option so that only `search` asks for weights (saves that negligible cost, adds a branch and a second result shape to test).
 - **Cost per note:** none. **Memory:** none kept; a map of at most 32 terms per query. The same on a phone.
 - **Where:** only in `keyword-index.ts`; the IDF formula is a pure function in `relevance.ts` (with the rule), so it is tested without minisearch.
 
@@ -53,7 +55,7 @@ Considered:
 
 Consequence, recorded as finding E3: the same query can weigh its words differently inside a narrow search scope or filter (in a scope where every section says "airflow", "airflow" weighs almost nothing and the other word decides). That is the point of a weight and matches what the scope's sections hold.
 
-Worked example (dev vault order of magnitude, `N` 856): `airflow` in 20 sections → 3.7; `used` in 150 → 1.7; total 5.4, half 2.7: `airflow` alone passes, `used` alone does not.
+Worked example (dev vault order of magnitude, `N` 856): `airflow` in 20 sections → 3.7; `used` in 150 → 1.7; total 5.4, half 2.7, pass mark with the tolerance (Q4) 0.8 × 2.7 = 2.16: `airflow` alone passes, `used` alone (1.7) does not. Two words of nearly equal rarity, `spark` 2.65 and `streaming` 3.35: total 6.0, mark 0.8 × 3.0 = 2.4, so either alone passes.
 
 ### Q3. Terms and matching (Proposed)
 
@@ -65,41 +67,42 @@ Worked example (dev vault order of magnitude, `N` 856): `airflow` in 20 sections
 
 ### Q4. The rule's edges (Proposed)
 
-- **Pass:** `weight > 0 && weight >= total / 2 − EPSILON`, `EPSILON = 1e-9` (weights are sums of logarithms; two equally rare words must each reach exactly half). A section matching no counted term (only a short typo) never passes, as today (`required` was at least 1).
+- **Pass:** `weight > 0 && weight >= TOLERANCE × total / 2 − EPSILON`, `TOLERANCE = 0.8`, `EPSILON = 1e-9` (weights are sums of logarithms; the epsilon keeps a mark reached exactly from failing by rounding). The tolerance is accepted (decision 3); its value 0.8 is Proposed. It is one fixed constant in `relevance.ts` next to the rule, the same at every level. A section matching no counted term (only a short typo) never passes, as today (`required` was at least 1).
+- **What the tolerance keeps:** rare + common still needs the rare word (`airflow` 3.7, `used` 1.7: 1.7 < 0.8 × 2.7); two near-equal words pass either (`spark` 2.65 ≥ 0.8 × 3.0); three equal words with one matched still fail (1/3 of the total < 0.4); one word passes (its weight is the total). For two words the lighter one alone passes when it weighs at least two thirds of the heavier one.
 - **One counted term:** the section's weight is the total: every section matching it passes, as today.
 - **No counted term with a weight** (all counted terms absent): no section can carry weight, so no keyword candidate passes, as today (every candidate matched 0 of them, or only by a short typo).
 - **All stop words:** they are the counted terms (unchanged) and are weighted like any word; "the who" still finds the note titled "The Who" (it matches both).
 - **`Off` and `relevance: 'all'`:** no cut, unchanged (the weights are computed but unused; the keyword search runs as before).
 - **`Loose` and `Strict`:** shift only the meaning thresholds, as today. The keyword rule stays the same at all three levels, so the main-spec nesting (`Strict` ⊆ `Normal` ⊆ `Loose`) and the conformance suite's count case still hold. Reason: a level that moved the half (for example 40 % at `Loose`) is a new tuning knob with its own calibration; nothing in #81 asks for it.
-- **No tolerance for near-equal weights:** two words of slightly different rarity: only the rarer one alone passes (finding E1). Kept as decided ("at least half"); the measurement watches it.
+- **Why a constant, not a catalog number:** like the half and the epsilon, `TOLERANCE` is part of the rule, not a threshold of the model's scores (ADR 0013 puts those in the catalog); it does not change with the model and is not a level. A value other than 0.8, or none, found necessary in VERIFY's measurement is a stop for Christoph, as a retune is.
 
 ### Q5. Shapes (Proposed)
 
 - `KeywordEntry` gains `weight: number` (the sum of its matched terms' weights) next to `matched` (kept: tests and the measurement read it).
 - `KeywordIndex.search(terms, options)` returns `KeywordRanking = { entries: KeywordEntry[]; total: number; absent: number }` (`total` the query's total weight, `absent` the counted terms left out). Callers: `search.ts` (passes `total` and logs `absent`), `links.ts` (reads `entries`, behaviour unchanged), `tests-model/measure-relevance.cjs`, tests.
 - `relevance.ts`: `termWeight(n, df)` (the IDF, 0 for `df` 0) and `passesWeight(weight, total)` (the rule) replace `requiredTerms`; `CutInput.counted` becomes `CutInput.total` (the total weight; `related` passes 0 with `keyword: null`).
-- `CutCounts.keywordUnderMatched` keeps its name and now means "under half of the weight".
+- `CutCounts.keywordUnderMatched` keeps its name and now means "under the weighted pass mark" (Q4).
 - Level `note`: `bestPerNote` keeps the best-ranked section per note with its `weight`, as it keeps `matched` today.
 
 ### Q6. Logging (Proposed)
 
 | Source | Level | Line | Change | Redaction |
 | --- | --- | --- | --- | --- |
-| `retrieval` | debug | `Search` (in `search.ts`, where the cut runs) | adds `absentTerms` (count of counted terms with `df` 0); `keywordUnderMatched` now "under half of the weight" | counts only: never a query, term, weight (per term or total), path, title or snippet |
+| `retrieval` | debug | `Search` (in `search.ts`, where the cut runs) | adds `absentTerms` (count of counted terms with `df` 0); `keywordUnderMatched` now "under the weighted pass mark" | counts only: never a query, term, weight (per term or total), path, title or snippet |
 
 Reason for `absentTerms`: without it a query whose rare word is a typo of a short word, or a word only an excluded note holds, looks in the log exactly like a query whose words all count, and the half moves. It is a count, like `stopWords` and `ignoredTerms`. No new line, no other source. The total weight is not logged: it is a number that, with the counts, says little and invites tuning by log.
 
 ### Q7. Measurement (Proposed)
 
 - **New queries** in `tests-model/relevance-queries.json`, group `answerable`, about 8, each with an expected first note, and a new optional field `"rare"`: the query's rare word(s). English on the dev vault: `what is airflow used for` (rare `airflow`, the issue's case), `what is snowflake used for`, `how does debezium work`, `what is terraform used for`, `what is dagster used for` (expected notes `Tools/Workflow Orchestrators/Apache Airflow.md`, `Tools/Databases/Snowflake.md`, `Tools/Data Ingestion/Debezium.md`, `Tools/Terraform.md`, `Tools/Workflow Orchestrators/Dagster.md`). German on the fixture: `Wofür braucht man einen Datenkatalog?`, `Wie funktioniert Partitionierung?`, `Was macht die Orchestrierung?` (fixture notes exist for all three; no new fixture note expected).
-- **What `measure-relevance.cjs` adds:** for a query with `rare`, the keyword survivors at each level that contain none of the rare words (a section matched only by the query's common words), reported per query; the run fails that check when any is above 0 at `Normal`.
-- **Pass mark:** no keyword survivor of `what is airflow used for` without `airflow`; the new queries' check at 0 at `Normal`; the first-hit count at `Normal` not worse than L17a's (50 of 60 answerable, 50 against 55 at `Off`) on the existing queries; off-topic queries with a hit not more than L17a's (1 of 27 dev, 0 fixture); the paraphrase scenario still passes.
-- **No retune here:** the thresholds and `LEVEL_STEP` stay. If the pass mark needs a retune, VERIFY stops for Christoph.
+- **What `measure-relevance.cjs` adds:** for a query with `rare`, the keyword survivors at each level that contain none of the rare words (a section matched only by the query's common words), reported per query; the run fails that check when any is above 0 at `Normal`. **How it knows what a section contains:** a `KeywordEntry` carries no terms, so per query with `rare` the script runs a second `keywords.search(rareTerms, { allow: () => true, candidates: Infinity })` and takes the set of section keys it returns; a keyword survivor whose section key is not in that set counts as one without a rare word. The script only; nothing in `src/`.
+- **Pass mark:** no keyword survivor of `what is airflow used for` without `airflow`; the new queries' check at 0 at `Normal`; the first-hit count at `Normal`, with `TOLERANCE` as in `relevance.ts`, not worse than L17a's on **L17a's existing 60 answerable queries** (50 first at `Normal`, against 55 at `Off`; the runs file's "50 of 55" is the same result); the 8 new queries are reported on their own (expected note first, and the `rare` check at 0 at `Normal`) and are not added to that count, so the run counts 68 answerable queries but compares 60; off-topic queries with a hit not more than L17a's (1 of 27 dev, 0 fixture); the paraphrase scenario still passes.
+- **No retune here:** the thresholds, `LEVEL_STEP` and `TOLERANCE` stay. If the pass mark needs a retune, or a `TOLERANCE` other than 0.8 (or none), VERIFY stops for Christoph.
 - Running it (opt-in, real model) is VERIFY's; APPLY adds the queries and the check.
 
 ### Q8. ADR (Proposed)
 
-**None.** ADR 0008 chose minisearch's BM25+ for the ranking and keeps keyword search in memory on every device; ADR 0013 puts the cutoff's numbers in the model's catalog entry. This change alters how one rule counts, inside `relevance.ts` and `keyword-index.ts`, adds no number to the catalog (the IDF has no tuned constant; the half and the epsilon are the rule) and constrains no other capability.
+**None.** ADR 0008 chose minisearch's BM25+ for the ranking and keeps keyword search in memory on every device; ADR 0013 puts the cutoff's numbers in the model's catalog entry. This change alters how one rule counts, inside `relevance.ts` and `keyword-index.ts`, adds no number to the catalog (the IDF has no tuned constant; the half, the tolerance and the epsilon are the rule, Q4) and constrains no other capability.
 
 ## Architecture
 
@@ -107,7 +110,7 @@ All in `src/core/retrieval/` (core, no port added): `keyword-index.ts` counts `d
 
 ## Risks / Trade-offs
 
-- **Near-equal weights cut one side** (E1): two informative words of almost the same rarity: a section with only the lighter one fails by keywords. Mitigation: the meaning ranking still passes it if it is close; the measurement's first-hit count shows whether it bites.
+- **Near-equal weights** (E1): handled by the tolerance (Q4). What remains: two words whose weights differ by more than the tolerance (the lighter under two thirds of the heavier) still cut the lighter one alone, which is the intent (it is the common word); and a tolerance too loose would let a common word back in. Mitigation: VERIFY's measurement checks the constant (first hits at `Normal`, the `rare` check at 0); another value is a stop for Christoph.
 - **Weights follow the filter** (E3): a scoped search may weigh words differently from an unscoped one. Accepted (Q2).
 - **Tiny indexes:** with a handful of sections all weights are close; the rule then behaves like the count rule. Tests use corpora large enough to separate rare from common.
 - **`Off` still computes weights:** a pass over results that is not used; negligible.
@@ -142,6 +145,7 @@ None: no stored data, no setting, no index format change (`CHUNKER_VERSION`, `FO
 | --- | --- |
 | Rare word alone passes; common word alone does not; rare + common needs the rare one | `tests/retrieval-relevance.test.cjs` (rule on entries with weights); `tests/retrieval-search.test.cjs` (the "airflow used" corpus, end to end, `keyword` mode and default) |
 | Two words of equal rarity need either; three of equal rarity, one matched, fails | `tests/retrieval-relevance.test.cjs`; `tests/retrieval-keyword-index.test.cjs` (equal `df` gives equal weights) |
+| Two words of nearly equal rarity need either (the tolerance) | `tests/retrieval-relevance.test.cjs` (`passesWeight`); `tests/retrieval-search.test.cjs` (end to end) |
 | One word | `tests/retrieval-relevance.test.cjs`, `tests/retrieval-search.test.cjs` |
 | A word no section contains is left out | `tests/retrieval-keyword-index.test.cjs` (`absent` 1, `total` without it); `tests/retrieval-search.test.cjs` (`airflow xyzzy`) |
 | A query word counts toward the weight as the keyword match reaches it: a 7+ letter typo weighs by what it reaches; a short typo neither counts nor weighs | `tests/retrieval-keyword-index.test.cjs`; `tests/retrieval-search.test.cjs` (`Lakehuose used`, `koche risotto`) |
@@ -155,7 +159,7 @@ Existing tests that encode the count rule and change: `requiredTerms is half, ro
 
 ### Findings
 
-- **E1. Near-equal weights.** "At least half" with weights cuts the lighter of two almost equally rare words (by `df` 5 against 6 for example), where the count rule passed both. It is what the decided rule says; whether it costs first hits shows in the measurement (Q7). Belongs to this change's VERIFY; a tolerance, if needed, is a later decision for Christoph, not a gap.
+- **E1. Near-equal weights.** The strict half with weights would cut the lighter of two almost equally rare words (by `df` 5 against 6 for example), where the count rule passed both. Fixed in this change by the tolerance (accepted decision 3, Q4); VERIFY's measurement (Q7) checks the constant 0.8. Not a gap.
 - **E2. The fake keeps the word share.** A consumer that tests against `obsidian-latent/testing` sees the count rule, Latent the weighted one. Out of scope by the brief (the fake has no index); `docs/api.md` already says the fake's cutoff is its own. No gap.
 - **E3. Weights follow the call's filter and search scope** (Q2). By design; noted in `AGENTS.md`'s Retrieval pitfall.
 - **E4. `links.ts` also calls `KeywordIndex.search`**, which the brief did not list; it only reads `entries` after the shape change, behaviour unchanged.

@@ -6,11 +6,11 @@ Since `0.16.0` a keyword hit must match at least half of the query's counted wor
 
 ## What Changes
 
-- **The keyword half of the relevance cutoff counts words by weight, not by number.** Each counted query term gets a weight from its rarity among the sections the search may return (BM25's inverse document frequency). A keyword candidate passes when the weight of the counted terms it matches is at least half of the query's total weight (and more than zero). A rare word alone still passes ("airflow"); a common word alone does not ("used").
+- **The keyword half of the relevance cutoff counts words by weight, not by number.** Each counted query term gets a weight from its rarity among the sections the search may return (BM25's inverse document frequency). A keyword candidate passes when the weight of the counted terms it matches is at least close to half of the query's total weight (and more than zero; the exact mark, a fixed tolerance below the half so that two words of nearly the same rarity are treated alike, is in design.md Q4). A rare word alone still passes ("airflow"); a common word alone does not ("used").
 - **A query word that no section the search may return contains is left out of the total weight** (Christoph's pick 2), so "airflow xyzzy" behaves like "airflow", as today. A word of 7 or more letters reached only by a typo or a swap still counts where it counts today, with the weight of the sections it reaches.
 - **The weak band follows**: a section just below the meaning floor is still confirmed only by a passing keyword hit of the same search, now under the weighted rule.
 - One-word queries and all-stop-word queries behave as today; `Off` (and a call's `relevance: 'all'`) runs no cutoff, as today; the keyword rule is the same at `Loose`, `Normal` and `Strict`.
-- The `Search` debug line gains one count, `absentTerms` (counted query terms left out of the total weight); `keywordUnderMatched` keeps its name and now counts keyword candidates under half of the weight.
+- The `Search` debug line gains one count, `absentTerms` (counted query terms left out of the total weight); `keywordUnderMatched` keeps its name and now counts keyword candidates under that weighted mark.
 - The calibration set `tests-model/relevance-queries.json` gains question-style queries in English and German; `npm run measure:relevance` checks that no keyword survivor of such a query matches only its common word.
 - `AGENTS.md` ("Retrieval") and `docs/architecture.md` describe the weighted rule.
 
@@ -47,7 +47,7 @@ None. No new setting, no migration.
 
 ## Log output
 
-Source `retrieval`, the existing debug line `Search`: a new count `absentTerms`; `keywordUnderMatched` now means "keyword candidates under half of the query's weight". No new line. Never a query, term, weight, path, title or snippet at any level.
+Source `retrieval`, the existing debug line `Search`: a new count `absentTerms`; `keywordUnderMatched` now means "keyword candidates under the weighted pass mark (close to half of the query's weight)". No new line. Never a query, term, weight, path, title or snippet at any level.
 
 ## Known gaps
 

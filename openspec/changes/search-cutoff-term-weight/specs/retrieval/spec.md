@@ -6,7 +6,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: A keyword hit matches at least half of the query's weight
-A section ranked by keywords SHALL pass the cutoff only when the counted query words it matches carry more than zero and at least half of the query's total weight. A word SHALL weigh more the fewer of the sections the search may return contain it (its rarity, as BM25 weighs a word); a word that none of them contains SHALL be left out of the total weight. The rule SHALL be the same at `Loose`, `Normal` and `Strict`, on desktop and on mobile.
+A section ranked by keywords SHALL pass the cutoff only when the counted query words it matches carry more than zero and at least close to half of the query's total weight, so that two words of nearly equal rarity are treated alike. A word SHALL weigh more the fewer of the sections the search may return contain it (as BM25 weighs a word); a word none of them contains SHALL be left out of the total. The rule SHALL be the same at every level and on every device.
 
 #### Scenario: A rare word alone passes
 - **GIVEN** an index of 100 sections, 3 of which contain `airflow` and 40 of which contain `used`, and a section that contains `airflow` and not `used`
@@ -26,6 +26,11 @@ A section ranked by keywords SHALL pass the cutoff only when the counted query w
 #### Scenario: Two words of equal rarity need either
 - **GIVEN** an index where `kafka` and `debezium` are each contained in the same number of sections, a section that contains `kafka` and not `debezium`, and one that contains `debezium` and not `kafka`
 - **WHEN** a keyword search for `kafka debezium` runs
+- **THEN** both sections are hits
+
+#### Scenario: Two words of nearly equal rarity need either
+- **GIVEN** an index of 100 sections, 5 of which contain `spark` and 6 of which contain `streaming`, a section that contains `spark` and not `streaming`, and one that contains `streaming` and not `spark`
+- **WHEN** a keyword search for `spark streaming` runs
 - **THEN** both sections are hits
 
 #### Scenario: One word
@@ -59,7 +64,7 @@ A section ranked by keywords SHALL pass the cutoff only when the counted query w
 - **THEN** that section is not a hit
 
 ### Requirement: A search by keywords alone applies only the keyword rule
-When a search runs by keywords alone (mode `keyword`, or the default mode without the model, without vectors or while the saved index loads), only the stop word and half-the-weight rules SHALL apply, on desktop and on a phone without the model.
+When a search runs by keywords alone (mode `keyword`, or the default mode without the model, without vectors or while the saved index loads), only the stop word and weight rules SHALL apply, on desktop and on a phone without the model.
 
 #### Scenario: A phone without the model
 - **GIVEN** a phone with no embedding model and "Result cutoff" at `Normal`
@@ -72,7 +77,7 @@ When a search runs by keywords alone (mode `keyword`, or the default mode withou
 - **THEN** it answers by keywords, and no hit is a section that contains `used` and not `airflow`
 
 ### Requirement: The cutoff is logged with counts only
-The debug lines of each search and each related call (source `retrieval`) SHALL carry the cutoff as counts: the level that ran; the counts below the floor, below the drop, of keyword hits under half of the query's weight, of counted words left out of the total weight, of stop words removed and of candidates cut; the hits per band; the best similarity to two decimals. No log line SHALL hold the query, a term, a stop word, a weight, a path, a heading or a single hit's score or similarity.
+The debug lines of each search and each related call (source `retrieval`) SHALL carry the cutoff as counts: the level, the counts below the floor, below the drop and cut, the hits per band and the best similarity to two decimals. The search's line SHALL also count keyword hits under the weighted mark, counted words left out of the total and stop words removed. No log line SHALL hold the query, a term, a stop word, a weight, a path, a heading or one hit's score or similarity.
 
 #### Scenario: An off-topic search at level debug
 - **GIVEN** the log level is debug and "Result cutoff" at `Normal`
