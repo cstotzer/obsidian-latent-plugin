@@ -66,7 +66,7 @@ The keyword ranking of a search SHALL ignore the query's English, German, French
 - **THEN** that note is a hit
 
 ### Requirement: A keyword hit matches at least half of the query's words
-A section ranked by keywords SHALL pass the cutoff only when it matches at least half of the query's counted words, rounded up: one of one or two, two of three or four, and so on. A word SHALL count as matched as keyword matching defines it (exact, as the last word's prefix, one edit away, or with two neighbouring letters swapped).
+A section ranked by keywords SHALL pass the cutoff only when it matches at least half of the query's counted words, rounded up: one of one or two, two of three or four, and so on. A word SHALL count as matched when it matches exactly or as the last word's prefix, and, if it has at least 7 letters, also one edit away or with two neighbouring letters swapped; a shorter word matched only that way is still found but SHALL NOT count.
 
 #### Scenario: Three words, one matched
 - **GIVEN** a section that contains `kafka` and neither `partition` nor `rebalancing`
@@ -77,6 +77,11 @@ A section ranked by keywords SHALL pass the cutoff only when it matches at least
 - **GIVEN** a section that contains `Lakehouse` and not `architecture`
 - **WHEN** a keyword search for `Lakehuose architecture` runs
 - **THEN** that section is a hit
+
+#### Scenario: A short word matched only with a typo
+- **GIVEN** a section that contains `Woche` and neither `koche` nor `risotto`
+- **WHEN** a keyword search for `koche risotto` runs
+- **THEN** that section is not a hit
 
 ### Requirement: The cutoff runs before fusion and the limit
 The cutoff SHALL be decided on each ranking before the rankings are fused, and the fused hits SHALL then be cut to `limit`, so `limit` counts only hits that passed and a search may return fewer hits than `limit`. A section that passes in one ranking and not in the other SHALL be ranked by the ranking it passed. Scores SHALL still only order the hits of one response.
