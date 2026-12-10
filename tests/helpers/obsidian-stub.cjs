@@ -170,8 +170,10 @@ function stripHeadingForLink(heading) {
 
 // A DOM element as Obsidian extends it, as far as the code under test uses it: `createDiv`,
 // `createEl`, `createSpan`, `setText`, `empty`, `before`, `toggle`, the class helpers, `setAttr`,
-// `setCssProps`, events (`addEventListener`, and `trigger` for a test) and `focus`. `texts()` is
+// `setCssProps`, events (`addEventListener`, and `trigger` for a test), `focus` and `ownerDocument`. `texts()` is
 // everything written into it. `fakeElement.focused` is the element that was focused last.
+const fakeDocument = { get activeElement() { return fakeElement.focused; } };
+
 function fakeElement(tag = 'div', options = {}) {
   const element = {
     tag,
@@ -224,9 +226,16 @@ function fakeElement(tag = 'div', options = {}) {
       return event;
     },
     focus() { fakeElement.focused = element; },
+    /** The document, as far as `activeElement` (the element focused last). */
+    ownerDocument: fakeDocument,
     /** A fixed box, so code that places something at an element gets numbers. */
     getBoundingClientRect: () => ({ left: 10, top: 20, right: 110, bottom: 50, width: 100, height: 30 }),
     contains: (node) => node === element || element.children.some((child) => child.contains(node)),
+    /** `querySelector` for one class selector (`.name`) only. */
+    querySelector(selector) {
+      if (!/^\.[\w-]+$/.test(selector)) throw new Error(`fake querySelector: unsupported selector ${selector}`);
+      return element.all().find((child) => child.hasClass(selector.slice(1))) ?? null;
+    },
     /** Every descendant, depth first. */
     all: () => element.children.flatMap((child) => [child, ...child.all()]),
     texts: () => [element.text, ...element.children.flatMap((child) => child.texts())].filter(Boolean),

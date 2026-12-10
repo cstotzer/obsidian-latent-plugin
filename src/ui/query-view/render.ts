@@ -51,10 +51,17 @@ function hitRow(parent: HTMLElement, { hit, title, headings, snippet, ratio, wea
   return el;
 }
 
-/** A native button: focusable, pressed with Enter or Space, named by its text. */
+/**
+ * A native button: focusable, pressed with Enter or Space, named by its text. While its search runs it
+ * is `aria-disabled`, not `disabled`, so it keeps the focus; a press then does nothing (the controller
+ * runs the weaker search only on offer).
+ */
 function weakerButton(parent: HTMLElement, running: boolean, context: RowContext): void {
-  const button = parent.createEl('button', { cls: 'latent-qv-weaker', text: running ? SEARCHING : SHOW_WEAKER, attr: { type: 'button' } });
-  button.disabled = running;
+  const button = parent.createEl('button', {
+    cls: 'latent-qv-weaker',
+    text: running ? SEARCHING : SHOW_WEAKER,
+    attr: running ? { type: 'button', 'aria-disabled': 'true' } : { type: 'button' },
+  });
   button.addEventListener('click', () => context.showWeaker());
 }
 
