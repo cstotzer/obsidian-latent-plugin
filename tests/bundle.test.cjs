@@ -278,3 +278,18 @@ test('check 7 bites: a build whose entry imports the testing entry fails it', as
   const result = await esbuild.build({ ...buildOptions(true, ''), entryPoints: undefined, stdin, absWorkingDir: ROOT, write: false, metafile: true, logLevel: 'silent' });
   assert.notDeepEqual(testingInputs(result), []);
 });
+
+// --- search-cutoff 1.2: only the five stop word lists reach main.js -----------------------------------
+
+const STOP_WORD_LANGUAGES = ['eng', 'deu', 'fra', 'ita', 'spa'];
+
+test('check 8: main.js holds only the five stop word lists of the stopword package', async () => {
+  const result = await buildReleaseInMemory();
+  const output = Object.values(result.metafile.outputs).find((info) => info.entryPoint === MAIN);
+  const shipped = Object.entries(output.inputs)
+    .filter(([input, info]) => input.includes('node_modules/stopword/') && info.bytesInOutput > 0)
+    .map(([input]) => input);
+  // Every file but the entry is a language list.
+  const lists = shipped.filter((input) => !input.endsWith('/stopword.js')).map((input) => /stopwords_(\w+)\.js$/.exec(input)?.[1] ?? input);
+  assert.deepEqual(lists.sort(), [...STOP_WORD_LANGUAGES].sort(), `lists in main.js: ${shipped.join(', ')}`);
+});

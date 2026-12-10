@@ -8,6 +8,8 @@ build/
 *.js
 !build.js
 *.d.ts
+# Hand-written declarations for packages without types
+!src/core/retrieval/stopword.d.ts
 *.tsbuildinfo
 *.map
 
