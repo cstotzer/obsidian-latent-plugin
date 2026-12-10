@@ -136,7 +136,7 @@ test('a hit carries path, headings, lines, title, snippet and score, and nothing
   const files = { 'Ordner/Zebra.md': '---\nsalary: 5\n---\nintro zebra\n\n# X\n\nzebra one\n\n# X\n\nzebra two' };
   const run = await searchSetup({ files });
   const { results, ...rest } = await run.search('zebra');
-  // `cut` and `band` are core's; the API maps neither.
+  // `cut` is core's name for what the API calls `cut` too; `band` becomes `match`.
   assert.deepEqual(Object.keys(rest).sort(), ['cut', 'mode', 'partial']);
   for (const hit of results) assert.deepEqual(Object.keys(hit).sort(), ['band', 'locator', 'score', 'snippet', 'title']);
   assert.equal(results[0].title, 'Zebra');
@@ -569,7 +569,7 @@ test('off: the same hits as without a cutoff, stop words counted, no band and no
   const run = await cutoffSetup(CHATTER, { resultCutoff: 'off' });
   const response = await run.search(AUSTRALIA);
   assert.equal(response.results.length, 10);
-  assert.equal(response.cut, 0);
+  assert.ok(!('cut' in response));
   assert.ok(response.results.every((hit) => !('band' in hit)));
 });
 
@@ -603,4 +603,38 @@ test('the debug line at off, and without a meaning ranking', async () => {
   assert.deepEqual([hybrid.relevance, hybrid.cut, hybrid.stopWords, hybrid.topSimilarity], ['off', 0, 0, 0.9]);
   assert.deepEqual(hybrid.bands, { strong: 0, weak: 0, keyword: 0 });
   assert.equal(keyword.topSimilarity, null);
+});
+
+// --- a call names its own level (search-cutoff-api design Q3) ---------------------------------------
+
+const searchLines = (run) => run.searchLog.filter((entry) => entry.message === 'Search').map((entry) => entry.details[0]);
+
+test('`all` over a setting of normal returns the hits of off: same order, no band, no cut', async () => {
+  const files = CHATTER;
+  const off = await cutoffSetup(files, { resultCutoff: 'off' });
+  const expected = await off.search(AUSTRALIA);
+  const run = await cutoffSetup(files);
+  const response = await run.search(AUSTRALIA, { relevance: 'all' });
+  assert.equal(response.results.length, 10);
+  assert.deepEqual(response.results.map((hit) => hit.locator.path), expected.results.map((hit) => hit.locator.path));
+  assert.ok(response.results.every((hit) => !('band' in hit)));
+  assert.ok(!('cut' in response));
+  assert.equal(searchLines(run)[0].relevance, 'off');
+});
+
+test('`strict` over off returns the hits of the setting at strict', async () => {
+  const files = { ...CHATTER, 'a.md': 'zorg sim900', 'b.md': 'zorg sim840', 'c.md': 'sim810' };
+  const strict = await cutoffSetup(files, { resultCutoff: 'strict' });
+  const expected = await strict.search('zorg', { limit: 100 });
+  const run = await cutoffSetup(files, { resultCutoff: 'off' });
+  const response = await run.search('zorg', { limit: 100, relevance: 'strict' });
+  assert.deepEqual(response, expected);
+  assert.equal(searchLines(run)[0].relevance, 'strict');
+});
+
+test('a level of one call does not change the next', async () => {
+  const run = await cutoffSetup(CHATTER);
+  await run.search('zorg', { relevance: 'loose' });
+  await run.search('zorg');
+  assert.deepEqual(searchLines(run).map((line) => line.relevance), ['loose', 'normal']);
 });

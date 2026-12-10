@@ -3,7 +3,7 @@
 // three-valued: what cannot be known matches nothing, also under `not`.
 
 import { createLatentError } from '../errors';
-import type { Filter, LinkDirection, PropertyOperator, SearchLevel, SearchMode } from '../v1';
+import type { Filter, LinkDirection, PropertyOperator, Relevance, SearchLevel, SearchMode } from '../v1';
 import type { HeadingStep, Lines } from './markdown';
 
 const MAX_QUERY_LENGTH = 1_000;
@@ -19,6 +19,7 @@ const DEFAULT_LINKS_LIMIT = 20;
 const DIRECTIONS: readonly unknown[] = ['out', 'in', 'both'];
 const MODES: readonly unknown[] = ['hybrid', 'semantic', 'keyword'];
 const LEVELS: readonly unknown[] = ['section', 'note'];
+const RELEVANCES: readonly unknown[] = ['all', 'loose', 'normal', 'strict'];
 const KINDS = ['all', 'any', 'not', 'tag', 'folder', 'property', 'modified'];
 const VALUE_OPERATORS: readonly unknown[] = ['eq', 'ne', 'contains'];
 const ORDER_OPERATORS: readonly unknown[] = ['lt', 'lte', 'gt', 'gte'];
@@ -28,6 +29,8 @@ export interface RankedRequest {
   readonly limit: number;
   readonly level: SearchLevel;
   readonly where: Filter | undefined;
+  /** The call's own cutoff level; undefined leaves the fake's `relevance` option to decide. */
+  readonly relevance: Relevance | undefined;
   readonly signal: AbortSignal | undefined;
 }
 
@@ -156,12 +159,19 @@ function optionsOf(options: unknown): Options {
 }
 
 function checkRanked(options: Options, defaultLevel: SearchLevel, isReturnable: Returnable, scopeFilter: ScopeFilter): RankedRequest {
-  const { limit = DEFAULT_LIMIT, level = defaultLevel, where, scope, signal } = options;
+  const { limit = DEFAULT_LIMIT, level = defaultLevel, where, scope, relevance, signal } = options;
   if (!isCount(limit, 1) || limit > MAX_LIMIT || !LEVELS.includes(level)) refuse();
+  if (relevance !== undefined && !RELEVANCES.includes(relevance)) refuse();
   if (where !== undefined) checkFilter(where, isReturnable);
   // The scope's filter and the caller's `where` must both match; each was checked against the limits on its own.
   const narrowed = scope === undefined ? where : where === undefined ? scopeFilter(scope) : { all: [scopeFilter(scope), where] };
-  return { limit, level: level as SearchLevel, where: narrowed as Filter | undefined, signal: signal as AbortSignal | undefined };
+  return {
+    limit,
+    level: level as SearchLevel,
+    where: narrowed as Filter | undefined,
+    relevance: relevance as Relevance | undefined,
+    signal: signal as AbortSignal | undefined,
+  };
 }
 
 export function checkSearch(query: unknown, options: unknown, isReturnable: Returnable, scopeFilter: ScopeFilter): SearchRequest {

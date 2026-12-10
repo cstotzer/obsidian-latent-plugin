@@ -395,7 +395,7 @@ test('off: every candidate, no cut', async () => {
   const run = await cutoffSetup(NEIGHBOURS, { resultCutoff: 'off' });
   const response = await run.related({ path: 'source.md' });
   assert.deepEqual(response.results.map((hit) => hit.locator.path), ['close.md', 'distant.md']);
-  assert.equal(response.cut, 0);
+  assert.ok(!('cut' in response));
 });
 
 test('the debug line holds the cutoff counts and the rounded best similarity, no path and no text', async () => {
@@ -408,4 +408,27 @@ test('the debug line holds the cutoff counts and the rounded best similarity, no
   assert.deepEqual([text.relevance, text.topSimilarity], ['normal', 1]);
   assert.ok(text.belowFloor > 0);
   assert.doesNotMatch(JSON.stringify(run.relatedLog), /Gehaltsverhandlung|Anneliese|Ordner|\.md/);
+});
+
+// --- a call names its own level (search-cutoff-api design Q3) ---------------------------------------
+
+const relatedLines = (run) => run.relatedLog.filter((entry) => entry.message === 'Related').map((entry) => entry.details[0]);
+
+test('`all` over a setting of normal returns every candidate, with no band and no cut', async () => {
+  const run = await cutoffSetup(NEIGHBOURS);
+  const response = await run.related({ path: 'source.md' }, { relevance: 'all' });
+  assert.deepEqual(response.results.map((hit) => hit.locator.path), ['close.md', 'distant.md']);
+  assert.ok(response.results.every((hit) => !('band' in hit)));
+  assert.ok(!('cut' in response));
+  assert.equal(relatedLines(run)[0].relevance, 'off');
+});
+
+test('`strict` over off returns the hits of the setting at strict, and does not change the next call', async () => {
+  const notes = { 'a.md': 'sim900', 'b.md': 'sim840', 'c.md': 'sim810' };
+  const strict = await cutoffSetup(notes, { resultCutoff: 'strict' });
+  const expected = await strict.related({ text: 'x' });
+  const run = await cutoffSetup(notes, { resultCutoff: 'off' });
+  assert.deepEqual(await run.related({ text: 'x' }, { relevance: 'strict' }), expected);
+  await run.related({ text: 'x' });
+  assert.deepEqual(relatedLines(run).map((line) => line.relevance), ['strict', 'off']);
 });

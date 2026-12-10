@@ -33,7 +33,7 @@ test('a caller finds the fake with getAPI and whenReady, and searches it', async
   assert.equal(getAPI(app, 1), v1);
   assert.equal(await whenReady(app, 1), v1);
   assert.equal(v1.apiVersion, '1.0.0');
-  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline'].every((feature) => v1.supports(feature)));
+  assert.ok(['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline', 'relevance'].every((feature) => v1.supports(feature)));
   assert.ok(!v1.supports('heading-search'));
 
   const response = await v1.search('lakehouse advantages');
@@ -641,4 +641,70 @@ test('the outline: absent without the option, empty for a note without headings,
   assert.equal(cut.outline.length, 5);
   await rejects(v1.readSection({ path: 'Private/Secret.md' }, { outline: true }), 'excluded');
   await rejects(v1.readSection({ path: 'Notes/Pipeline.md' }, { outline: 'yes' }), 'invalid-argument');
+});
+
+// --- the relevance cutoff by shared words (search-cutoff-api design Q4) -------------------------------
+
+const AUSTRALIA = 'lakehouse capital australia city';
+const one = (over) => createFakeLatent({ notes: { 'Notes/Lakehouse.md': 'lakehouse' }, ...over });
+const matches = (response) => response.results.map((hit) => hit.match);
+
+test('at normal a query that shares too little is empty with `cut` 1; at loose it is a weak hit', async () => {
+  const { v1 } = one({ relevance: 'normal' });
+  const empty = await v1.search(AUSTRALIA);
+  assert.deepEqual([empty.results, empty.cut], [[], 1]);
+  const weak = await v1.search(AUSTRALIA, { relevance: 'loose' });
+  assert.deepEqual([matches(weak), weak.cut], [['weak'], 0]);
+  assertPlain(weak);
+});
+
+test('without a level of the user\'s or the call\'s the hits are as before, with no `match` and no `cut`', async () => {
+  const { v1 } = one();
+  const response = await v1.search(AUSTRALIA);
+  assert.deepEqual(response.results.map((hit) => [hit.locator.path, hit.score]), [['Notes/Lakehouse.md', 0.25]]);
+  assert.ok(!('match' in response.results[0]));
+  assert.ok(!('cut' in response));
+  const asAll = await one({ relevance: 'strict' }).v1.search(AUSTRALIA, { relevance: 'all' });
+  assert.deepEqual(asAll, response);
+});
+
+test('strict needs every word of the query', async () => {
+  const { v1 } = one({ relevance: 'strict' });
+  assert.deepEqual([matches(await v1.search('lakehouse city')), (await v1.search('lakehouse city')).cut], [[], 1]);
+  assert.deepEqual(matches(await v1.search('lakehouse')), ['strong']);
+  assert.deepEqual((await v1.related({ text: 'lakehouse city' })).cut, 1);
+});
+
+test('a note target at normal drops a neighbour below half the best share, and every hit is strong', async () => {
+  const notes = { 'src.md': 'alpha beta gamma delta', 'aaa.md': 'alpha beta gamma delta', 'bbb.md': 'alpha' };
+  const { v1 } = createFakeLatent({ notes, relevance: 'normal' });
+  const response = await v1.related({ path: 'src.md' });
+  assert.deepEqual([paths(response), matches(response), response.cut], [['aaa.md'], ['strong'], 1]);
+  const loose = await v1.related({ path: 'src.md' }, { relevance: 'loose' });
+  assert.deepEqual([paths(loose), matches(loose), loose.cut], [['aaa.md', 'bbb.md'], ['strong', 'strong'], 0]);
+  // `strict` wants three quarters of the best share; the other cuts are counted before the limit.
+  assert.equal((await v1.related({ path: 'src.md' }, { relevance: 'strict', limit: 1 })).cut, 1);
+});
+
+test('without search by meaning every passing hit is `keyword`, and nothing is `weak`', async () => {
+  const { v1 } = one({ semantic: false, relevance: 'normal' });
+  assert.deepEqual(matches(await v1.search('lakehouse')), ['keyword']);
+  assert.deepEqual(matches(await v1.search(AUSTRALIA, { relevance: 'loose' })), ['keyword']);
+  const meaning = one({ relevance: 'loose' });
+  assert.deepEqual(matches(await meaning.v1.search(AUSTRALIA, { mode: 'keyword' })), ['keyword']);
+});
+
+test('at level note `cut` counts notes, and an excluded note is neither a hit nor counted', async () => {
+  const notes = { 'a.md': '# x\n\nlakehouse\n\n# y\n\nlakehouse', 'Private/b.md': 'lakehouse' };
+  const { v1 } = createFakeLatent({ notes, excluded: ['Private/'], relevance: 'normal' });
+  const byNote = await v1.search('lakehouse capital australia city', { level: 'note' });
+  assert.deepEqual([byNote.results, byNote.cut], [[], 1]);
+  const bySection = await v1.search('lakehouse capital australia city');
+  assert.equal(bySection.cut, 2);
+});
+
+test('an unknown level is refused', async () => {
+  const { v1 } = one();
+  await rejects(v1.search('lakehouse', { relevance: 'loud' }), 'invalid-argument');
+  await rejects(v1.related({ text: 'lakehouse' }, { relevance: 'loud' }), 'invalid-argument');
 });

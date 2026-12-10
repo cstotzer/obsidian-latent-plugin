@@ -119,14 +119,30 @@ export class QueryView extends ItemView {
       answer.names === last.names &&
       answer.hits === last.hits &&
       answer.answered === last.answered &&
+      answer.cut === last.cut &&
+      answer.weaker === last.weaker &&
       answer.line === last.line &&
       answer.error === last.error;
     if (!same) {
+      const focusWasIn = resultsEl.contains(resultsEl.ownerDocument.activeElement);
       resultsEl.toggle(hasQuery);
-      this.rows = hasQuery ? renderResults(resultsEl, answer, { open: (target, newTab) => this.openTarget(target, newTab), move: (from, delta) => this.move(from, delta) }) : [];
+      this.rows = hasQuery
+        ? renderResults(resultsEl, answer, {
+            open: (target, newTab) => this.openTarget(target, newTab),
+            move: (from, delta) => this.move(from, delta),
+            showWeaker: () => this.controller.showWeaker(),
+          })
+        : [];
       if (!hasQuery) resultsEl.empty();
+      if (focusWasIn && !resultsEl.contains(resultsEl.ownerDocument.activeElement)) this.keepFocus(resultsEl);
     }
     this.drawn = { answer, hasQuery };
+  }
+
+  /** The redraw removed the focused row or button: the first row, else the button, else the search box. */
+  private keepFocus(resultsEl: HTMLElement): void {
+    const button = resultsEl.querySelector<HTMLElement>('.latent-qv-weaker');
+    (this.rows[0] ?? button ?? this.input)?.focus();
   }
 
   private openTarget(target: OpenTarget, newTab: boolean): void {

@@ -251,3 +251,17 @@ test('readSection: outline is true, false or absent', () => {
   assert.equal(checkReadSection({ path: 'a.md' }, { outline: false }).outline, false);
   for (const outline of ['yes', 1, 0, null, {}, []]) refused(() => checkReadSection({ path: 'a.md' }, { outline }));
 });
+
+// --- the cutoff level (search-cutoff-api design Q4) ---------------------------------------------------
+
+test('relevance: the four levels on search and related, absent when not named, anything else refused', () => {
+  for (const relevance of ['all', 'loose', 'normal', 'strict']) {
+    assert.equal(search('a', { relevance }).relevance, relevance);
+    assert.equal(related({ path: 'a.md' }, { relevance }).relevance, relevance);
+  }
+  assert.equal(search('a').relevance, undefined);
+  for (const relevance of [MARK, 'loud', 'ALL', 'off', null, 1]) {
+    refused(() => search('a', { relevance }));
+    refused(() => related({ path: 'a.md' }, { relevance }));
+  }
+});

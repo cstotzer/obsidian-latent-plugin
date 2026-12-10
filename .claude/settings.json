@@ -10,7 +10,12 @@
       "Bash(gh project item-edit:*)",
       "Bash(gh project item-list:*)",
       "Bash(gh project field-list:*)",
-      "Bash(gh project view:*)"
+      "Bash(gh project view:*)",
+      "Bash(gh workflow run release.yml:*)",
+      "Bash(gh run list:*)",
+      "Bash(gh run view:*)",
+      "Bash(gh run watch:*)",
+      "Bash(gh release view:*)"      
     ]
   }
 }

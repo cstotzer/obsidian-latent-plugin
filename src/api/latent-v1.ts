@@ -2,12 +2,12 @@
 // as given, core validates them, and the answers are mapped to new plain objects. After `dispose`
 // (Latent unloads) every call rejects `not-ready`, reason `unloaded`.
 //
-// Logging (source `public-api`): the call's name, its time and its result count or error code; never
-// a query, a target, a path, a heading, a link, a snippet, note text, a search scope's name or filter,
+// Logging (source `public-api`): the call's name, its time and its result count or error code, and
+// for search and related the cutoff level the call named and `cut`; never a query, a target, a path, a heading, a link, a snippet, note text, a search scope's name or filter,
 // at any level, and no caller.
 
 import { createLatentError } from '../../packages/obsidian-latent/src/errors';
-import type { Feature, IndexStatus, LatentV1 } from '../../packages/obsidian-latent/src';
+import type { Feature, IndexStatus, LatentV1, RelatedOptions, Relevance, SearchOptions, SearchResponse } from '../../packages/obsidian-latent/src';
 import type { Log } from '../core/diagnostics/logger';
 import type { Timers } from '../core/embedding/model-files';
 import type { IndexScope } from '../core/index-scope/scope';
@@ -28,7 +28,7 @@ import { mapStatus } from './status';
 
 export const API_VERSION = '1.0.0';
 /** `apiVersion` stays `1.0.0` until Latent 1.0.0 (ADR 0011): a call added since is found with `supports()`. */
-const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline'];
+const FEATURES: readonly Feature[] = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline', 'relevance'];
 
 export interface LatentV1Deps {
   readonly search: Pick<SearchService, 'search' | 'keywordOnlyReason' | 'isStarted'>;
@@ -77,7 +77,7 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
   };
 
   /** One call: runs it, maps the answer, logs it, and turns what it throws into a `LatentError`. */
-  const answer = async <T>(call: CallName, work: () => Promise<T>, details: (result: T) => Record<string, number | boolean>): Promise<T> => {
+  const answer = async <T>(call: CallName, work: () => Promise<T>, details: (result: T) => Record<string, number | boolean | string>): Promise<T> => {
     const started = now();
     const ms = (): number => Math.round(now() - started);
     try {
@@ -100,22 +100,30 @@ export function createLatentV1(deps: LatentV1Deps): LatentV1Handle {
     }
   };
 
+  /** A search or related call, with the level it asked for and `cut` on its log line. */
+  const ranked = (call: 'search' | 'related', options: SearchOptions | RelatedOptions | undefined, work: () => Promise<SearchResponse>) => {
+    // Read before core runs: once core has answered, the level was a valid one.
+    let level: Relevance | undefined;
+    return answer(
+      call,
+      async () => {
+        level = options?.relevance;
+        return work();
+      },
+      (response) => ({
+        results: response.results.length,
+        ...(level === undefined ? {} : { relevance: level }),
+        ...(response.cut === undefined ? {} : { cut: response.cut }),
+      }),
+    );
+  };
+
   const v1: LatentV1 = {
     apiVersion: API_VERSION,
     supports: (feature) => FEATURES.includes(feature),
     status,
-    search: (query, options) =>
-      answer(
-        'search',
-        async () => mapResponse(await search.search(query, options), linkText),
-        (response) => ({ results: response.results.length }),
-      ),
-    related: (target, options) =>
-      answer(
-        'related',
-        async () => mapResponse(await related.related(target, options), linkText),
-        (response) => ({ results: response.results.length }),
-      ),
+    search: (query, options) => ranked('search', options, async () => mapResponse(await search.search(query, options), linkText)),
+    related: (target, options) => ranked('related', options, async () => mapResponse(await related.related(target, options), linkText)),
     readSection: (locator, options) =>
       answer(
         'readSection',

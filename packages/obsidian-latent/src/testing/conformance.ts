@@ -14,6 +14,7 @@ import type {
   NoteMatch,
   OutlineEntry,
   RelatedTarget,
+  Relevance,
   SearchLevel,
   SearchMode,
   SearchResponse,
@@ -56,7 +57,7 @@ export interface ConformanceBackend {
 }
 
 /** Something a backend cannot do, so that the cases which need it are skipped. */
-export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline';
+export type ConformanceGap = 'set-note' | 'unload' | 'events' | 'related' | 'read-section' | 'settle' | 'scopes' | 'links' | 'find-note' | 'outline' | 'relevance';
 
 /** How `runConformance` reaches the test runner. */
 export interface ConformanceOptions {
@@ -68,11 +69,11 @@ export interface ConformanceOptions {
   readonly unsupported?: readonly ConformanceGap[];
 }
 
-const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline'];
+const FEATURES = ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline', 'relevance'];
 const MEMBERS = ['supports', 'status', 'search', 'related', 'readSection', 'onStatusChange', 'onIndexChange'] as const;
 const STATUS_KEYS = ['state', 'progress', 'counts', 'updatedAt', 'error', 'semantic'];
-const RESPONSE_KEYS = ['results', 'partial', 'mode'];
-const HIT_KEYS = ['locator', 'title', 'link', 'snippet', 'score'];
+const RESPONSE_KEYS = ['results', 'partial', 'mode', 'cut'];
+const HIT_KEYS = ['locator', 'title', 'link', 'snippet', 'score', 'match'];
 const LOCATOR_KEYS = ['path', 'headings', 'headingOrdinals', 'lines'];
 const SECTION_KEYS = ['locator', 'link', 'text', 'stale', 'truncated', 'outline'];
 const OUTLINE_KEYS = ['level', 'heading', 'line', 'locator'];
@@ -152,7 +153,8 @@ const surface: Group = {
         feature === 'related' || feature === 'read-section' || feature === 'events' || feature === 'settle' || feature === 'scopes' ||
         feature === 'links' ||
         feature === 'find-note' ||
-        feature === 'outline';
+        feature === 'outline' ||
+        feature === 'relevance';
       if (optional && !has(feature)) continue;
       check.equal(`supports '${feature}'`, v1.supports(feature), true);
     }
@@ -869,7 +871,43 @@ const unload: Group = {
   },
 };
 
-const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, scopes, linkGraph, findNote, outline, events, unload];
+const RELEVANCES: readonly Relevance[] = ['all', 'loose', 'normal', 'strict'];
+
+const relevance: Group = {
+  name: 'relevance',
+  needs: ['relevance'],
+  async run(context) {
+    const { v1, check, has } = context;
+    if (!has('relevance')) return;
+    check.equal(`supports 'relevance'`, v1.supports('relevance'), true);
+    const query = 'platform pipeline';
+    const loud = 'loud' as Relevance;
+    await check.rejects('an unknown level in search', () => v1.search(query, { relevance: loud }), 'invalid-argument', [query, 'loud']);
+    if (has('related')) {
+      await check.rejects('an unknown level in related', () => v1.related({ text: query }, { relevance: loud }), 'invalid-argument', [query, 'loud']);
+    }
+    let before = Number.POSITIVE_INFINITY;
+    for (const level of RELEVANCES) {
+      const name = `search at '${level}'`;
+      const response = await v1.search(query, { relevance: level, limit: 100 });
+      checkResponse(context, name, response, 'section', 100);
+      if (level === 'all') {
+        check.ok(name, response.results.every((hit) => !('match' in hit)), 'a hit has `match` without a cutoff');
+        check.ok(name, !('cut' in response), 'the answer has `cut` without a cutoff');
+      } else {
+        for (const hit of response.results) check.ok(name, typeof hit.match === 'string' && hit.match !== '', `match is ${show(hit.match)}`);
+        const { cut } = response;
+        check.ok(name, Number.isInteger(cut) && (cut as number) >= 0, `cut is ${show(cut)}`);
+      }
+      check.ok(`counts at '${level}'`, response.results.length <= before, `${response.results.length} hits after ${before} at a looser level`);
+      before = response.results.length;
+      // A query no note holds answers at every level.
+      checkResponse(context, `${name} of a query no note holds`, await v1.search('qqqqqqqq', { relevance: level }), 'section', 10);
+    }
+  },
+};
+
+const GROUPS: readonly Group[] = [surface, status, searchShape, links, roundTrip, related, filters, errors, privacy, settle, scopes, linkGraph, findNote, outline, relevance, events, unload];
 
 function contextFor(
   group: string,
@@ -890,6 +928,7 @@ function contextFor(
     links: () => (v1.supports('links') ? null : "supports('links')"),
     'find-note': () => (v1.supports('find-note') ? null : "supports('find-note')"),
     outline: () => (v1.supports('outline') ? null : "supports('outline')"),
+    relevance: () => (v1.supports('relevance') ? null : "supports('relevance')"),
   };
   return {
     v1,

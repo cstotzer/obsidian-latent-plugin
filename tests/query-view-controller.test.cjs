@@ -506,3 +506,91 @@ test('stop clears the pause and aborts running calls', async () => {
   controller.stop();
   assert.equal(callsOf('search')[0].options.signal.aborted, true);
 });
+
+// --- weaker matches and weak hits (query-view spec; search-cutoff-api design Q6, pick 10) -----------
+
+const OFF_TOPIC = 'lakehouse capital australia city';
+const cutoff = () => setup({ relevance: 'normal' });
+
+test('an off-topic query offers weaker matches; an empty answer with nothing cut does not', async () => {
+  const { type, answer } = cutoff();
+  await type(OFF_TOPIC);
+  assert.deepEqual([answer().hits, answer().weaker], [[], 'offer']);
+  assert.ok(answer().cut > 0);
+  await type('qqqqzzzz');
+  assert.deepEqual([answer().hits, answer().cut, answer().weaker], [[], 0, null]);
+});
+
+test('showWeaker repeats the same search once with `all`, the same filters and scope, and shows its hits', async () => {
+  const { controller, type, callsOf, answer } = setup({ relevance: 'normal', scopes: [{ name: 'Notes', where: { folder: 'Notes' } }] });
+  controller.setChips([tag('data')]);
+  controller.setScope('Notes');
+  await type(OFF_TOPIC);
+  assert.equal(answer().weaker, 'offer');
+  const before = callsOf('search').length;
+  const first = callsOf('search')[before - 1].options;
+  assert.ok(!('relevance' in first));
+  controller.showWeaker();
+  assert.equal(answer().weaker, 'running');
+  controller.showWeaker();
+  await settle();
+  const asked = callsOf('search').slice(before);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(
+    [asked[0].query, asked[0].options.relevance, asked[0].options.where, asked[0].options.scope],
+    [OFF_TOPIC, 'all', first.where, 'Notes'],
+  );
+  assert.ok(answer().hits.length > 0);
+  assert.deepEqual([answer().weaker, answer().cut], ['shown', 0]);
+  assert.equal(callsOf('findNote').length, 1, 'the names are not looked up again');
+});
+
+test('typing, a chip or the scope afterwards searches without `relevance`', async () => {
+  const { controller, type, callsOf, answer } = setup({ relevance: 'normal', scopes: [{ name: 'Notes', where: { folder: 'Notes' } }] });
+  const last = () => callsOf('search').at(-1).options;
+  const weaker = async () => {
+    await type(OFF_TOPIC);
+    controller.showWeaker();
+    await settle();
+    assert.equal(answer().weaker, 'shown');
+  };
+  await weaker();
+  await type('lakehouse');
+  assert.ok(!('relevance' in last()));
+  assert.equal(answer().weaker, null);
+  await weaker();
+  controller.setChips([tag('data')]);
+  await settle();
+  assert.ok(!('relevance' in last()));
+  controller.setChips([]);
+  await weaker();
+  controller.setScope('Notes');
+  await settle();
+  assert.ok(!('relevance' in last()));
+});
+
+test('showWeaker does nothing without an offer or while a newer query is pending', async () => {
+  const { controller, timers, type, callsOf } = cutoff();
+  controller.showWeaker();
+  await type('lakehouse');
+  const before = callsOf('search').length;
+  controller.showWeaker();
+  await type(OFF_TOPIC);
+  controller.setQuery('plan');
+  controller.showWeaker();
+  assert.equal(callsOf('search').length, before + 1);
+  timers.advance(QUERY_PAUSE_MS);
+  await settle();
+  assert.ok(callsOf('search').every((call) => !('relevance' in call.options)));
+});
+
+test('the weaker search is not saved in the view state, a weak hit is marked, and nothing is logged', async () => {
+  const { controller, type, answer, entries } = setup({ relevance: 'loose' });
+  await type(OFF_TOPIC);
+  assert.ok(answer().hits.length > 0);
+  assert.ok(answer().hits.every((row) => row.weak));
+  await type('lakehouse');
+  assert.ok(answer().hits.every((row) => !row.weak));
+  assert.deepEqual(Object.keys(controller.getState()), ['query', 'chips', 'scope']);
+  assert.deepEqual(entries, []);
+});

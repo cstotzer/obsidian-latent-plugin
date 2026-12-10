@@ -146,6 +146,16 @@
   background-color: var(--interactive-accent);
 }
 
+.latent-qv-score.is-weak {
+  background-color: var(--text-faint);
+}
+
+/* While its search runs the button is aria-disabled, so that it keeps the focus. */
+.latent-qv-weaker[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .latent-qv-answer,
 .latent-qv-empty {
   color: var(--text-muted);

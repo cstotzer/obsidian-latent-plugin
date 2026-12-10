@@ -27,7 +27,7 @@ const noContent = (entries) => {
 test('apiVersion and supports', () => {
   const { v1 } = apiSetup();
   assert.equal(v1.apiVersion, '1.0.0');
-  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline']) assert.equal(v1.supports(feature), true, feature);
+  for (const feature of ['search', 'related', 'read-section', 'events', 'link', 'settle', 'scopes', 'links', 'find-note', 'outline', 'relevance']) assert.equal(v1.supports(feature), true, feature);
   for (const feature of ['heading-search', 'x', '', undefined, 5]) assert.equal(v1.supports(feature), false, String(feature));
 });
 
@@ -495,4 +495,124 @@ test('readSection with the outline: excluded is kept as a code, and the log line
   await assert.rejects(run.v1.readSection({ path: 'Privat/Geheimnis.md' }, { outline: true }), { code: 'excluded' });
   assert.deepEqual(lines(run.entries), [['debug', 'API call', { call: 'readSection', ms: 5, code: 'excluded' }]]);
   noContent(run.entries);
+});
+
+// --- the relevance cutoff (public-api spec; search-cutoff-api design Q2, Q7) --------------------------
+
+const { createLatentV1 } = loadSource('api/latent-v1.ts');
+const { RelatedService } = loadSource('core/retrieval/related.ts');
+const { searchSetup } = require('./helpers/search-setup.cjs');
+const { recordingLog } = require('./helpers/recording-log.cjs');
+const { fakeTimers } = require('./helpers/fake-timers.cjs');
+const { IDBFactory } = require('fake-indexeddb');
+
+/** A vector at cosine `similarity` to the query; `simNNN` puts a text at 0.NNN, `filler` far away. */
+const bySimilarity = (text) => {
+  const marked = /sim(\d{3})/.exec(text);
+  const similarity = marked ? Number(marked[1]) / 1000 : /filler/.test(text) ? 0 : 1;
+  const vector = new Float32Array(384);
+  vector[0] = similarity;
+  vector[1] = Math.sqrt(1 - similarity * similarity);
+  return vector;
+};
+
+/** `api.v1` over the real search and related services, with fixed vectors and the default `normal`. */
+async function realV1(files, options = {}) {
+  globalThis.indexedDB = new IDBFactory();
+  const run = await searchSetup({ files, vectorFor: bySimilarity, ...options });
+  const related = new RelatedService({ ...run.deps, log: recordingLog().log });
+  related.start();
+  const { log, entries } = recordingLog();
+  const { v1 } = createLatentV1({
+    search: run.service,
+    related,
+    sections: {},
+    settle: {},
+    scopes: run.searchScopes,
+    links: {},
+    findNote: {},
+    vaultIndex: run.index,
+    keywords: run.keywords,
+    scope: run.scope,
+    linkText: { linkText: (path) => path },
+    timers: fakeTimers(),
+    now: run.deps.now,
+    log,
+  });
+  return { v1, run, entries };
+}
+
+const AUSTRALIA = 'what is the capital of Australia';
+const CHATTER = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`N/${String(i).padStart(2, '0')}.md`, `filler what is the of ${i} sim7${String(i).padStart(2, '0')}`]));
+const pathsOf = (answer) => answer.results.map((entry) => entry.locator.path);
+
+test('relevance is a feature and the version stays 1.0.0', () => {
+  const { v1 } = apiSetup();
+  assert.equal(v1.supports('relevance'), true);
+  assert.equal(v1.apiVersion, '1.0.0');
+});
+
+test('an off-topic query is empty with `cut`, and `all` gives hits without `match` and no `cut`', async () => {
+  const { v1 } = await realV1(CHATTER);
+  const normal = await v1.search(AUSTRALIA);
+  assert.deepEqual([normal.results, normal.partial], [[], false]);
+  assert.ok(normal.cut > 0);
+  const all = await v1.search(AUSTRALIA, { relevance: 'all' });
+  assert.equal(all.results.length, 10);
+  assert.ok(all.results.every((entry) => !('match' in entry)));
+  assert.ok(!('cut' in all));
+});
+
+test('at normal every hit has a `match`, and no key names a similarity', async () => {
+  const { v1 } = await realV1({ ...CHATTER, 'cdc.md': 'change data capture reads the log sim930' });
+  for (const answer of [await v1.search('change data capture'), await v1.related({ text: 'change data capture' })]) {
+    assert.ok(answer.results.length > 0);
+    assert.equal(typeof answer.cut, 'number');
+    for (const entry of answer.results) {
+      assert.ok(['strong', 'weak', 'keyword'].includes(entry.match), entry.match);
+      assert.deepEqual(Object.keys(entry).filter((key) => /similar|floor|threshold|band/i.test(key)), []);
+    }
+  }
+});
+
+test('hits by keywords alone have `match` keyword', async () => {
+  const { v1 } = await realV1({ 'a.md': 'lakehouse notes' });
+  const answer = await v1.search('lakehouse', { mode: 'keyword' });
+  assert.deepEqual(answer.results.map((entry) => entry.match), ['keyword']);
+});
+
+test('nothing indexed is `cut` 0, and an excluded note is neither a hit nor counted', async () => {
+  const empty = await realV1({});
+  const nothing = await empty.v1.search('lakehouse', { mode: 'keyword' });
+  assert.deepEqual([nothing.results, nothing.cut], [[], 0]);
+
+  const hidden = await realV1({ 'Private/Lakehouse.md': 'lakehouse', 'a.md': 'filler' }, { excludeRules: 'folder: Private' });
+  const answer = await hidden.v1.search('lakehouse', { mode: 'keyword', relevance: 'normal' });
+  assert.deepEqual([answer.results, answer.cut], [[], 0]);
+  assert.ok(!pathsOf(await hidden.v1.search('lakehouse', { relevance: 'all' })).includes('Private/Lakehouse.md'));
+});
+
+test('an unknown level rejects invalid-argument in search and related', async () => {
+  const { v1, entries } = await realV1({ 'a.md': 'lakehouse' });
+  await assert.rejects(v1.search('lakehouse', { relevance: 'loud' }), { code: 'invalid-argument' });
+  await assert.rejects(v1.related({ text: 'lakehouse' }, { relevance: 'loud' }), { code: 'invalid-argument' });
+  // Only the code: neither the level nor a query word is logged.
+  const text = JSON.stringify(entries);
+  assert.ok(!/loud|lakehouse/i.test(text), text);
+  assert.deepEqual(entries.map((entry) => Object.keys(entry.details[0]).sort()), [['call', 'code', 'ms'], ['call', 'code', 'ms']]);
+});
+
+test('the debug line has the level asked and `cut`, and neither when there is none', async () => {
+  const run = apiSetup({ search: async () => ({ results: [], partial: false, mode: 'hybrid', cut: 7 }), related: async () => response });
+  await run.v1.search('Geheimwort', { relevance: 'strict' });
+  await run.v1.related({ text: 'Geheimwort' }, { relevance: 'all' });
+  assert.deepEqual(lines(run.entries), [
+    ['debug', 'API call', { call: 'search', ms: 5, results: 0, relevance: 'strict', cut: 7 }],
+    ['debug', 'API call', { call: 'related', ms: 5, results: 1, relevance: 'all' }],
+  ]);
+  noContent(run.entries);
+
+  const off = await realV1({ 'a.md': 'lakehouse' }, { resultCutoff: 'off' });
+  await off.v1.search('lakehouse');
+  assert.deepEqual(Object.keys(off.entries[0].details[0]), ['call', 'ms', 'results']);
 });

@@ -69,8 +69,10 @@ test('a hit from an excluded note fails privacy', () =>
   ));
 
 test('an extra key on a hit fails search shape', () =>
-  failsOnly(
+  failsIn(
     (v1) => ({ search: async (query, options) => mapHits(await v1.search(query, options), (hit) => ({ ...hit, chunkId: 7 })) }),
+    // The relevance group checks the shape of its answers too.
+    ['search shape', 'relevance'],
     'search shape',
     /^search shape \/ hit[^:]*: .*chunkId/,
   ));
@@ -93,8 +95,10 @@ test('not-found for an excluded note fails privacy', () =>
   ));
 
 test('a score above 1 fails search shape', () =>
-  failsOnly(
+  failsIn(
     (v1) => ({ search: async (query, options) => mapHits(await v1.search(query, options), (hit) => ({ ...hit, score: hit.score + 1 })) }),
+    // The relevance group checks the shape of its answers too.
+    ['search shape', 'relevance'],
     'search shape',
     /^search shape \/ score[^:]*: .*[12]/,
   ));
@@ -462,4 +466,52 @@ test('a backend without find-note and outline that does not list them fails and 
   assert.match(failures['find-note'], /^find-note \/ needs: .*find-note.*; list 'find-note' in unsupported$/);
   assert.match(failures.outline, /^outline \/ needs: .*outline.*; list 'outline' in unsupported$/);
   assert.match(failures.surface, /^surface \/ needs: .*; list '(find-note|outline)' in unsupported$/);
+});
+
+// --- the cutoff level (search-cutoff-api design Q5) ---------------------------------------------------
+
+const atLevel = (level, change) => (v1) => ({
+  search: async (query, options) => {
+    const response = await v1.search(query, options);
+    return options?.relevance === level ? change(response, () => v1.search(query, { ...options, relevance: 'normal' })) : response;
+  },
+});
+
+test('a band under `all` fails relevance', () =>
+  failsOnly(
+    atLevel('all', (response) => mapHits(response, (hit) => ({ ...hit, match: 'strong' }))),
+    'relevance',
+    /^relevance \/ search at 'all': .*match/,
+  ));
+
+test('a cut that is no whole number fails relevance', () =>
+  failsOnly(
+    atLevel('loose', (response) => ({ ...response, cut: 1.5 })),
+    'relevance',
+    /^relevance \/ search at 'loose': .*cut/,
+  ));
+
+test('`strict` with more hits than `normal` fails relevance', () =>
+  failsOnly(
+    atLevel('strict', async (response, normal) => {
+      const loose = await normal();
+      return { ...response, results: [...loose.results, loose.results.at(-1)] };
+    }),
+    'relevance',
+    /^relevance \/ counts at 'strict'/,
+  ));
+
+const noRelevance = (v1) => ({
+  supports: (feature) => feature !== 'relevance' && v1.supports(feature),
+});
+
+test('a backend without the cutoff level that lists it is skipped with the reason', async () => {
+  const { names, failures } = await collect(backend(noRelevance), { unsupported: ['relevance'] });
+  assert.deepEqual(failures, {});
+  assert.ok(names.some((name) => /^skipped: x: relevance \(.*relevance.*\)$/.test(name)));
+});
+
+test('a backend without it that does not list it fails and says what to list', async () => {
+  const { failures } = await collect(backend(noRelevance));
+  assert.match(failures.relevance, /^relevance \/ needs: .*relevance.*; list 'relevance' in unsupported$/);
 });
