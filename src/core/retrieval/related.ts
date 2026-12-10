@@ -1,12 +1,14 @@
 // Related notes (related-and-read design D1 to D5): ranks the indexed sections by meaning against a
 // note, a section or a free text. A note or section is compared by the mean of its stored vectors and
 // never loads the model; only a free text does. The index scope is asked about the target before
-// anything else of it is looked at, about every note that is ranked and again about every hit.
+// anything else of it is looked at, about every note that is ranked and again about every hit. The
+// relevance cutoff (relevance.ts) applies: only a free text needs the floor.
 //
 // Logging (source `retrieval`): kinds, counts and times; never a path, a heading, the target's text,
 // a snippet, a filter value or note text, at any level.
 
 import type { Log } from '../diagnostics/logger';
+import type { RelevancePreset } from '../embedding/catalog';
 import type { IndexScope } from '../index-scope/scope';
 import type { NoteReader } from '../ports/note-reader';
 import type { VaultNotes } from '../ports/vault-notes';
@@ -14,9 +16,11 @@ import { sameHeadings } from '../vault-index/sections';
 import type { SectionStore, StoredSection } from '../vault-index/store';
 import type { VaultIndex } from '../vault-index/vault-index';
 import { checkAborted, errorKind, isSearchError, notReady, SearchError } from './errors';
-import { bestPerNote, candidateCount, fuse } from './fusion';
+import { bestPerNote, candidateCount, fuse, sectionKey } from './fusion';
 import { allowFor, fillHits } from './hits';
 import type { QueryEmbedder } from './query-embedder';
+import { cutRankings, roundSimilarity, thresholdsFor, type CutoffLevel } from './relevance';
+import type { RankedSection } from './keyword-index';
 import {
   validateRelated,
   type CheckedTarget,
@@ -27,7 +31,7 @@ import {
 } from './request';
 import type { SearchResponse } from './search';
 import type { SearchScopes } from './search-scopes';
-import { meanVector, rankVectors } from './vector-search';
+import { meanVector, scoreVectors } from './vector-search';
 
 export interface RelatedServiceDeps {
   readonly store: Pick<SectionStore, 'forEach' | 'counts' | 'sectionsOf' | 'vectorsOf' | 'stampOf'>;
@@ -38,6 +42,10 @@ export interface RelatedServiceDeps {
   readonly vault: Pick<VaultNotes, 'facts'>;
   readonly reader: Pick<NoteReader, 'read' | 'stamp'>;
   readonly queryEmbedder: Pick<QueryEmbedder, 'embed' | 'unavailable'>;
+  /** "Result cutoff" as it is now. */
+  readonly cutoff: () => CutoffLevel;
+  /** The thresholds of the model in use. */
+  readonly relevance: () => RelevancePreset;
   /** A clock in milliseconds. */
   readonly now: () => number;
   readonly log: Log;
@@ -112,16 +120,34 @@ export class RelatedService {
         ? (section: StoredSection) => section.path === target.path && sameHeadings(section.headings, target.headings)
         : undefined;
     // At level `note` the ranking is cut only after it is reduced to notes.
-    const cut = level === 'note' ? Number.MAX_SAFE_INTEGER : candidates;
-    const ranked = source.vector ? rankVectors(deps.store, source.vector, allow, cut, skip) : [];
+    const perRanking = level === 'note' ? Number.MAX_SAFE_INTEGER : candidates;
+    const ranked = source.vector ? scoreVectors(deps.store, source.vector, allow, perRanking, skip) : [];
     const ranking = level === 'note' ? bestPerNote(ranked).slice(0, candidates) : ranked;
+    // A note or section is compared on a higher scale than a query: only the drop from the best
+    // neighbour applies to it. A free text needs the floor, as a search by meaning does.
+    const relevance = deps.cutoff();
+    let outcome: ReturnType<typeof cutRankings> | null = null;
+    if (relevance !== 'off') {
+      const thresholds = thresholdsFor(deps.relevance(), relevance);
+      const text = target.kind === 'text';
+      outcome = cutRankings({
+        meaning: ranking,
+        keyword: null,
+        counted: 0,
+        floor: text ? thresholds.floor : null,
+        weakBand: thresholds.weakBand,
+        drop: text ? thresholds.drop : thresholds.relatedDrop,
+        key: level === 'note' ? (section: RankedSection) => section.path : sectionKey,
+      });
+    }
+    const survivors = outcome?.meaning ?? ranking.map(({ section }) => section);
     // Read where the ranking runs: an index can finish while a text is embedded. A source with no
     // direction (its parts cancel out) answers with nothing, as a complete answer.
     const partial = source.vector !== null && (source.stale || deps.vaultIndex.status().notIndexed !== 0);
     ms.vector = Math.round(deps.now() - from);
 
     from = deps.now();
-    const filled = await fillHits(fuse([ranking], level), { limit, level, signal, terms: [] }, deps);
+    const filled = await fillHits(fuse([survivors], level), { limit, level, signal, terms: [] }, deps);
     ms.snippets = Math.round(deps.now() - from);
     ms.total = Math.round(deps.now() - started);
     deps.log.debug('Related', {
@@ -137,9 +163,14 @@ export class RelatedService {
       partial,
       modelLoaded,
       textCut,
+      relevance,
+      belowFloor: outcome?.counts.belowFloor ?? 0,
+      belowDrop: outcome?.counts.belowDrop ?? 0,
+      cut: outcome?.counts.cut ?? 0,
+      topSimilarity: roundSimilarity(ranking[0]?.similarity ?? null),
       ms,
     });
-    return { results: filled.results, partial, mode: 'semantic' };
+    return { results: filled.results, partial, mode: 'semantic', cut: outcome?.counts.cut ?? 0 };
   }
 
   /** The saved index is there and holds vectors. */

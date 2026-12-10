@@ -35,6 +35,10 @@ export function thresholdsFor(preset: RelevancePreset, level: Exclude<CutoffLeve
 /** A keyword hit matches at least this many of the query's counted terms. */
 export const requiredTerms = (counted: number): number => Math.ceil(counted / 2);
 
+/** A similarity as the logs show it: two decimals, or null without one. */
+export const roundSimilarity = (similarity: number | null): number | null =>
+  similarity === null ? null : Math.round(similarity * 100) / 100;
+
 export interface MeaningEntry {
   readonly section: RankedSection;
   readonly similarity: number;

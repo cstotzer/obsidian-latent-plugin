@@ -136,8 +136,9 @@ test('a hit carries path, headings, lines, title, snippet and score, and nothing
   const files = { 'Ordner/Zebra.md': '---\nsalary: 5\n---\nintro zebra\n\n# X\n\nzebra one\n\n# X\n\nzebra two' };
   const run = await searchSetup({ files });
   const { results, ...rest } = await run.search('zebra');
-  assert.deepEqual(Object.keys(rest).sort(), ['mode', 'partial']);
-  for (const hit of results) assert.deepEqual(Object.keys(hit).sort(), ['locator', 'score', 'snippet', 'title']);
+  // `cut` and `band` are core's; the API maps neither.
+  assert.deepEqual(Object.keys(rest).sort(), ['cut', 'mode', 'partial']);
+  for (const hit of results) assert.deepEqual(Object.keys(hit).sort(), ['band', 'locator', 'score', 'snippet', 'title']);
   assert.equal(results[0].title, 'Zebra');
   const locators = results.map((hit) => hit.locator).sort((a, b) => a.lines[0] - b.lines[0]);
   assert.deepEqual(locators, [
@@ -153,7 +154,7 @@ test('at level note each note is one hit with only its path in the locator', asy
   const run = await searchSetup({ files });
   const { results } = await run.search('zebra', { level: 'note' });
   assert.deepEqual(results.map((hit) => hit.locator).sort((a, b) => a.path.localeCompare(b.path)), [{ path: 'a.md' }, { path: 'b.md' }]);
-  for (const hit of results) assert.deepEqual(Object.keys(hit).sort(), ['locator', 'score', 'snippet', 'title']);
+  for (const hit of results) assert.deepEqual(Object.keys(hit).sort(), ['band', 'locator', 'score', 'snippet', 'title']);
   assert.match(results.find((hit) => hit.locator.path === 'a.md').snippet, /zebra/);
 });
 
@@ -446,6 +447,14 @@ test('one debug line per search, with modes, counts and times', async () => {
     unread: 0,
     partial: false,
     modelLoaded: true,
+    relevance: 'normal',
+    belowFloor: 2,
+    belowDrop: 0,
+    keywordUnderMatched: 0,
+    stopWords: 0,
+    cut: 2,
+    bands: { strong: 3, weak: 0, keyword: 0 },
+    topSimilarity: 1,
   });
   assert.ok(keywordHits > 0 && vectorHits > 0 && fused >= returned && returned > 0);
   assert.deepEqual(Object.keys(ms), ['keyword', 'embed', 'vector', 'fuse', 'snippets', 'total']);
@@ -486,4 +495,112 @@ test('a not-ready search says why', async () => {
   const loading = new SearchService({ ...full.deps, vaultIndex: { status: () => ({ ...full.index.status(), state: 'loading' }) } });
   loading.start();
   await assert.rejects(loading.search('DQ-4711', { mode: 'semantic' }), why('loading'));
+});
+
+// --- the relevance cutoff (search-cutoff design Q1, Q3, Q4, Q9) -------------------------------------
+
+/** A vector at cosine `similarity` to `at(1)`, the query's. */
+const at = (similarity) => {
+  const vector = new Float32Array(384);
+  vector[0] = similarity;
+  vector[1] = Math.sqrt(1 - similarity * similarity);
+  return vector;
+};
+/** `simNNN` in a text puts it at 0.NNN to the query; a section without one is far away; anything else is the query. */
+const bySimilarity = (text) => {
+  const marked = /sim(\d{3})/.exec(text);
+  if (marked) return at(Number(marked[1]) / 1000);
+  return /filler/.test(text) ? at(0) : at(1);
+};
+const cutoffSetup = (files, options) => searchSetup({ files, vectorFor: bySimilarity, ...options });
+const AUSTRALIA = 'what is the capital of Australia';
+const CHATTER = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`N/${String(i).padStart(2, '0')}.md`, `filler what is the of ${i} sim7${String(i).padStart(2, '0')}`]));
+
+test('an off-topic query answers with nothing, as a complete answer', async () => {
+  const run = await cutoffSetup(CHATTER);
+  const response = await run.search(AUSTRALIA);
+  assert.deepEqual([response.results, response.partial, response.mode], [[], false, 'hybrid']);
+  assert.ok(response.cut > 0);
+});
+
+test('an answerable query keeps its first hit', async () => {
+  const run = await cutoffSetup({ ...CHATTER, 'cdc.md': 'change data capture reads the log sim930' });
+  const normal = await run.paths('what is change data capture');
+  run.cutoffState.level = 'off';
+  const off = await run.paths('what is change data capture');
+  assert.equal(off[0], 'cdc.md');
+  assert.deepEqual(normal, ['cdc.md']);
+});
+
+test('three survivors and a limit of ten are three hits', async () => {
+  const run = await cutoffSetup({ ...CHATTER, 'a.md': 'sim900', 'b.md': 'sim880', 'c.md': 'sim860' });
+  const { results } = await run.search('zorg', { limit: 10, mode: 'semantic' });
+  assert.deepEqual(results.map((hit) => hit.locator.path), ['a.md', 'b.md', 'c.md']);
+  assert.deepEqual(results.map((hit) => hit.band), ['strong', 'strong', 'strong']);
+});
+
+test('just below the floor: a keyword match brings the section, a semantic search never does', async () => {
+  const run = await cutoffSetup({ 'a.md': 'zorg sim790', 'b.md': 'sim790' });
+  const { results } = await run.search('zorg');
+  assert.deepEqual(results.map((hit) => [hit.locator.path, hit.band]), [['a.md', 'weak']]);
+  assert.deepEqual((await run.search('zorg', { mode: 'semantic' })).results, []);
+});
+
+test('at level note the weak band is confirmed by the note, and cut counts notes', async () => {
+  const run = await cutoffSetup({ 'a.md': '# X\n\nsim790\n\n# Y\n\nzorg filler', 'b.md': 'filler' });
+  const response = await run.search('zorg', { level: 'note' });
+  assert.deepEqual(response.results.map((hit) => [hit.locator.path, hit.band]), [['a.md', 'weak']]);
+  assert.equal(response.cut, 1);
+});
+
+test('by keywords alone: no hit for a stop word, and a term count of at least half', async () => {
+  const files = { 'a.md': 'what is the of', 'b.md': 'the capital of France', 'c.md': 'australia is the capital' };
+  const run = await cutoffSetup(files);
+  run.model.change(false);
+  const response = await run.search(AUSTRALIA);
+  assert.equal(response.mode, 'keyword');
+  assert.deepEqual(response.results.map((hit) => hit.locator.path).sort(), ['b.md', 'c.md']);
+  assert.deepEqual(response.results.map((hit) => hit.band), ['keyword', 'keyword']);
+  assert.match(response.results.find((hit) => hit.locator.path === 'b.md').snippet, /capital/);
+  assert.deepEqual((await run.search('capital kafka partition', { mode: 'keyword' })).results, []);
+});
+
+test('off: the same hits as without a cutoff, stop words counted, no band and no cut', async () => {
+  const run = await cutoffSetup(CHATTER, { resultCutoff: 'off' });
+  const response = await run.search(AUSTRALIA);
+  assert.equal(response.results.length, 10);
+  assert.equal(response.cut, 0);
+  assert.ok(response.results.every((hit) => !('band' in hit)));
+});
+
+test('an excluded best note sets neither the drop nor the cut count', async () => {
+  const files = { 'Privat/best.md': 'sim990', 'a.md': 'sim850', 'b.md': 'sim840' };
+  const run = await cutoffSetup(files, { excludeRules: 'folder: Privat' });
+  const response = await run.search('zorg', { mode: 'semantic' });
+  assert.deepEqual(response.results.map((hit) => hit.locator.path), ['a.md', 'b.md']);
+  assert.equal(response.cut, 0);
+});
+
+test('the debug line holds the counts, bands and the rounded best similarity, and nothing of the query', async () => {
+  const run = await cutoffSetup({ 'Ordner/a.md': 'Anneliese kostet sim868', 'b.md': 'filler Anneliese sim100', 'c.md': 'kostet Anneliese sim200' });
+  await run.search('Was kostet die Gehaltsverhandlung mit Anneliese?');
+  const line = run.searchLog.find((entry) => entry.message === 'Search');
+  const details = line.details[0];
+  assert.deepEqual(
+    [details.relevance, details.belowFloor, details.belowDrop, details.keywordUnderMatched, details.cut, details.topSimilarity],
+    ['normal', 2, 0, 1, 1, 0.87],
+  );
+  assert.equal(details.stopWords, 3);
+  assert.deepEqual(details.bands, { strong: 1, weak: 0, keyword: 1 });
+  assert.doesNotMatch(JSON.stringify(run.searchLog), /Gehaltsverhandlung|Anneliese|kostet|Ordner|\.md|"was"|"die"|"mit"/);
+});
+
+test('the debug line at off, and without a meaning ranking', async () => {
+  const run = await cutoffSetup({ 'a.md': 'zorg sim900' }, { resultCutoff: 'off' });
+  await run.search('zorg');
+  await run.search('zorg', { mode: 'keyword' });
+  const [hybrid, keyword] = run.searchLog.filter((entry) => entry.message === 'Search').map((entry) => entry.details[0]);
+  assert.deepEqual([hybrid.relevance, hybrid.cut, hybrid.stopWords, hybrid.topSimilarity], ['off', 0, 0, 0.9]);
+  assert.deepEqual(hybrid.bands, { strong: 0, weak: 0, keyword: 0 });
+  assert.equal(keyword.topSimilarity, null);
 });

@@ -11,6 +11,8 @@ import { openHit } from './open-hit';
 
 export const SEARCH_DEBOUNCE_MS = 250;
 const SHOWN_HITS = 20;
+/** An empty answer because the relevance cutoff dropped every candidate. */
+export const NOTHING_CLOSE = 'No notes match closely enough.';
 
 const REASONS: Record<KeywordOnlyReason, string> = {
   loading: '',
@@ -106,7 +108,7 @@ export class SearchModal extends SuggestModal<SearchHit> {
       if (this.search === search) this.show([], errorText(error), '');
       return;
     }
-    if (this.search === search) this.show(response.results, 'No matching notes.', this.lineFor(response));
+    if (this.search === search) this.show(response.results, response.cut > 0 ? NOTHING_CLOSE : 'No matching notes.', this.lineFor(response));
   }
 
   private lineFor({ mode, partial }: SearchResponse): string {
