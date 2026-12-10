@@ -26,9 +26,11 @@ This change exposes what core knows, additively inside `apiVersion` `1.0.0`, and
 - **Pick 9, accepted by Christoph on 2026-12-10** ("a", to "What should `match` say when nothing is cut?"): `match` and `cut` are absent when no cutoff ran (`relevance: 'all'`, or the setting at `Off`). Declined: bands as if `Normal` had run plus a value `below`. Settles `search-cutoff` finding F2; adding bands under `all` later stays additive.
 - **Pick 10, accepted by Christoph on 2026-12-10** ("a", to "When should the search panel show 'Show weaker matches'?"): only when the answer is empty and something was cut (`cut > 0`). Declined: also under a short list ("Show 12 weaker matches"). Settles finding F7 with the empty text "No notes match closely enough."
 
-## Decisions (Proposed)
+## Decisions (accepted by Christoph on 2026-12-10)
 
-### Q1. Names and values (Proposed)
+Christoph accepted Q1 to Q8 as proposed: "accept all pick" (2026-12-10, cmsg_01JFeYtwwdns7gBVg3jASaW51Q8qVtQQgpRecdgrXpBwg3).
+
+### Q1. Names and values (accepted by Christoph on 2026-12-10)
 
 - Option `relevance?: Relevance` on `SearchOptions` and `RelatedOptions`; `type Relevance = 'all' | 'loose' | 'normal' | 'strict'`, exported, **closed**. Input enums of the contract are closed (`SearchMode`, `SearchLevel`): a caller may only send what the backend knows, and a later value widens the input type, which stays additive.
 - `Hit.match?: Match`; `type Match = 'strong' | 'weak' | 'keyword' | (string & {})`, exported, **open** (a result enum, like `MatchedOn` and `IndexState`). The doc comment says: treat an unknown value like `strong` (it passed the cutoff; only `weak` asks for care).
@@ -38,28 +40,28 @@ This change exposes what core knows, additively inside `apiVersion` `1.0.0`, and
 
 Rejected: `cutoff` as the option name (reads as a number); `'off'` in the API (reads as "switch the feature off", not "give me everything").
 
-### Q2. What `cut` counts (Proposed)
+### Q2. What `cut` counts (accepted by Christoph on 2026-12-10)
 
 - As core counts it today: distinct candidates (sections, or notes at level `note`) that a ranking held and the cutoff dropped from every ranking. `0` is present whenever a cutoff ran; absent when none ran (pick 9).
 - **Not** what `limit` dropped: core counts before fusion and the limit (`cutRankings`), and `fillHits`' later drops (scope re-check, unreadable note) are not counted either. `cut` means "not close enough", never "did not fit".
 - Only in-scope candidates: the rankings run behind `allowFor` (index scope and the call's filter, `pending` out), so an excluded or filtered-out note never enters `cut` (ADR 0004; main-spec requirement "Excluded notes take no part in the cutoff").
 - Caveat for callers (docs, finding G1): the candidate pool grows with `limit` (`candidateCount(limit)`), so `cut` can differ between two calls that differ only in `limit`. `docs/api.md` says to read `cut > 0` against `0`, not to compare numbers.
 
-### Q3. The per-call level in core (Proposed)
+### Q3. The per-call level in core (accepted by Christoph on 2026-12-10)
 
 - `SearchOptions` and `RelatedOptions` in `src/core/retrieval/request.ts` get `relevance?: 'all' | 'loose' | 'normal' | 'strict'`; `validateRequest` and `validateRelated` refuse any other value with `invalid-argument` (a fixed message, no input in it) and put `cutoff: CutoffLevel | null` on `SearchRequest` and `RelatedRequest` (`all` → `off`; absent → `null`).
 - `search.ts` and `related.ts`: `const relevance = request.cutoff ?? deps.cutoff()`. Everything after that is unchanged, so `all` behaves exactly as `Off` (stop words counted, no cut, no band, `cut` 0) and the main-spec level rules (nesting, related to a note or section with the drop only) hold for a per-call level as for the setting.
 - The `Search` and `Related` debug lines keep their field `relevance`: it is the level that ran, now possibly from the call. No `relevanceAsked` field: the `public-api` line has it.
 - Core's `SearchResponse.cut` becomes `cut?: number`, absent when no cutoff ran, so `mapResponse` can tell `Off` from a cutoff that dropped nothing (both are `0` today). It is core-only; its readers, the two dialogs (`search-modal.ts`, `related-modal.ts`), change `cut > 0` to `(cut ?? 0) > 0` (TypeScript refuses a comparison with a possibly undefined number) and behave as before; their tests are re-run unchanged. `band` is already absent at `Off`.
 
-### Q4. The fake (Proposed)
+### Q4. The fake (accepted by Christoph on 2026-12-10)
 
 - `FakeLatentOptions.relevance?: Relevance`, the user's level as the fake applies it when a call names none. **Default `all`**, so the tests of callers written before this change (Kinetic's) keep their hits; a caller that wants Latent's default passes `'normal'`. (Real Latent's default is `Normal`; the fake documents the difference.)
 - The rule, by shared words (the fake has no vectors). For a query or a related text: `f` = share of the query's distinct words a section holds. `strict`: `f = 1` passes as `strong`. `normal`: `f ≥ 1/2` as `strong`. `loose`: `f ≥ 1/2` as `strong`, `0 < f < 1/2` as `weak`. For a note or section target, `f` is taken relative to the best candidate's share (`strict` ≥ 3/4 of it, `normal` ≥ 1/2, `loose` any), all `strong`, as core's related to a note has no weak band. Without search by meaning (`semantic: false` or `mode: 'keyword'`) every passing hit is `keyword` and nothing is `weak`.
 - `cut` = candidates (sections, or notes at level `note`) that shared at least one word and passed at no level asked; counted before `limit`.
 - `relevance` is checked in `testing/requests.ts` like `mode`. Documented in `docs/api.md`, "The fake".
 
-### Q5. The conformance cases (Proposed)
+### Q5. The conformance cases (accepted by Christoph on 2026-12-10)
 
 A group `relevance` with the need `relevance` (new `ConformanceGap` value, skipped when listed, failing with "list 'relevance' in unsupported" when missing). On one fixture query, at `limit` 100:
 - `supports('relevance')` is true;
@@ -73,7 +75,7 @@ The shape case's allowed keys grow by `match` (hit) and `cut` (answer); a key th
 
 **Not in the suite:** "an off-topic query returns `[]` with `cut > 0`". Whether a query is cut depends on the backend's vectors and thresholds, so it cannot hold for every backend (a backend with a very loose model passes it); it is tested against Latent's fixture backend with fixed vectors (`tests/api-v1.test.cjs`) and against the fake (`tests/api-fake.test.cjs`).
 
-### Q6. The search panel (Proposed)
+### Q6. The search panel (accepted by Christoph on 2026-12-10)
 
 - Only through `api.v1` (`src/api/contract.ts` re-exports `Match` and `Relevance` as types). The panel does not ask `supports('relevance')`: it runs against its own plugin's `api.v1`, which always has it.
 - `ViewAnswer` gets `cut: number` (0 when absent) and `weaker: 'offer' | 'running' | 'shown' | null`; `HitRow` gets `weak: boolean` (`match === 'weak'`).
@@ -81,7 +83,7 @@ The shape case's allowed keys grow by `match` (hit) and `cut` (answer); a key th
 - The button calls `showWeaker()`: the same query, chips and scope, `relevance: 'all'`, through the same abort path as a typed search; while it runs the button is disabled and reads "Searching…"; its answer replaces the empty state. It holds for this query only: any new search (typing, a chip, the scope, a re-run after `not-ready`) names no `relevance`. Not in the view state (`workspace.json`): a reload goes back to the setting.
 - A weak hit: the score bar gets the class `is-weak` (muted with `--text-faint` in `styles.css`), same length rule, no number, no word "weak" (a muted bar is enough in a list ranked by score; a word would read as a warning). Hits under `all` have no `match` and look as today. "Notes named like this" are unchanged.
 
-### Q7. Logging (Proposed)
+### Q7. Logging (accepted by Christoph on 2026-12-10)
 
 | Source | Level | Line | Change | Redaction |
 | --- | --- | --- | --- | --- |
@@ -91,7 +93,7 @@ The shape case's allowed keys grow by `match` (hit) and `cut` (answer); a key th
 
 `answer`'s `details` type in `latent-v1.ts` widens to `Record<string, number | boolean | string>` for `relevance`. Never a query, term, filter value, path, title, snippet or per-hit value. Each change is tested with the recording log fake.
 
-### Q8. ADR (Proposed: none)
+### Q8. ADR (accepted by Christoph on 2026-12-10: no ADR)
 
 ADR 0013 already says callers pick a level, never a number, and results carry no threshold; ADR 0010 and ADR 0011 cover additive growth inside `1.0.0` with `supports()`. Nothing here constrains a future change beyond them. No ADR.
 
@@ -150,4 +152,4 @@ None. The panel's empty state and button show in the right drawer on a phone the
 
 ## Open Questions
 
-Q1 to Q8 above are Proposed and wait for gate P.
+None. Q1 to Q8 above were accepted by Christoph on 2026-12-10 ("accept all pick", cmsg_01JFeYtwwdns7gBVg3jASaW51Q8qVtQQgpRecdgrXpBwg3).

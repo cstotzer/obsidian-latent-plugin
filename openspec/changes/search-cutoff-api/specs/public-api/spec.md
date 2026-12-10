@@ -28,7 +28,7 @@
 - **THEN** no hit is from `Private/Lakehouse.md`
 
 ### Requirement: A hit says how it passed the cutoff
-When a cutoff ran, every hit of `search` and `related` SHALL carry `match`: `strong` when it passed by meaning at the floor, `weak` when it passed by meaning just below the floor with a keyword match, `keyword` when it passed by keywords alone. When no cutoff ran (`relevance: 'all'`, or no option and the setting at `Off`) no hit SHALL carry `match`. `match` is an open enum: a caller SHALL treat an unknown value as `strong`. No hit SHALL carry a similarity or a threshold.
+When a cutoff ran, every hit of `search` and `related` SHALL carry `match`: `strong` (by meaning at the floor), `weak` (by meaning just below it, with a keyword match) or `keyword` (by keywords alone). When no cutoff ran (`relevance: 'all'`, or no option and the setting at `Off`) no hit SHALL carry `match`. `match` SHALL be an open enum; the API's documentation SHALL tell callers to treat an unknown value as `strong`. No hit SHALL carry a similarity or a threshold.
 
 #### Scenario: Bands at Normal
 - **GIVEN** "Result cutoff" at `Normal`
@@ -67,7 +67,7 @@ When a cutoff ran, the answer of `search` and `related` SHALL carry `cut`: the n
 - **THEN** it gets `results: []` and `cut` 0
 
 ### Requirement: The fake applies a cutoff by shared words
-The fake SHALL take `relevance` on `search` and `related` as Latent does, and the option `relevance` as the user's level (default `all`, so earlier tests keep their hits). It SHALL judge a hit by the share of query words it holds (for a note or section target: relative to the best hit): all of them pass at `strict`, half at `normal`, one at `loose` (below half as `weak`). Other candidates SHALL count in `cut`. Without search by meaning, `match` SHALL be `keyword`.
+The fake SHALL take `relevance` on `search` and `related` as Latent does, and the option `relevance` as the user's level (default `all`). For a query or text, a hit SHALL pass by its share of the query's words: all at `strict`, half at `normal`, one at `loose` (below half as `weak`). For a note or section target, the share SHALL be relative to the best candidate's, stricter per level, all `strong`. Other candidates SHALL count in `cut`. Without search by meaning, `match` SHALL be `keyword`.
 
 #### Scenario: A caller tests its empty answer against the fake
 - **GIVEN** a fake made with `relevance: 'normal'` and the note `Notes/Lakehouse.md` holding `lakehouse` but not `capital`, `australia` or `city`
