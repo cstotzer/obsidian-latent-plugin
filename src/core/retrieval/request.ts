@@ -6,10 +6,14 @@
 import { SearchError } from './errors';
 import type { HeadingStep } from '../vault-index/sections';
 import { normalizeFolder, normalizeTag, parseIsoDate, type Filter, type PropertyOperator } from './filters';
+import type { CutoffLevel } from './relevance';
 import type { Locator } from './search';
 
 export type SearchMode = 'hybrid' | 'semantic' | 'keyword';
 export type SearchLevel = 'section' | 'note';
+
+/** A call's own cutoff level; `all` is what the setting calls `off`. */
+export type RelevanceOption = 'all' | 'loose' | 'normal' | 'strict';
 
 export interface SearchOptions {
   readonly limit?: number;
@@ -18,6 +22,8 @@ export interface SearchOptions {
   readonly where?: Filter;
   /** The name of a search scope: its filter and `where` must both match. */
   readonly scope?: string;
+  /** The cutoff level of this call, instead of "Result cutoff". */
+  readonly relevance?: RelevanceOption;
   readonly signal?: AbortSignal;
 }
 
@@ -41,6 +47,8 @@ export interface SearchRequest {
   readonly signal: AbortSignal | undefined;
   /** The kinds the caller's filter uses, for the log; no values. */
   readonly filterKinds: string[];
+  /** The call's own cutoff level; null leaves "Result cutoff" to decide. */
+  readonly cutoff: CutoffLevel | null;
 }
 
 export const MAX_QUERY_LENGTH = 1000;
@@ -63,6 +71,15 @@ function refuse(message?: string): never {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === 'string';
+
+const CUTOFF_OF: Readonly<Record<RelevanceOption, CutoffLevel>> = { all: 'off', loose: 'loose', normal: 'normal', strict: 'strict' };
+
+/** `relevance` as a level, or null without one; refused with a fixed message, without the value. */
+function checkRelevance(relevance: unknown): CutoffLevel | null {
+  if (relevance === undefined) return null;
+  if (!isText(relevance) || !Object.hasOwn(CUTOFF_OF, relevance)) refuse('The relevance level is not one of all, loose, normal or strict.');
+  return CUTOFF_OF[relevance as RelevanceOption];
+}
 
 function checkProperty(node: Record<string, unknown>, isReturnable: (name: string) => boolean): void {
   const { property, op, value } = node;
@@ -147,10 +164,10 @@ export function validateRequest(query: unknown, options: unknown, rules: Request
   const trimmed = query.trim();
   if (trimmed.length > MAX_QUERY_LENGTH) refuse(QUERY_TOO_LONG_MESSAGE);
   if (options !== undefined && !isObject(options)) refuse();
-  const { limit, level = 'section', mode = 'hybrid', where, scope, signal } = (options ?? {}) as SearchOptions;
+  const { limit, level = 'section', mode = 'hybrid', where, scope, relevance, signal } = (options ?? {}) as SearchOptions;
   const ranked = checkRanked({ limit, level, where, scope }, rules);
   if (!SEARCH_MODES.includes(mode)) refuse();
-  return { query: trimmed, ...ranked, mode, signal };
+  return { query: trimmed, ...ranked, mode, signal, cutoff: checkRelevance(relevance) };
 }
 
 export type RelatedTarget = { readonly path: string } | { readonly locator: Locator } | { readonly text: string };
@@ -162,6 +179,8 @@ export interface RelatedOptions {
   readonly where?: Filter;
   /** The name of a search scope: its filter and `where` must both match. */
   readonly scope?: string;
+  /** The cutoff level of this call, instead of "Result cutoff". */
+  readonly relevance?: RelevanceOption;
   readonly signal?: AbortSignal;
 }
 
@@ -182,6 +201,8 @@ export interface RelatedRequest {
   readonly scoped: boolean;
   readonly signal: AbortSignal | undefined;
   readonly filterKinds: string[];
+  /** The call's own cutoff level; null leaves "Result cutoff" to decide. */
+  readonly cutoff: CutoffLevel | null;
 }
 
 export type LinkDirection = 'out' | 'in' | 'both';
@@ -300,8 +321,8 @@ function checkTarget(target: unknown): CheckedTarget {
 export function validateRelated(target: unknown, options: unknown, rules: RequestRules): RelatedRequest {
   const checked = checkTarget(target);
   if (options !== undefined && !isObject(options)) refuse();
-  const { limit, level = 'note', where, scope, signal } = (options ?? {}) as RelatedOptions;
-  return { target: checked, ...checkRanked({ limit, level, where, scope }, rules), signal };
+  const { limit, level = 'note', where, scope, relevance, signal } = (options ?? {}) as RelatedOptions;
+  return { target: checked, ...checkRanked({ limit, level, where, scope }, rules), signal, cutoff: checkRelevance(relevance) };
 }
 
 export function validateReadSection(locator: unknown, options?: unknown): ReadSectionRequest {

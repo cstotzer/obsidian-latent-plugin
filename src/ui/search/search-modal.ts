@@ -108,7 +108,7 @@ export class SearchModal extends SuggestModal<SearchHit> {
       if (this.search === search) this.show([], errorText(error), '');
       return;
     }
-    if (this.search === search) this.show(response.results, response.cut > 0 ? NOTHING_CLOSE : 'No matching notes.', this.lineFor(response));
+    if (this.search === search) this.show(response.results, (response.cut ?? 0) > 0 ? NOTHING_CLOSE : 'No matching notes.', this.lineFor(response));
   }
 
   private lineFor({ mode, partial }: SearchResponse): string {

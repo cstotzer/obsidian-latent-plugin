@@ -86,7 +86,7 @@ export class RelatedModal extends SuggestModal<SearchHit> {
         { path: this.deps.path },
         { level: 'section', limit: ASKED_SECTIONS, signal: this.call.signal },
       );
-      this.emptyStateText = results.length === 0 && cut > 0 ? NOTHING_CLOSE : 'No related notes found.';
+      this.emptyStateText = results.length === 0 && (cut ?? 0) > 0 ? NOTHING_CLOSE : 'No related notes found.';
       this.showLine(partial ? 'Partial: some notes are not indexed yet.' : '');
       return onePerNote(results);
     } catch (error) {

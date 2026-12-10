@@ -51,8 +51,8 @@ export interface SearchResponse {
   readonly partial: boolean;
   /** What ran. */
   readonly mode: SearchMode;
-  /** Candidates the relevance cutoff dropped from every ranking; 0 with the cutoff off. Core only. */
-  readonly cut: number;
+  /** Candidates the relevance cutoff dropped from every ranking; absent when no cutoff ran. */
+  readonly cut?: number;
 }
 
 /** Why a default search would answer by keyword alone. */
@@ -170,7 +170,7 @@ export class SearchService {
       return result;
     };
     checkAborted(signal);
-    const relevance = deps.cutoff();
+    const relevance = request.cutoff ?? deps.cutoff();
     // Off is the search as it was without a cutoff: stop words count.
     const { terms, dropped: ignoredTerms, stopWords = 0 } = queryTerms(request.query, { stopWords: relevance !== 'off' });
     const allow = allowFor(request.where, deps);
@@ -247,7 +247,7 @@ export class SearchService {
       topSimilarity: roundSimilarity(meaning?.[0]?.similarity ?? null),
       ms,
     });
-    return { results: filled.results, partial, mode: ran, cut: outcome?.counts.cut ?? 0 };
+    return { results: filled.results, partial, mode: ran, ...(outcome ? { cut: outcome.counts.cut } : {}) };
   }
 
   /**

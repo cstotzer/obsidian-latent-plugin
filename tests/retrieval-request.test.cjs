@@ -33,7 +33,7 @@ function refused(query, options, secret) {
 }
 
 test('defaults', () => {
-  assert.deepEqual(validate('  zebra  '), { query: 'zebra', limit: 10, level: 'section', mode: 'hybrid', where: undefined, scoped: false, signal: undefined, filterKinds: [] });
+  assert.deepEqual(validate('  zebra  '), { query: 'zebra', limit: 10, level: 'section', mode: 'hybrid', where: undefined, scoped: false, signal: undefined, filterKinds: [], cutoff: null });
   assert.equal(validate('zebra', {}).limit, 10);
 });
 
@@ -154,6 +154,7 @@ test('related: defaults, and the level is note', () => {
     scoped: false,
     signal: undefined,
     filterKinds: [],
+    cutoff: null,
   });
   assert.equal(related({ path: 'a.md' }, { level: 'section', limit: 100 }).level, 'section');
   assert.deepEqual(related({ path: 'a.md' }, { where: { tag: 'x' }, mode: 'keyword' }).filterKinds, ['tag']);
@@ -476,4 +477,19 @@ test('read: outline is true, false or absent, nothing else', () => {
   assert.equal(validateReadSection({ path: 'a.md' }, { outline: undefined }).outline, false);
   assert.equal(validateReadSection({ path: 'a.md' }, { outline: true }).outline, true);
   for (const outline of ['yes', 1, 0, null, {}, []]) refusedBy(() => validateReadSection({ path: 'a.md' }, { outline }));
+});
+
+// --- the per-call cutoff level (search-cutoff-api design Q3) ----------------------------------------
+
+test('relevance: four levels and absent, `all` is core\'s `off`; anything else is refused without its text', () => {
+  for (const [relevance, cutoff] of [['all', 'off'], ['loose', 'loose'], ['normal', 'normal'], ['strict', 'strict']]) {
+    assert.equal(validate('q', { relevance }).cutoff, cutoff);
+    assert.equal(related({ path: 'a.md' }, { relevance }).cutoff, cutoff);
+  }
+  assert.equal(validate('q').cutoff, null);
+  assert.equal(related({ path: 'a.md' }).cutoff, null);
+  for (const relevance of ['loud', 1, null, 'ALL', 'off', '']) {
+    refused('q', { relevance }, /loud|ALL/);
+    refusedBy(() => related({ path: 'a.md' }, { relevance }), /loud|ALL/);
+  }
 });

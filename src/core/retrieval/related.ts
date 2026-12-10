@@ -125,7 +125,7 @@ export class RelatedService {
     const ranking = level === 'note' ? bestPerNote(ranked).slice(0, candidates) : ranked;
     // A note or section is compared on a higher scale than a query: only the drop from the best
     // neighbour applies to it. A free text needs the floor, as a search by meaning does.
-    const relevance = deps.cutoff();
+    const relevance = request.cutoff ?? deps.cutoff();
     let outcome: ReturnType<typeof cutRankings> | null = null;
     if (relevance !== 'off') {
       const thresholds = thresholdsFor(deps.relevance(), relevance);
@@ -170,7 +170,7 @@ export class RelatedService {
       topSimilarity: roundSimilarity(ranking[0]?.similarity ?? null),
       ms,
     });
-    return { results: filled.results, partial, mode: 'semantic', cut: outcome?.counts.cut ?? 0 };
+    return { results: filled.results, partial, mode: 'semantic', ...(outcome ? { cut: outcome.counts.cut } : {}) };
   }
 
   /** The saved index is there and holds vectors. */
