@@ -44,7 +44,8 @@ test('a paraphrase is found by meaning', async () => {
 
 test('a section found by both rankings ranks above one found by one', async () => {
   const run = await searchSetup({ files: { 'a.md': 'zebra crossing', 'b.md': 'crossing only' } });
-  assert.deepEqual(await run.paths('zebra crossing'), ['a.md', 'b.md']);
+  // The order of the fusion, not the cutoff: `crossing` alone carries too little of the query's weight.
+  assert.deepEqual(await run.paths('zebra crossing', { relevance: 'all' }), ['a.md', 'b.md']);
 });
 
 test('keyword only never loads the model; semantic only says so', async () => {
@@ -553,15 +554,14 @@ test('at level note the weak band is confirmed by the note, and cut counts notes
   assert.equal(response.cut, 1);
 });
 
-test('by keywords alone: no hit for a stop word, and a term count of at least half', async () => {
-  const files = { 'a.md': 'what is the of', 'b.md': 'the capital of France', 'c.md': 'australia is the capital' };
+test('by keywords alone: no hit for a stop word, and the rarer words decide', async () => {
+  const files = { 'a.md': 'what is the of', 'b.md': 'the capital of France', 'c.md': 'australia is the capital', 'd.md': 'kafka', 'e.md': 'partition' };
   const run = await cutoffSetup(files);
   run.model.change(false);
   const response = await run.search(AUSTRALIA);
   assert.equal(response.mode, 'keyword');
-  assert.deepEqual(response.results.map((hit) => hit.locator.path).sort(), ['b.md', 'c.md']);
-  assert.deepEqual(response.results.map((hit) => hit.band), ['keyword', 'keyword']);
-  assert.match(response.results.find((hit) => hit.locator.path === 'b.md').snippet, /capital/);
+  assert.deepEqual(response.results.map((hit) => [hit.locator.path, hit.band]), [['c.md', 'keyword']]);
+  assert.match(response.results[0].snippet, /capital/);
   assert.deepEqual((await run.search('capital kafka partition', { mode: 'keyword' })).results, []);
 });
 

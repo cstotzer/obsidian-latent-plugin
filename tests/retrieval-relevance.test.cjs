@@ -4,21 +4,22 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { thresholdsFor, requiredTerms, cutRankings, LEVEL_STEP } = loadSource('core/retrieval/relevance.ts');
+const { thresholdsFor, termWeight, passesWeight, cutRankings, LEVEL_STEP } = loadSource('core/retrieval/relevance.ts');
 
 const PRESET = { floor: 0.8, weakBand: 0.02, drop: 0.07, relatedDrop: 0.05 };
 
 const section = (name) => ({ path: `${name}.md`, headings: [], lines: [0, 0] });
 const meaningOf = (list) => list.map(([name, similarity]) => ({ section: section(name), similarity }));
-const keywordsOf = (list) => list.map(([name, matched]) => ({ section: section(name), matched }));
+// A keyword entry as the index reports it: the summed weight of the terms it matches (matched is their count).
+const keywordsOf = (list) => list.map(([name, weight, matched = 1]) => ({ section: section(name), matched, weight }));
 const names = (ranking) => ranking.map((entry) => entry.path.replace('.md', ''));
 const bands = (ranking) => ranking.map((entry) => [entry.path.replace('.md', ''), entry.band]);
 
-function cut({ meaning = null, keyword = null, counted = 2, preset = PRESET, floor = preset.floor, drop = preset.drop }) {
+function cut({ meaning = null, keyword = null, total = 2, preset = PRESET, floor = preset.floor, drop = preset.drop }) {
   return cutRankings({
     meaning: meaning && meaningOf(meaning),
     keyword: keyword && keywordsOf(keyword),
-    counted,
+    total,
     floor,
     weakBand: preset.weakBand,
     drop,
@@ -44,8 +45,8 @@ test('the weak band passes only with a keyword survivor of the same section', ()
   assert.deepEqual(alone.meaning, []);
   assert.equal(alone.counts.belowFloor, 1);
 
-  // A keyword hit that matches too few words confirms nothing.
-  const weakMatch = cut({ meaning: [['a', 0.79]], keyword: [['a', 1]], counted: 4 });
+  // A keyword hit that carries too little of the query's weight confirms nothing.
+  const weakMatch = cut({ meaning: [['a', 0.79]], keyword: [['a', 1]], total: 4 });
   assert.deepEqual(weakMatch.meaning, []);
   assert.equal(weakMatch.counts.keywordUnderMatched, 1);
 });
@@ -66,16 +67,62 @@ test('the drop: exactly drop below the best passes, more does not', () => {
   assert.equal(result.topSimilarity, 0.9);
 });
 
-test('requiredTerms is half, rounded up', () => {
-  assert.deepEqual([1, 2, 3, 4, 5].map(requiredTerms), [1, 1, 2, 2, 3]);
+// --- the keyword half by weight (search-cutoff-term-weight design Q2, Q4) ---------------------------
+
+test('termWeight: a rarer term weighs more, every contained term weighs above zero, an absent one nothing', () => {
+  const weights = Array.from({ length: 100 }, (_, i) => termWeight(100, i + 1));
+  assert.ok(weights.every((weight) => weight > 0));
+  assert.ok(weights.every((weight, i) => i === 0 || weight < weights[i - 1]));
+  assert.equal(termWeight(100, 0), 0);
+  assert.ok(Math.abs(termWeight(100, 3) - Math.log(1 + 97.5 / 3.5)) < 1e-12);
 });
 
-test('keywords: a candidate passes with at least half of the counted terms', () => {
-  const result = cut({ keyword: [['all', 3], ['two', 2], ['one', 1]], counted: 3 });
-  assert.deepEqual(bands(result.keyword), [['all', 'keyword'], ['two', 'keyword']]);
+test('passesWeight: close to half of the total passes, no weight never does', () => {
+  assert.ok(passesWeight(2, 4));
+  assert.ok(passesWeight(1.6, 4), 'exactly the mark');
+  assert.ok(passesWeight(1.6 - 1e-12, 4), 'room for rounding');
+  assert.ok(!passesWeight(1.599, 4));
+  assert.ok(!passesWeight(0, 0));
+  assert.ok(!passesWeight(0, 4));
+  assert.ok(passesWeight(3, 3), 'one term: its weight is the total');
+});
+
+test('keywords: a rare and a common word need the rare one', () => {
+  const result = cut({ keyword: [['both', 5.4, 2], ['rare', 3.7], ['common', 1.7]], total: 5.4 });
+  assert.deepEqual(bands(result.keyword), [['both', 'keyword'], ['rare', 'keyword']]);
   assert.equal(result.counts.keywordUnderMatched, 1);
+  assert.equal(result.counts.cut, 1);
   assert.equal(result.meaning, null);
   assert.equal(result.topSimilarity, null);
+});
+
+test('keywords: two words of equal or nearly equal rarity need either', () => {
+  assert.deepEqual(names(cut({ keyword: [['a', 2], ['b', 2]], total: 4 }).keyword), ['a', 'b']);
+  const [spark, streaming] = [termWeight(100, 5), termWeight(100, 6)];
+  const near = cut({ keyword: [['spark', spark], ['streaming', streaming]], total: spark + streaming });
+  assert.deepEqual(names(near.keyword), ['spark', 'streaming']);
+});
+
+test('keywords: one of three words of equal rarity does not pass', () => {
+  const result = cut({ keyword: [['two', 2, 2], ['one', 1]], total: 3 });
+  assert.deepEqual(names(result.keyword), ['two']);
+  assert.equal(result.counts.keywordUnderMatched, 1);
+});
+
+test('keywords: a section that carries no weight never passes', () => {
+  assert.deepEqual(cut({ keyword: [['a', 0, 0]], total: 0 }).keyword, []);
+  assert.deepEqual(cut({ keyword: [['a', 0, 0]], total: 2 }).keyword, []);
+});
+
+test('the weak band is not confirmed by a section that carries only the common word', () => {
+  const [rare, common] = [termWeight(100, 3), termWeight(100, 40)];
+  const result = cut({
+    meaning: [['rare', 0.79], ['common', 0.79]],
+    keyword: [['rare', rare], ['common', common]],
+    total: rare + common,
+  });
+  assert.deepEqual(bands(result.meaning), [['rare', 'weak']]);
+  assert.equal(result.counts.belowFloor, 1);
 });
 
 test('thresholdsFor: Normal is the preset, Strict and Loose shift by the step', () => {
@@ -104,7 +151,7 @@ test('Strict passes no more than Normal, and Normal no more than Loose', () => {
   const keyword = [['d', 2], ['f', 2], ['g', 1], ['x', 2], ['y', 1]];
   const at = (level) => {
     const preset = thresholdsFor(PRESET, level);
-    const result = cut({ meaning, keyword, counted: 3, preset });
+    const result = cut({ meaning, keyword, total: 3, preset });
     return new Set([...names(result.meaning), ...names(result.keyword)]);
   };
   const [strict, normal, loose] = ['strict', 'normal', 'loose'].map(at);
@@ -124,7 +171,7 @@ test('cut counts a section once when both rankings dropped it, and not when one 
   const result = cut({
     meaning: [['best', 0.9], ['both', 0.7], ['kept', 0.7]],
     keyword: [['both', 1], ['kept', 3]],
-    counted: 3,
+    total: 3,
   });
   assert.deepEqual(names(result.meaning), ['best']);
   assert.deepEqual(names(result.keyword), ['kept']);
