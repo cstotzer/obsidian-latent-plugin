@@ -542,3 +542,54 @@ test('the filter row state is saved: confirmed chips and the scope', async () =>
   inputOf(ui, pending).value = 'draft';
   assert.deepEqual(ui.view.getState().chips, [{ kind: 'tag', value: 'data' }], 'a chip that was never confirmed is not saved');
 });
+
+// --- weaker matches and weak hits (query-view spec; search-cutoff-api design Q6, pick 10) -----------
+
+const OFF_TOPIC = 'lakehouse capital australia city';
+const buttonOf = (ui) => ui.one('latent-qv-weaker');
+
+test('a cut answer says no note matches closely enough and offers weaker matches', async () => {
+  const ui = await open({ options: { relevance: 'normal' } });
+  await ui.type(OFF_TOPIC);
+  assert.equal(ui.one('latent-qv-empty').text, 'No notes match closely enough.');
+  const button = buttonOf(ui);
+  assert.equal(button.tag, 'button');
+  assert.equal(button.text, 'Show weaker matches');
+  assert.equal(button.getAttr('type'), 'button');
+  assert.ok(!button.disabled);
+  // A native button turns Enter and Space into a click; the panel must not swallow them.
+  const key = { key: 'Enter', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  button.trigger('keydown', key);
+  assert.equal(key.defaultPrevented, false);
+  await ui.type('qqqqzzzz');
+  assert.equal(ui.one('latent-qv-empty').text, 'No matching notes.');
+  assert.equal(buttonOf(ui), undefined);
+});
+
+test('a click runs the weaker search, disabled while it runs, and shows its hits', async () => {
+  const ui = await open({ options: { relevance: 'normal' } });
+  await ui.type(OFF_TOPIC);
+  ui.hold('search');
+  buttonOf(ui).trigger('click');
+  assert.equal(buttonOf(ui).disabled, true);
+  assert.equal(buttonOf(ui).text, 'Searching…');
+  ui.unhold('search');
+  await ui.release('search');
+  assert.equal(buttonOf(ui), undefined);
+  assert.equal(ui.one('latent-qv-empty'), undefined);
+  assert.ok(ui.rows().filter((row) => !row.hasClass('is-name')).length > 0);
+  assert.equal(ui.callsOf('search').at(-1).options.relevance, 'all');
+});
+
+test('only a weak hit has a muted bar, and no row shows a number or "weak"', async () => {
+  const api = stubApi({
+    search: async () => ({ results: [hitOf(0, 0.8, { match: 'strong' }), hitOf(1, 0.4, { match: 'weak' }), hitOf(2, 0.2)], partial: false, mode: 'hybrid', cut: 0 }),
+  });
+  const { type, rows, one } = await open({ api });
+  await type('x');
+  assert.deepEqual(rows().map((row) => one('latent-qv-score', row).hasClass('is-weak')), [false, true, false]);
+  for (const row of rows()) {
+    const shown = row.all().map((element) => element.text ?? '').join(' ');
+    assert.ok(!/weak|%|0\.\d/i.test(shown), shown);
+  }
+});

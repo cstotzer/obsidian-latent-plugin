@@ -119,11 +119,19 @@ export class QueryView extends ItemView {
       answer.names === last.names &&
       answer.hits === last.hits &&
       answer.answered === last.answered &&
+      answer.cut === last.cut &&
+      answer.weaker === last.weaker &&
       answer.line === last.line &&
       answer.error === last.error;
     if (!same) {
       resultsEl.toggle(hasQuery);
-      this.rows = hasQuery ? renderResults(resultsEl, answer, { open: (target, newTab) => this.openTarget(target, newTab), move: (from, delta) => this.move(from, delta) }) : [];
+      this.rows = hasQuery
+        ? renderResults(resultsEl, answer, {
+            open: (target, newTab) => this.openTarget(target, newTab),
+            move: (from, delta) => this.move(from, delta),
+            showWeaker: () => this.controller.showWeaker(),
+          })
+        : [];
       if (!hasQuery) resultsEl.empty();
     }
     this.drawn = { answer, hasQuery };

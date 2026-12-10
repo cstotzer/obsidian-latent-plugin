@@ -10,6 +10,9 @@ export const VIEW_ICON = 'scan-search';
 export const PLACEHOLDER = 'Search notes by meaning and keywords';
 export const NAMES_HEADING = 'Notes named like this';
 export const NO_MATCH = 'No matching notes.';
+export const NO_CLOSE_MATCH = 'No notes match closely enough.';
+export const SHOW_WEAKER = 'Show weaker matches';
+export const SEARCHING = 'Searching…';
 export const NO_SCOPE = 'No scope';
 export const ADD_FILTER = '+ Filter';
 

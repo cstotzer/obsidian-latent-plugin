@@ -146,6 +146,10 @@
   background-color: var(--interactive-accent);
 }
 
+.latent-qv-score.is-weak {
+  background-color: var(--text-faint);
+}
+
 .latent-qv-answer,
 .latent-qv-empty {
   color: var(--text-muted);

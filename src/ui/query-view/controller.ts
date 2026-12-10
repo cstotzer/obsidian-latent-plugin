@@ -3,7 +3,7 @@
 // refused chip, the saved state and the status. It talks only to `api.v1` (src/api/contract.ts).
 
 import { isLatentError } from '../../api/contract';
-import type { Hit, IndexStatus, LatentErrorCode, LatentV1, NoteMatch, SearchResponse, SearchScope, Unsubscribe } from '../../api/contract';
+import type { Hit, IndexStatus, LatentErrorCode, LatentV1, NoteMatch, Relevance, SearchResponse, SearchScope, Unsubscribe } from '../../api/contract';
 import { chipFilter, parseViewState, whereOf, type Chip, type ViewState } from './chips';
 import {
   errorText,
@@ -47,6 +47,8 @@ export interface HitRow {
   readonly snippet: string;
   /** The hit's score relative to the best hit's, 0 to 1 with 3 decimals; it ranks, it is never shown as a number. */
   readonly ratio: number;
+  /** The hit passed the cutoff only as `weak`: its bar is muted. */
+  readonly weak: boolean;
 }
 
 /** Which filters the API refused, found by the probe. */
@@ -65,6 +67,13 @@ export interface ViewAnswer {
   readonly hits: readonly HitRow[];
   /** True once a search answered (with or without hits). */
   readonly answered: boolean;
+  /** Candidates the cutoff dropped from the answer shown; 0 when it ran none. */
+  readonly cut: number;
+  /**
+   * The weaker search of the query shown: offered after an answer the cutoff emptied, running, shown,
+   * or null. It is not part of the view state, and any other search names no level.
+   */
+  readonly weaker: 'offer' | 'running' | 'shown' | null;
   /** "Keyword search only." and "Partial: …"; empty when neither applies. */
   readonly line: string;
   /** Shown in place of hits; empty when none. */
@@ -95,6 +104,8 @@ export class QueryController {
   private names: readonly NoteMatch[] = [];
   private hits: readonly HitRow[] = [];
   private answered = false;
+  private cut = 0;
+  private weaker: ViewAnswer['weaker'] = null;
   private line = '';
   private error = '';
   private refusal: Refusal | null = null;
@@ -115,6 +126,8 @@ export class QueryController {
       names: this.names,
       hits: this.hits,
       answered: this.answered,
+      cut: this.cut,
+      weaker: this.weaker,
       line: this.line,
       error: this.error,
       refusal: this.refusal,
@@ -203,6 +216,13 @@ export class QueryController {
     this.filtersChanged();
   }
 
+  /** The same search once more without a cutoff; only on offer, and not while a newer query is pending. */
+  showWeaker(): void {
+    if (this.weaker !== 'offer' || this.timer !== null) return;
+    this.runSearch('all');
+    this.emit();
+  }
+
   /** Asks the API for the scopes; a failure hides the picker. */
   async refreshScopes(): Promise<void> {
     const api = this.deps.api();
@@ -240,13 +260,14 @@ export class QueryController {
     this.runNames();
   }
 
-  private runSearch(): void {
+  private runSearch(relevance?: Relevance): void {
     const api = this.deps.api();
     this.searchCall?.abort();
     const call = new AbortController();
     this.searchCall = call;
+    this.weaker = relevance === undefined ? null : 'running';
     if (!api) return;
-    void this.search(api, call, this.query.trim());
+    void this.search(api, call, this.query.trim(), relevance);
   }
 
   private runNames(): void {
@@ -258,7 +279,7 @@ export class QueryController {
     void this.lookup(api, call, this.query.trim());
   }
 
-  private async search(api: LatentV1, call: AbortController, query: string): Promise<void> {
+  private async search(api: LatentV1, call: AbortController, query: string, relevance?: Relevance): Promise<void> {
     const where = whereOf(this.chips);
     const { scope } = this;
     let response: SearchResponse;
@@ -267,6 +288,7 @@ export class QueryController {
         limit: SHOWN_HITS,
         ...(where ? { where } : {}),
         ...(scope !== null ? { scope } : {}),
+        ...(relevance !== undefined ? { relevance } : {}),
         signal: call.signal,
       });
     } catch (error) {
@@ -280,6 +302,8 @@ export class QueryController {
       this.report('search', error);
       this.hits = [];
       this.answered = false;
+      this.cut = 0;
+      this.weaker = null;
       this.line = '';
       this.error = errorText(code);
       this.refusal = null;
@@ -294,8 +318,12 @@ export class QueryController {
       headings: hit.locator.headings?.join(' › ') ?? '',
       snippet: hit.snippet,
       ratio: best > 0 ? round3(hit.score / best) : 1,
+      weak: hit.match === 'weak',
     }));
     this.answered = true;
+    this.cut = response.cut ?? 0;
+    if (relevance !== undefined) this.weaker = 'shown';
+    else this.weaker = this.hits.length === 0 && this.cut > 0 ? 'offer' : null;
     this.line = [response.mode === 'keyword' ? KEYWORD_ONLY : '', response.partial ? PARTIAL : ''].filter(Boolean).join(' ');
     this.error = '';
     this.refusal = null;
@@ -329,6 +357,8 @@ export class QueryController {
     }
     this.hits = [];
     this.answered = false;
+    this.cut = 0;
+    this.weaker = null;
     this.line = '';
     this.error = '';
     this.refusal = { chips, scope: scopeReason, together: chips.size === 0 && scopeReason === null ? TOGETHER_REFUSED : null };
@@ -376,6 +406,8 @@ export class QueryController {
     this.names = [];
     this.hits = [];
     this.answered = false;
+    this.cut = 0;
+    this.weaker = null;
     this.line = '';
     this.error = '';
     this.refusal = null;

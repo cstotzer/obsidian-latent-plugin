@@ -5,13 +5,15 @@ import { Keymap } from 'obsidian';
 import type { NoteMatch } from '../../api/contract';
 import type { OpenTarget } from '../search/open-hit';
 import type { HitRow, ViewAnswer } from './controller';
-import { NAMES_HEADING, NO_MATCH } from './texts';
+import { NAMES_HEADING, NO_CLOSE_MATCH, NO_MATCH, SEARCHING, SHOW_WEAKER } from './texts';
 
 export interface RowContext {
   /** Opens a note; `newTab` when the modifier key was held. */
   open(target: OpenTarget, newTab: boolean): void;
   /** Moves the focus from a row up (-1) or down (+1). */
   move(from: HTMLElement, delta: number): void;
+  /** Runs the same search without a cutoff. */
+  showWeaker(): void;
 }
 
 function row(parent: HTMLElement, label: string, extra: string, target: OpenTarget, context: RowContext): HTMLElement {
@@ -39,14 +41,21 @@ function nameRow(parent: HTMLElement, name: NoteMatch, context: RowContext): HTM
   return el;
 }
 
-function hitRow(parent: HTMLElement, { hit, title, headings, snippet, ratio }: HitRow, context: RowContext): HTMLElement {
+function hitRow(parent: HTMLElement, { hit, title, headings, snippet, ratio, weak }: HitRow, context: RowContext): HTMLElement {
   const label = headings === '' ? `Open ${title}` : `Open ${title}, ${headings}`;
   const el = row(parent, label, '', hit, context);
   el.createDiv({ cls: 'latent-qv-title', text: title });
   if (headings !== '') el.createEl('small', { cls: 'latent-qv-path', text: headings });
   el.createDiv({ cls: 'latent-qv-snippet', text: snippet });
-  el.createDiv({ cls: 'latent-qv-score' }).setCssProps({ '--latent-score': String(ratio) });
+  el.createDiv({ cls: weak ? 'latent-qv-score is-weak' : 'latent-qv-score' }).setCssProps({ '--latent-score': String(ratio) });
   return el;
+}
+
+/** A native button: focusable, pressed with Enter or Space, named by its text. */
+function weakerButton(parent: HTMLElement, running: boolean, context: RowContext): void {
+  const button = parent.createEl('button', { cls: 'latent-qv-weaker', text: running ? SEARCHING : SHOW_WEAKER, attr: { type: 'button' } });
+  button.disabled = running;
+  button.addEventListener('click', () => context.showWeaker());
 }
 
 /** Rebuilds the results; returns the rows in the order they are shown (names first). */
@@ -64,7 +73,8 @@ export function renderResults(container: HTMLElement, answer: ViewAnswer, contex
     const group = container.createDiv({ cls: 'latent-qv-group' });
     for (const hit of answer.hits) rows.push(hitRow(group, hit, context));
   } else if (answer.answered && answer.error === '') {
-    container.createDiv({ cls: 'latent-qv-empty', text: NO_MATCH });
+    container.createDiv({ cls: 'latent-qv-empty', text: answer.cut > 0 ? NO_CLOSE_MATCH : NO_MATCH });
+    if (answer.weaker === 'offer' || answer.weaker === 'running') weakerButton(container, answer.weaker === 'running', context);
   }
   return rows;
 }
