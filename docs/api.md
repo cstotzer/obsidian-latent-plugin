@@ -63,7 +63,7 @@ Check `supports('relevance')` first; without it the option is ignored and the an
 
 - `all` runs no cutoff (the user's setting `Off`); `loose`, `normal` and `strict` drop more, in that order. A call may ask for stricter or looser than the setting: the cutoff is about quality, not access control, and never reaches a note the user excluded.
 - Without `relevance` the user's setting "Result cutoff" applies. Any other value rejects `invalid-argument`.
-- When a cutoff ran, the answer says how many candidates it dropped (`cut`) and each hit how it passed (`match`), see [Results](#results). `results: []` with `cut` above 0 means nothing in the vault is close enough; you may ask again with `relevance: 'all'` or tell the user.
+- When a cutoff ran, the answer says how many candidates it dropped (`cut`) and each hit how it passed (`match`), see [Results](#results). `results: []` with `cut` above 0 means nothing in the vault is close enough; you may ask again with `relevance: 'all'` or tell the user. When a search runs by keywords alone, a narrow `where` or `scope` can also give such an answer, because a query word that none of the allowed sections holds still counts against the others; `relevance: 'all'` returns those sections.
 
 ```ts
 let answer = await latent.search(question);
@@ -230,7 +230,7 @@ Each hit is:
 | `link` | link text for the note and section |
 | `snippet` | a piece of the text; may be empty |
 | `score` | in (0, 1]; ranks the hits of one response only, never compare across responses |
-| `match` | present when a cutoff ran: `strong` (close in meaning), `weak` (a little less close, and it shares words with the query) or `keyword` (it shares most of the query's words). An open enum: treat a value you do not know like `strong` |
+| `match` | present when a cutoff ran: `strong` (close in meaning), `weak` (a little less close, and it shares words with the query) or `keyword` (it shares the query's rarer words, those that carry most of the query's weight: rarer words weigh more, so one rare word can be enough and a few common words are not). An open enum: treat a value you do not know like `strong` |
 
 `readSection` returns `locator` (with the current lines), `link`, `text`, `stale` (the lines moved) and `truncated` (present only when the text was cut). Results are plain JSON data and yours to change.
 

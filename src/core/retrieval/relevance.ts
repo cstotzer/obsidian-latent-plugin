@@ -32,8 +32,18 @@ export function thresholdsFor(preset: RelevancePreset, level: Exclude<CutoffLeve
   };
 }
 
-/** A keyword hit matches at least this many of the query's counted terms. */
-export const requiredTerms = (counted: number): number => Math.ceil(counted / 2);
+/** How much of the exact half a keyword hit may miss, so two words of nearly the same rarity are treated alike. */
+const TOLERANCE = 0.8;
+
+/** Room for the rounding of summed logarithms. */
+const WEIGHT_EPSILON = 1e-9;
+
+/** A term's weight by its rarity, BM25's inverse document frequency; 0 when none of the `n` documents has it. */
+export const termWeight = (n: number, df: number): number => (df === 0 ? 0 : Math.log(1 + (n - df + 0.5) / (df + 0.5)));
+
+/** The keyword rule: the matched terms carry weight, and close to half of the query's total weight or more. */
+export const passesWeight = (weight: number, total: number): boolean =>
+  weight > 0 && weight >= (TOLERANCE * total) / 2 - WEIGHT_EPSILON;
 
 /** A similarity as the logs show it: two decimals, or null without one. */
 export const roundSimilarity = (similarity: number | null): number | null =>
@@ -48,6 +58,8 @@ export interface KeywordEntry {
   readonly section: RankedSection;
   /** Distinct counted terms of the query the section matches. */
   readonly matched: number;
+  /** The summed weight of those terms. */
+  readonly weight: number;
 }
 
 export type Survivor = RankedSection & { readonly band: Band };
@@ -57,8 +69,8 @@ export interface CutInput {
   readonly meaning: readonly MeaningEntry[] | null;
   /** The keyword ranking's candidates, best first; null when it did not run: then no weak band passes. */
   readonly keyword: readonly KeywordEntry[] | null;
-  /** How many terms the query counts. */
-  readonly counted: number;
+  /** The summed weight of all the query's terms. */
+  readonly total: number;
   /** Null for a related call on a note or section, which has no floor. */
   readonly floor: number | null;
   readonly weakBand: number;
@@ -72,7 +84,7 @@ export interface CutCounts {
   readonly belowFloor: number;
   /** Meaning candidates past the floor test but more than the drop below the best. */
   readonly belowDrop: number;
-  /** Keyword candidates matching fewer than half of the counted terms. */
+  /** Keyword candidates under the weighted pass mark. */
   readonly keywordUnderMatched: number;
   /** Sections (or notes) that were a candidate and passed in no ranking. */
   readonly cut: number;
@@ -87,9 +99,8 @@ export interface CutResult {
   readonly topSimilarity: number | null;
 }
 
-function cutKeywords(entries: readonly KeywordEntry[], counted: number): { kept: Survivor[]; underMatched: number } {
-  const required = requiredTerms(counted);
-  const kept = entries.filter((entry) => entry.matched >= required).map(({ section }): Survivor => ({ ...section, band: 'keyword' }));
+function cutKeywords(entries: readonly KeywordEntry[], total: number): { kept: Survivor[]; underMatched: number } {
+  const kept = entries.filter((entry) => passesWeight(entry.weight, total)).map(({ section }): Survivor => ({ ...section, band: 'keyword' }));
   return { kept, underMatched: entries.length - kept.length };
 }
 
@@ -122,8 +133,8 @@ function cutMeaning(
 
 /** The cut over both rankings: the keyword one first, as it confirms the weak band of the other. */
 export function cutRankings(input: CutInput): CutResult {
-  const { meaning, keyword, counted, key } = input;
-  const words = keyword ? cutKeywords(keyword, counted) : null;
+  const { meaning, keyword, total, key } = input;
+  const words = keyword ? cutKeywords(keyword, total) : null;
   const confirmed = new Set(words?.kept.map(key));
   const vectors = meaning ? cutMeaning(meaning, input, confirmed) : null;
   const kept = new Set([...(words?.kept ?? []), ...(vectors?.kept ?? [])].map(key));

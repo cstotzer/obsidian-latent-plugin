@@ -10,7 +10,7 @@ import type { NoteContent, NoteStamp } from '../ports/note-reader';
 import { formatPropertyValue } from '../vault-index/embedded-text';
 import type { KeywordSink } from '../vault-index/keyword-sink';
 import { sameHeadings, type HeadingStep, type Section } from '../vault-index/sections';
-import type { KeywordEntry } from './relevance';
+import { termWeight, type KeywordEntry } from './relevance';
 import { foldTerm, tokenize } from './text';
 
 /** A section as the rankings name it. */
@@ -22,6 +22,15 @@ export interface RankedSection {
 }
 
 export type HeldLines = { readonly held: false } | { readonly held: true; readonly lines: readonly [number, number] | null };
+
+/** What one keyword search answers: the sections, and what the query's terms weigh (see relevance.ts). */
+export interface KeywordRanking {
+  readonly entries: KeywordEntry[];
+  /** The summed weight of all the terms, absent ones included. */
+  readonly total: number;
+  /** The terms no allowed section holds; each weighs as a term one section holds. */
+  readonly absent: number;
+}
 
 export interface KeywordSearchOptions {
   /** Whether hits of this note may be returned; asked before the list is cut. */
@@ -210,12 +219,15 @@ export class KeywordIndex implements KeywordSink {
   }
 
   /**
-   * The sections that match any term, best first (BM25+), each with how many of the terms it matches. A
-   * short term counts only as typed (or as the last word's prefix): matched by a typo, its section is
-   * found but the term is not counted.
+   * The sections that match any term, best first (BM25+), each with how many of the terms it matches and
+   * what they weigh. A short term counts only as typed (or as the last word's prefix): matched by a typo,
+   * its section is found but the term is not counted.
+   *
+   * A term weighs by its rarity among the sections of the allowed notes, as counted here, over every
+   * result and not only the candidates returned.
    */
-  search(terms: readonly string[], options: KeywordSearchOptions): KeywordEntry[] {
-    if (terms.length === 0) return [];
+  search(terms: readonly string[], options: KeywordSearchOptions): KeywordRanking {
+    if (terms.length === 0) return { entries: [], total: 0, absent: 0 };
     // A property no longer in "Indexed properties" must not match while its note waits to be read again.
     const current = signature(this.deps.indexedProperties());
     const outdated = [...this.notes.values()].some((note) => note.properties !== current);
@@ -234,15 +246,32 @@ export class KeywordIndex implements KeywordSink {
       filter: (result) => options.allow((this.sections.get(result.id as number) as RankedSection).path),
     });
     const last = terms[terms.length - 1];
-    return results.slice(0, options.candidates).map((result) => {
+    const frequencies = new Map<string, number>();
+    const matches = results.map((result) => {
       // A swapped spelling counts as the term it was made from.
       const reported = new Set(result.queryTerms.map((term) => swaps.get(term) ?? term));
       const asTyped = (term: string): boolean =>
         result.terms.some((found) => found === term || (term === last && term.length >= PREFIX_LETTERS && found.startsWith(term)));
-      return {
-        section: this.sections.get(result.id as number) as RankedSection,
-        matched: [...reported].filter((term) => term.length >= TYPO_COUNT_LETTERS || asTyped(term)).length,
-      };
+      const counted = [...reported].filter((term) => term.length >= TYPO_COUNT_LETTERS || asTyped(term));
+      for (const term of counted) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
+      return { id: result.id as number, counted };
     });
+    let documents = 0;
+    for (const [path, note] of this.notes) if (options.allow(path)) documents += note.ids.length;
+    // A word no allowed section holds weighs as a word in one section; with no section at all, of one.
+    const weigh = (term: string): number => {
+      const frequency = frequencies.get(term);
+      return frequency === undefined ? termWeight(Math.max(documents, 1), 1) : termWeight(documents, frequency);
+    };
+    const weights = new Map(terms.map((term) => [term, weigh(term)]));
+    return {
+      entries: matches.slice(0, options.candidates).map(({ id, counted }) => ({
+        section: this.sections.get(id) as RankedSection,
+        matched: counted.length,
+        weight: counted.reduce((sum, term) => sum + (weights.get(term) ?? 0), 0),
+      })),
+      total: [...weights.values()].reduce((sum, weight) => sum + weight, 0),
+      absent: terms.filter((term) => !frequencies.has(term)).length,
+    };
   }
 }

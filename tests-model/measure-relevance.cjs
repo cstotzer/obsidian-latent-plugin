@@ -7,6 +7,11 @@
 // and runs the queries of `relevance-queries.json` as a search does: both rankings, the cut, fusion. The first
 // folder given is the `dev` vault of the queries; the fixture `fixtures/relevance-de` is the `fixture` vault.
 // It prints numbers and a pass or fail per query id, never note text or a note's path.
+//
+// A query with `rare` words is a question in everyday phrasing (search-cutoff-term-weight design Q7). It is
+// reported on its own, not in the counts of the answerable queries, with the keyword survivors that contain
+// none of its rare words; any of them at `normal` fails the run, unless the query says `"rareCheck": "report"`:
+// then its survivors are only reported.
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -86,15 +91,22 @@ function search({ store, keywords }, text, vector, level, preset) {
   const off = level === 'off';
   const { terms } = queryTerms(text, { stopWords: !off });
   const candidates = candidateCount(LIMIT);
-  const keyword = keywords.search(terms, { allow: () => true, candidates });
+  const { entries: keyword, total } = keywords.search(terms, { allow: () => true, candidates });
   const meaning = scoreVectors(store, vector, () => true, candidates);
   if (off) {
     const fused = fuse([keyword.map((e) => e.section), meaning.map((e) => e.section)], 'section');
-    return { hits: fused.slice(0, LIMIT), meaning };
+    return { hits: fused.slice(0, LIMIT), meaning, keyword: keyword.map((e) => e.section) };
   }
   const { floor, weakBand, drop } = thresholdsFor(preset, level);
-  const cut = cutRankings({ meaning, keyword, counted: terms.length, floor, weakBand, drop, key: sectionKey });
-  return { hits: fuse([cut.keyword, cut.meaning], 'section').slice(0, LIMIT), meaning };
+  const cut = cutRankings({ meaning, keyword, total, floor, weakBand, drop, key: sectionKey });
+  return { hits: fuse([cut.keyword, cut.meaning], 'section').slice(0, LIMIT), meaning, keyword: cut.keyword };
+}
+
+/** How many keyword survivors contain none of the query's rare words: matched by its common words only. */
+function withoutRare({ keywords }, rare, survivors) {
+  const { entries } = keywords.search(queryTerms(rare.join(' ')).terms, { allow: () => true, candidates: Infinity });
+  const holding = new Set(entries.map((entry) => sectionKey(entry.section)));
+  return survivors.filter((section) => !holding.has(sectionKey(section))).length;
 }
 
 const firstIs = (hits, expect) => hits[0]?.section.path === expect;
@@ -107,6 +119,7 @@ function score(runs, level, preset) {
   let offWithHit = 0;
   let nearWithHit = 0;
   for (const run of runs) {
+    if (run.query.rare) continue;
     const hits = search(run.vault, run.query.q, run.vector, level, preset).hits;
     if (run.query.group === 'answerable') {
       answerable++;
@@ -163,7 +176,7 @@ async function main() {
     const { notes, sections } = vault.keywords.stats();
     say(`\n== vault ${name}: ${notes} notes, ${sections} sections`);
     for (const group of ['answerable', 'near', 'off']) {
-      const of = runs.filter((run) => run.name === name && run.query.group === group);
+      const of = runs.filter((run) => run.name === name && run.query.group === group && !run.query.rare);
       if (of.length === 0) continue;
       say(`${group} (${of.length}): best cosine min/median/max ${spread(of.map((run) => run.best))}`);
       for (const level of LEVELS) {
@@ -203,7 +216,7 @@ async function main() {
     }
   }
 
-  const answerable = runs.filter((run) => run.query.group === 'answerable');
+  const answerable = runs.filter((run) => run.query.group === 'answerable' && !run.query.rare);
   say('\n== per answerable query at off / normal (first = expected note first, hit = among the hits)');
   for (const run of answerable) {
     const verdict = (level) => {
@@ -213,6 +226,22 @@ async function main() {
     };
     say(`  ${run.query.id.padEnd(10)} best ${run.best.toFixed(3)}  ${verdict('off').padEnd(5)} / ${verdict('normal')}`);
   }
+
+  say('\n== question-style queries (first = expected note first; without = keyword survivors with no rare word)');
+  let failed = 0;
+  for (const run of runs.filter((entry) => entry.query.rare)) {
+    const cells = LEVELS.map((level) => {
+      const { hits, keyword } = search(run.vault, run.query.q, run.vector, level, preset);
+      const without = withoutRare(run.vault, run.query.rare, keyword);
+      if (level === 'normal' && without > 0 && run.query.rareCheck !== 'report') failed++;
+      const verdict = firstIs(hits, run.query.expect) ? 'first' : hits.some((hit) => hit.section.path === run.query.expect) ? 'hit' : 'FAIL';
+      return `${level} ${verdict.padEnd(5)} without ${without}/${keyword.length}`;
+    });
+    const note = run.query.rareCheck === 'report' ? '  (rare check reported only)' : '';
+    say(`  ${run.query.id.padEnd(10)} ${cells.join(' | ')}${note}`);
+  }
+  say(`rare check at normal: ${failed === 0 ? 'pass' : `FAIL (${failed} queries)`}`);
+  if (failed > 0) process.exitCode = 1;
 
   say(`\n== floor and drop sweep at the level normal (all vaults; weakBand ${preset.weakBand})`);
   say('  floor  drop  | expected first / answerable | lost first hit (first at off) | off with hit | near with hit');

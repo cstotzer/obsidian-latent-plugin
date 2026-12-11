@@ -193,9 +193,16 @@ export class SearchService {
     const status = deps.vaultIndex.status();
     let keyword: KeywordEntry[] | null = null;
     let meaning: MeaningEntry[] | null = null;
+    // What the query's words weigh and how many no section holds; 0 when the keyword ranking did not run.
+    let total = 0;
+    let absentTerms = 0;
     let partial = false;
     if (mode !== 'semantic') {
-      keyword = timed('keyword', () => reduce(deps.keywords.search(terms, { allow, candidates: perRanking })));
+      keyword = timed('keyword', () => {
+        const ranking = deps.keywords.search(terms, { allow, candidates: perRanking });
+        ({ total, absent: absentTerms } = ranking);
+        return reduce(ranking.entries);
+      });
       partial ||= status.keywordNotIndexed !== 0;
     }
     if (vector) {
@@ -209,7 +216,7 @@ export class SearchService {
     if (relevance !== 'off') {
       const { floor, weakBand, drop } = thresholdsFor(deps.relevance(), relevance);
       const key = level === 'note' ? (section: RankedSection) => section.path : sectionKey;
-      outcome = cutRankings({ meaning, keyword, counted: terms.length, floor, weakBand, drop, key });
+      outcome = cutRankings({ meaning, keyword, total, floor, weakBand, drop, key });
     }
     const survivors = (entries: readonly { readonly section: RankedSection }[] | null, kept: FusionEntry[] | null | undefined) =>
       entries ? [kept ?? entries.map(({ section }) => section)] : [];
@@ -241,6 +248,7 @@ export class SearchService {
       belowFloor: outcome?.counts.belowFloor ?? 0,
       belowDrop: outcome?.counts.belowDrop ?? 0,
       keywordUnderMatched: outcome?.counts.keywordUnderMatched ?? 0,
+      absentTerms,
       stopWords,
       cut: outcome?.counts.cut ?? 0,
       bands: bandsOf(filled.results),

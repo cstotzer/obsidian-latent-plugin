@@ -44,7 +44,8 @@ test('a paraphrase is found by meaning', async () => {
 
 test('a section found by both rankings ranks above one found by one', async () => {
   const run = await searchSetup({ files: { 'a.md': 'zebra crossing', 'b.md': 'crossing only' } });
-  assert.deepEqual(await run.paths('zebra crossing'), ['a.md', 'b.md']);
+  // The order of the fusion, not the cutoff: `crossing` alone carries too little of the query's weight.
+  assert.deepEqual(await run.paths('zebra crossing', { relevance: 'all' }), ['a.md', 'b.md']);
 });
 
 test('keyword only never loads the model; semantic only says so', async () => {
@@ -451,6 +452,7 @@ test('one debug line per search, with modes, counts and times', async () => {
     belowFloor: 2,
     belowDrop: 0,
     keywordUnderMatched: 0,
+    absentTerms: 0,
     stopWords: 0,
     cut: 2,
     bands: { strong: 3, weak: 0, keyword: 0 },
@@ -553,15 +555,14 @@ test('at level note the weak band is confirmed by the note, and cut counts notes
   assert.equal(response.cut, 1);
 });
 
-test('by keywords alone: no hit for a stop word, and a term count of at least half', async () => {
-  const files = { 'a.md': 'what is the of', 'b.md': 'the capital of France', 'c.md': 'australia is the capital' };
+test('by keywords alone: no hit for a stop word, and the rarer words decide', async () => {
+  const files = { 'a.md': 'what is the of', 'b.md': 'the capital of France', 'c.md': 'australia is the capital', 'd.md': 'kafka', 'e.md': 'partition' };
   const run = await cutoffSetup(files);
   run.model.change(false);
   const response = await run.search(AUSTRALIA);
   assert.equal(response.mode, 'keyword');
-  assert.deepEqual(response.results.map((hit) => hit.locator.path).sort(), ['b.md', 'c.md']);
-  assert.deepEqual(response.results.map((hit) => hit.band), ['keyword', 'keyword']);
-  assert.match(response.results.find((hit) => hit.locator.path === 'b.md').snippet, /capital/);
+  assert.deepEqual(response.results.map((hit) => [hit.locator.path, hit.band]), [['c.md', 'keyword']]);
+  assert.match(response.results[0].snippet, /capital/);
   assert.deepEqual((await run.search('capital kafka partition', { mode: 'keyword' })).results, []);
 });
 
@@ -582,13 +583,15 @@ test('an excluded best note sets neither the drop nor the cut count', async () =
 });
 
 test('the debug line holds the counts, bands and the rounded best similarity, and nothing of the query', async () => {
-  const run = await cutoffSetup({ 'Ordner/a.md': 'Anneliese kostet sim868', 'b.md': 'filler Anneliese sim100', 'c.md': 'kostet Anneliese sim200' });
+  // The filler sections make the held words rare enough beside the one no section holds.
+  const files = { 'Ordner/a.md': 'Anneliese kostet sim868', 'b.md': 'filler Anneliese sim100', 'c.md': 'kostet Anneliese sim200', ...numbered('f', 20, 'filler') };
+  const run = await cutoffSetup(files);
   await run.search('Was kostet die Gehaltsverhandlung mit Anneliese?');
   const line = run.searchLog.find((entry) => entry.message === 'Search');
   const details = line.details[0];
   assert.deepEqual(
     [details.relevance, details.belowFloor, details.belowDrop, details.keywordUnderMatched, details.cut, details.topSimilarity],
-    ['normal', 2, 0, 1, 1, 0.87],
+    ['normal', 22, 0, 1, 21, 0.87],
   );
   assert.equal(details.stopWords, 3);
   assert.deepEqual(details.bands, { strong: 1, weak: 0, keyword: 1 });
@@ -637,4 +640,101 @@ test('a level of one call does not change the next', async () => {
   await run.search('zorg', { relevance: 'loose' });
   await run.search('zorg');
   assert.deepEqual(searchLines(run).map((line) => line.relevance), ['loose', 'normal']);
+});
+
+// --- the keyword half by weight (search-cutoff-term-weight) -----------------------------------------
+
+const numbered = (prefix, count, text) =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [`${prefix}${String(i).padStart(2, '0')}.md`, `${text} ${i}`]));
+/** `airflow` in two sections, `used` in twenty others. */
+const AIRFLOW = { 'a1.md': 'airflow schedules pipelines sim820', 'a2.md': 'airflow has DAGs sim820', ...numbered('u', 20, 'tool used here sim790') };
+const AIRFLOW_NOTES = ['a1.md', 'a2.md'];
+const QUESTION = 'what is airflow used for';
+const pathsOf = async (run, query, options) => (await run.paths(query, { limit: 100, ...options })).sort();
+
+test('a question by keywords alone returns the sections with the rare word, none with only the common one', async () => {
+  const run = await cutoffSetup(AIRFLOW);
+  assert.deepEqual(await pathsOf(run, QUESTION, { mode: 'keyword' }), AIRFLOW_NOTES);
+  run.model.change(false);
+  const response = await run.search(QUESTION, { limit: 100 });
+  assert.equal(response.mode, 'keyword');
+  assert.deepEqual(response.results.map((hit) => hit.locator.path).sort(), AIRFLOW_NOTES);
+  assert.equal(response.cut, 20);
+});
+
+test('the common word alone confirms no section just below the floor', async () => {
+  const run = await cutoffSetup(AIRFLOW);
+  const response = await run.search(QUESTION, { limit: 100 });
+  assert.equal(response.mode, 'hybrid');
+  assert.deepEqual(response.results.map((hit) => hit.locator.path).sort(), AIRFLOW_NOTES);
+});
+
+test('one word returns its sections, rare or common', async () => {
+  const run = await cutoffSetup(AIRFLOW);
+  assert.deepEqual(await pathsOf(run, 'airflow', { mode: 'keyword' }), AIRFLOW_NOTES);
+  assert.equal((await pathsOf(run, 'used', { mode: 'keyword' })).length, 20);
+});
+
+test('a word no section contains weighs as a word in one section: by keywords alone nothing passes', async () => {
+  const files = { ...numbered('a', 10, 'airflow'), ...numbered('o', 90, 'other') };
+  const run = await cutoffSetup(files);
+  assert.deepEqual(await pathsOf(run, 'airflow xyzzy', { mode: 'keyword' }), []);
+  run.model.change(false);
+  const response = await run.search('airflow xyzzy', { limit: 100 });
+  assert.equal(response.mode, 'keyword');
+  assert.deepEqual(response.results, []);
+  assert.deepEqual(searchLines(run).map((line) => line.absentTerms), [1, 1]);
+});
+
+test('two words of nearly equal rarity need either', async () => {
+  const files = { ...numbered('s', 3, 'spark'), ...numbered('t', 4, 'streaming'), ...numbered('o', 15, 'other') };
+  const run = await cutoffSetup(files);
+  assert.equal((await pathsOf(run, 'spark streaming', { mode: 'keyword' })).length, 7);
+});
+
+test('a long word with a typo weighs by what it reaches', async () => {
+  const files = { 'a.md': 'Lakehouse', ...numbered('u', 20, 'used') };
+  const run = await cutoffSetup(files);
+  assert.deepEqual(await pathsOf(run, 'Lakehuose used', { mode: 'keyword' }), ['a.md']);
+});
+
+test('a short word with a typo counts for no section and weighs as an absent word', async () => {
+  const files = { 'a.md': 'Woche risotto', 'b.md': 'risotto', 'c.md': 'Woche', ...numbered('o', 97, 'other') };
+  const run = await cutoffSetup(files);
+  assert.deepEqual(await pathsOf(run, 'koche risotto', { mode: 'keyword' }), ['a.md', 'b.md']);
+  assert.equal(searchLines(run)[0].absentTerms, 1);
+});
+
+test('at level note the common word alone does not pass either', async () => {
+  const run = await cutoffSetup(AIRFLOW);
+  assert.deepEqual(await pathsOf(run, QUESTION, { level: 'note', mode: 'keyword' }), AIRFLOW_NOTES);
+});
+
+test('a filter that leaves no section with one of the words: nothing passes by keywords alone, `all` returns the rest', async () => {
+  const kept = numbered('Notes/p', 10, 'platform');
+  const run = await cutoffSetup({ ...kept, 'Other/q.md': 'platform pipeline' });
+  const options = { limit: 100, mode: 'keyword', where: { folder: 'Notes' } };
+  const response = await run.search('platform pipeline', options);
+  assert.deepEqual(response.results, []);
+  assert.equal(response.cut, 10);
+  const all = await run.search('platform pipeline', { ...options, relevance: 'all' });
+  assert.deepEqual(all.results.map((hit) => hit.locator.path).sort(), Object.keys(kept));
+});
+
+test('`all` keeps the sections with only the common word', async () => {
+  const off = await cutoffSetup(AIRFLOW, { resultCutoff: 'off' });
+  const expected = await off.search(QUESTION, { limit: 100, mode: 'keyword' });
+  const run = await cutoffSetup(AIRFLOW);
+  const response = await run.search(QUESTION, { limit: 100, mode: 'keyword', relevance: 'all' });
+  assert.deepEqual(response, expected);
+  assert.equal(response.results.length, 22);
+});
+
+test('the debug line of a weighted cut holds counts only', async () => {
+  const run = await cutoffSetup(AIRFLOW);
+  await run.search('what is airflow used for xyzzy', { mode: 'keyword' });
+  const [line] = searchLines(run);
+  assert.deepEqual([line.terms, line.absentTerms, line.keywordUnderMatched, line.cut], [3, 1, 20, 20]);
+  assert.ok(!Object.keys(line).some((key) => /weight|total$/i.test(key) && key !== 'ms'));
+  assert.doesNotMatch(JSON.stringify([run.searchLog, run.keywordEntries]), /\b(airflow|used|xyzzy)\b|\.md/i);
 });

@@ -267,7 +267,7 @@ export class LinksService {
     const { keywords, store } = this.deps;
     const taking = new Set(list.map((n) => n.path));
     const allow = (path: string): boolean => taking.has(path);
-    const rankings = [bestPerNote(keywords.search(terms, { allow, candidates: Number.MAX_SAFE_INTEGER }).map(({ section }) => section))];
+    const rankings = [bestPerNote(keywords.search(terms, { allow, candidates: Number.MAX_SAFE_INTEGER }).entries.map(({ section }) => section))];
     if (vector) rankings.push(bestPerNote(rankVectors(store, vector, allow, Number.MAX_SAFE_INTEGER)));
     const scores = new Map(fuse(rankings, 'note').map(({ section, score }) => [section.path, score]));
     return list.map((n) => {

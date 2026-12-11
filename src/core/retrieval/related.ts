@@ -133,7 +133,7 @@ export class RelatedService {
       outcome = cutRankings({
         meaning: ranking,
         keyword: null,
-        counted: 0,
+        total: 0,
         floor: text ? thresholds.floor : null,
         weakBand: thresholds.weakBand,
         drop: text ? thresholds.drop : thresholds.relatedDrop,
