@@ -27,8 +27,9 @@ export type Relevance = 'all' | 'loose' | 'normal' | 'strict';
 /**
  * How a hit passed the cutoff. An open enum: a later 1.x may add values, so treat one you do not know
  * like `strong` (it passed; only `weak` asks for care). `strong`: close in meaning. `weak`: a little
- * less close in meaning, and it shares words with the query. `keyword`: it shares most of the query's
- * words.
+ * less close in meaning, and it shares words with the query. `keyword`: it shares the query's rarer
+ * words, those that carry most of the query's weight (rarer words weigh more, so one rare word can be
+ * enough and a few common words are not).
  */
 export type Match = 'strong' | 'weak' | 'keyword' | (string & {});
 
