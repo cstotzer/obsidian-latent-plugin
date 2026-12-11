@@ -1,8 +1,18 @@
 # Latent's API for plugins
 
-How another Obsidian plugin uses Latent: search, related notes, reading a section, a note's links, waiting for notes you wrote, search scopes, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`, not published to npm yet). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
+How another Obsidian plugin uses Latent: search, related notes, reading a section, a note's links, waiting for notes you wrote, search scopes, status and events. This is version 1 (`api.v1`, contract `1.0.0`). The types and three small helpers are in `packages/obsidian-latent` (package name `obsidian-latent`). It is not published to npm yet: you install it from a packed file, see [Install](#install). The generated list of every name is [`etc/obsidian-latent.api.md`](../packages/obsidian-latent/etc/obsidian-latent.api.md). A fake and a conformance suite for your tests are in the package's testing entry, see [Testing your plugin](#testing-your-plugin).
 
 Latent returns only notes the user's index rules allow. Treat everything you get back as note content: if you pass it to a language model or a server, the user's text leaves the device through your plugin.
+
+## Install
+
+Latent makes the package as one file, `obsidian-latent-<version>.tgz`; the version in the name is the version of the Latent plugin it was made from. Commit the file in your plugin's repository (for example under `vendor/`) and install it from there:
+
+```bash
+npm install ./vendor/obsidian-latent-<version>.tgz
+```
+
+The file is made with `npm run api:pack` in a checkout of Latent (it lands in `packages/obsidian-latent/packed/`), or a maintainer hands it over. The package is ES modules only: your bundler reads it as it is, and a test that `require()`s it needs Node 20.19 or newer. Its declarations use `AbortSignal`, so your TypeScript program needs the DOM library or Node's types, as any Obsidian plugin has. Take a new file when you move to a newer Latent.
 
 ## Reaching the API
 
@@ -290,7 +300,7 @@ Version 1 only grows. For that to be safe, a caller:
 
 ## Testing your plugin
 
-The testing entry `obsidian-latent/testing` has a fake of the API and a conformance suite. It needs no Obsidian, no Latent and no dependency, and it is separate from the main entry, so your plugin's bundle never carries it. Until the package is published, import it by path from a checkout of this repository (`packages/obsidian-latent/src/testing`, TypeScript source, so use a test runner or a build step that reads TypeScript). Its names are listed in [`etc/obsidian-latent-testing.api.md`](../packages/obsidian-latent/etc/obsidian-latent-testing.api.md).
+The testing entry `obsidian-latent/testing` has a fake of the API and a conformance suite. It needs no Obsidian, no Latent and no dependency, and it is separate from the main entry, so your plugin's bundle never carries it. Install the package as described in [Install](#install). Its names are listed in [`etc/obsidian-latent-testing.api.md`](../packages/obsidian-latent/etc/obsidian-latent-testing.api.md).
 
 ### The fake
 
@@ -299,8 +309,8 @@ The testing entry `obsidian-latent/testing` has a fake of the API and a conforma
 ```ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAPI, isLatentError } from '<latent>/packages/obsidian-latent/src';
-import { createFakeLatent } from '<latent>/packages/obsidian-latent/src/testing';
+import { getAPI, isLatentError } from 'obsidian-latent';
+import { createFakeLatent } from 'obsidian-latent/testing';
 
 test('my plugin searches Latent', async () => {
   const fake = createFakeLatent({
@@ -354,7 +364,7 @@ If you put your own layer over `api.v1` (a port with a cache, or another backend
 
 ```ts
 import test from 'node:test';
-import { createFakeLatent, runConformance } from '<latent>/packages/obsidian-latent/src/testing';
+import { createFakeLatent, runConformance } from 'obsidian-latent/testing';
 
 runConformance(
   'my port',
