@@ -360,11 +360,21 @@ The fake follows the contract, not Latent's inner workings. It does not imitate:
 
 ### The conformance suite
 
-If you put your own layer over `api.v1` (a port with a cache, or another backend), `runConformance` checks that it still keeps the contract. It runs on its own small vault: give it a function that builds your backend over `fixture.notes`, with `fixture.excluded` excluded, `fixture.returnableProperties` returnable and `fixture.scopes` offered as search scopes, and your runner's `test`:
+If you put your own layer over `api.v1` (a port with a cache, or another backend), `runConformance` checks that it still keeps the contract. It runs on its own small vault: give it a function that builds your backend over `fixture.notes`, with `fixture.excluded` excluded, `fixture.returnableProperties` returnable, `fixture.scopes` offered as search scopes and `fixture.links` as the link graph, and your runner's `test`. `fixture.links` comes in Obsidian's shapes (`resolved` and `unresolved`, each by source note); the fake takes links by source note, so convert them:
 
 ```ts
 import test from 'node:test';
 import { createFakeLatent, runConformance } from 'obsidian-latent/testing';
+import type { ConformanceFixture, FakeLinks } from 'obsidian-latent/testing';
+
+function linksOf(fixture: ConformanceFixture): FakeLinks {
+  const links: Record<string, { out?: Record<string, number>; unresolved?: Record<string, number> }> = {};
+  for (const [source, out] of Object.entries(fixture.links.resolved)) links[source] = { out: { ...out } };
+  for (const [source, unresolved] of Object.entries(fixture.links.unresolved)) {
+    links[source] = { ...links[source], unresolved: { ...unresolved } };
+  }
+  return links;
+}
 
 runConformance(
   'my port',
@@ -374,6 +384,7 @@ runConformance(
       excluded: fixture.excluded,
       returnableProperties: fixture.returnableProperties,
       scopes: fixture.scopes,
+      links: linksOf(fixture),
     });
     return { v1: new MyPort(fake.v1), control: fake.control };
   },
