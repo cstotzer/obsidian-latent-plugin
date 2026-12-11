@@ -76,6 +76,13 @@ When a search runs by keywords alone (mode `keyword`, or the default mode withou
 - **WHEN** a search for `what is airflow used for` runs in the default mode
 - **THEN** it answers by keywords, and no hit is a section that contains `used` and not `airflow`
 
+#### Scenario: A filter leaves no section with one of the words
+- **GIVEN** a filter that leaves only sections that contain `platform` and none that contains `pipeline`
+- **WHEN** a search for `platform pipeline` runs by keywords alone with that filter
+- **THEN** it returns no hit and reports that the cutoff dropped candidates
+- **AND WHEN** the same search runs with no cutoff (`relevance` `all`)
+- **THEN** it returns the sections that contain `platform`
+
 ### Requirement: The cutoff is logged with counts only
 The debug lines of each search and each related call (source `retrieval`) SHALL carry the cutoff as counts: the level, the counts below the floor, below the drop and cut, the hits per band and the best similarity to two decimals. The search's line SHALL also count keyword hits under the weighted mark, counted words no section contains and stop words removed. No log line SHALL hold the query, a term, a stop word, a weight, a path, a heading or one hit's score or similarity.
 

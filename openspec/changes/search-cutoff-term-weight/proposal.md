@@ -9,10 +9,11 @@ Since `0.16.0` a keyword hit must match at least half of the query's counted wor
 - **The keyword half of the relevance cutoff counts words by weight, not by number.** Each counted query term gets a weight from its rarity among the sections the search may return (BM25's inverse document frequency). A keyword candidate passes when the weight of the counted terms it matches is at least close to half of the query's total weight (and more than zero; the exact mark, a fixed tolerance below the half so that two words of nearly the same rarity are treated alike, is in design.md Q4). A rare word alone still passes ("airflow"); a common word alone does not ("used").
 - **A query word that no section the search may return contains weighs as a word one section contains** (Christoph's answer A at gate V, replacing pick 2's "left out"), so one incidental word cannot decide alone, and "airflow xyzzy" finds no section by keywords alone: the meaning ranking still finds the Airflow note where the model runs, and a phone without the model returns nothing for it. A word of 7 or more letters reached only by a typo or a swap still counts where it counts today, with the weight of the sections it reaches.
 - **The weak band follows**: a section just below the meaning floor is still confirmed only by a passing keyword hit of the same search, now under the weighted rule.
+- **A filtered search by keywords alone can come back empty** where it found something before: when a filter or search scope leaves only sections that lack one of the query's words, that word weighs as absent and no section passes by keywords. "Show weaker matches" in the search panel, or `relevance: 'all'`, brings those sections back.
 - One-word queries and all-stop-word queries behave as today; `Off` (and a call's `relevance: 'all'`) runs no cutoff, as today; the keyword rule is the same at `Loose`, `Normal` and `Strict`.
 - The `Search` debug line gains one count, `absentTerms` (counted query terms no section the search may return holds, each weighed as one section); `keywordUnderMatched` keeps its name and now counts keyword candidates under that weighted mark.
 - The calibration set `tests-model/relevance-queries.json` gains question-style queries in English and German; `npm run measure:relevance` checks that no keyword survivor of such a query matches only its common word.
-- `AGENTS.md` ("Retrieval") and `docs/architecture.md` describe the weighted rule; the meaning of the `keyword` match in the TSDoc of `Match` (`packages/obsidian-latent/src/v1.ts`) and in `docs/api.md` is reworded: it shares the query's rarer words, those that carry most of its weight (wording only).
+- `AGENTS.md` ("Retrieval") and `docs/architecture.md` describe the weighted rule; the meaning of the `keyword` match in the TSDoc of `Match` (`packages/obsidian-latent/src/v1.ts`) and in `docs/api.md` is reworded: it shares the query's rarer words, those that carry most of its weight (wording only); `docs/api.md`'s "Relevance" gains one sentence that a narrow `where` or `scope` can give `results: []` with `cut` above 0 by keywords alone, answered by `relevance: 'all'`.
 
 Only `search` changes; `related` runs no keyword ranking and is untouched. Which sections the keyword ranking finds and their order do not change; only the cut does.
 
@@ -32,7 +33,7 @@ None.
 - The stop-word lists (pick 0: weight, not a longer list).
 - The setting "Result cutoff" and its group; the levels' meaning.
 - `related` (no keyword ranking).
-- The fake's own cutoff rule in `obsidian-latent/testing` (it has no index weights; `docs/api.md` "The fake" stays as it is), the conformance suite.
+- The fake's own cutoff rule in `obsidian-latent/testing` (it has no index weights; `docs/api.md` "The fake" stays as it is).
 - The search panel, the search and related dialogs.
 - Which sections the keyword ranking finds and their order.
 - L11, L12.
@@ -56,6 +57,6 @@ None fixed, partly fixed or found. Findings that are not gaps are in design.md (
 ## Impact
 
 - Code: `src/core/retrieval/keyword-index.ts` (term weights from the one keyword search, the result shape), `src/core/retrieval/relevance.ts` (the weighted rule, `KeywordEntry.weight`, `cutRankings` takes the total weight), `src/core/retrieval/search.ts` (passes the total weight, logs `absentTerms`), `src/core/retrieval/links.ts` (reads the new result shape, behaviour unchanged).
-- Tests: `tests/retrieval-relevance.test.cjs`, `tests/retrieval-keyword-index.test.cjs`, `tests/retrieval-search.test.cjs`, `tests/vault-index-persist.test.cjs` (result shape only); opt-in `tests-model/measure-relevance.cjs`, `tests-model/relevance-queries.json`.
-- Docs: `AGENTS.md`, `docs/architecture.md`, `docs/api.md` (the `match` row), the TSDoc of `Match` in `packages/obsidian-latent/src/v1.ts` (wording only).
+- Tests: `tests/retrieval-relevance.test.cjs`, `tests/retrieval-keyword-index.test.cjs`, `tests/retrieval-search.test.cjs`, `tests/vault-index-persist.test.cjs` (result shape only); the conformance suite's `filters` query in `packages/obsidian-latent/src/testing/conformance.ts` becomes the one word `platform` (test only, no API change, no report diff); opt-in `tests-model/measure-relevance.cjs`, `tests-model/relevance-queries.json`.
+- Docs: `AGENTS.md`, `docs/architecture.md`, `docs/api.md` (the `match` row and one sentence under "Relevance"), the TSDoc of `Match` in `packages/obsidian-latent/src/v1.ts` (wording only).
 - No dependency added, no ADR. Release-worthy (changes `main.js`): version `0.17.1` (a fix, Christoph's pick 1) at ARCHIVE; the BRAT beta `0.17.1-beta.N` is cut at gate V from the branch.
