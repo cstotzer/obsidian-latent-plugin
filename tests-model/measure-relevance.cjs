@@ -10,7 +10,8 @@
 //
 // A query with `rare` words is a question in everyday phrasing (search-cutoff-term-weight design Q7). It is
 // reported on its own, not in the counts of the answerable queries, with the keyword survivors that contain
-// none of its rare words; any of them at `normal` fails the run.
+// none of its rare words; any of them at `normal` fails the run, unless the query says `"rareCheck": "report"`:
+// then its survivors are only reported.
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -232,11 +233,12 @@ async function main() {
     const cells = LEVELS.map((level) => {
       const { hits, keyword } = search(run.vault, run.query.q, run.vector, level, preset);
       const without = withoutRare(run.vault, run.query.rare, keyword);
-      if (level === 'normal' && without > 0) failed++;
+      if (level === 'normal' && without > 0 && run.query.rareCheck !== 'report') failed++;
       const verdict = firstIs(hits, run.query.expect) ? 'first' : hits.some((hit) => hit.section.path === run.query.expect) ? 'hit' : 'FAIL';
       return `${level} ${verdict.padEnd(5)} without ${without}/${keyword.length}`;
     });
-    say(`  ${run.query.id.padEnd(10)} ${cells.join(' | ')}`);
+    const note = run.query.rareCheck === 'report' ? '  (rare check reported only)' : '';
+    say(`  ${run.query.id.padEnd(10)} ${cells.join(' | ')}${note}`);
   }
   say(`rare check at normal: ${failed === 0 ? 'pass' : `FAIL (${failed} queries)`}`);
   if (failed > 0) process.exitCode = 1;

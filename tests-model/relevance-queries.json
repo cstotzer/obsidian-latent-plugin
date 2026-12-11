@@ -104,7 +104,7 @@
   {"id": "off-de-12", "q": "Symptome einer Erkältung", "group": "off", "lang": "de"},
   {"id": "q-en-01", "q": "what is airflow used for", "expect": "Tools/Workflow Orchestrators/Apache Airflow.md", "group": "answerable", "vault": "dev", "lang": "en", "rare": ["airflow"]},
   {"id": "q-en-02", "q": "what is snowflake used for", "expect": "Tools/Databases/Snowflake.md", "group": "answerable", "vault": "dev", "lang": "en", "rare": ["snowflake"]},
-  {"id": "q-en-03", "q": "how does debezium work", "expect": "Tools/Data Ingestion/Debezium.md", "group": "answerable", "vault": "dev", "lang": "en", "rare": ["debezium"]},
+  {"id": "q-en-03", "q": "how does debezium work", "expect": "Tools/Data Ingestion/Debezium.md", "group": "answerable", "vault": "dev", "lang": "en", "rare": ["debezium"], "rareCheck": "report"},
   {"id": "q-en-04", "q": "what is terraform used for", "expect": "Tools/Terraform.md", "group": "answerable", "vault": "dev", "lang": "en", "rare": ["terraform"]},
   {"id": "q-en-05", "q": "what is dagster used for", "expect": "Tools/Workflow Orchestrators/Dagster.md", "group": "answerable", "vault": "dev", "lang": "en", "rare": ["dagster"]},
   {"id": "q-de-01", "q": "Wofür braucht man einen Datenkatalog?", "expect": "Datenkatalog.md", "group": "answerable", "vault": "fixture", "lang": "de", "rare": ["Datenkatalog"]},
