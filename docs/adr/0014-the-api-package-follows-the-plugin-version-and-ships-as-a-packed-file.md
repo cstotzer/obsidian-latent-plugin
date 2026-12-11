@@ -1,6 +1,6 @@
 # 0014. The API package follows the plugin version and ships as a packed file
 
-- Status: Proposed
+- Status: Accepted (2026-12-11)
 - Date: 2026-12-11
 - Capabilities: public-api
 

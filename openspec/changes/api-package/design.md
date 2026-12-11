@@ -94,10 +94,10 @@ The consumer is Copilot Agents: esbuild bundles its plugin (`format: 'cjs'`, `pl
 1. **File list**: the installed package folder holds exactly `package.json`, `README.md`, `LICENSE`, `dist/index.js`, `dist/index.d.ts`, `dist/testing/index.js`, `dist/testing/index.d.ts`; the package's `version` equals `manifest.json`'s; it has no `dependencies` or `peerDependencies`; the `.tgz` name is `obsidian-latent-<manifest version>.tgz`; `node_modules` holds no other package.
 2. **Runtime, both ways**: from the project, `createRequire` → `require('obsidian-latent')` and `await import('obsidian-latent')` give `getAPI`, `whenReady`, `isLatentError` as functions and `LATENT_API_READY_EVENT` as a string; `getAPI({ plugins: {} }, 1)` is undefined; the set of runtime exports equals the one of the source entry. The same for `obsidian-latent/testing` (`createFakeLatent`, `runConformance`).
 3. **The suite on the installed fake**: `runConformance('installed fake', () => …createFakeLatent…, { test: t.test })` from the installed package, every case passes.
-4. **Types**: a TypeScript program (the `typescript` API, no emit) over a file in the project that imports from both entries and uses the contract types (`LatentV1`, `Hit`, `FakeLatent`), checked three times: `module: esnext` + `moduleResolution: bundler`, `module: commonjs` with no `moduleResolution` (the consumer's setting, TypeScript 6's default `bundler` in CommonJS mode), and `module: nodenext`; no diagnostics. A wrong import (`obsidian-latent/testing/fake`) fails, to show the `exports` map holds.
+4. **Types**: a TypeScript program (the `typescript` API, no emit) over a file in the project that imports from both entries and uses the contract types (`LatentV1`, `Hit`, `FakeLatent`), checked three times, each with `strict` and `types: []` and no `lib` (TypeScript's default includes DOM, which the declarations need for `AbortSignal`): `module: esnext` + `moduleResolution: bundler`, `module: commonjs` with no `moduleResolution` (the consumer's setting, TypeScript 6's default `bundler` in CommonJS mode), and `module: nodenext`; no diagnostics. A wrong import (`obsidian-latent/testing/fake`) fails, to show the `exports` map holds.
 5. **No test code in a main-only bundle**: an esbuild bundle (in memory, `format: 'cjs'`, as the consumer builds) of a file importing `getAPI` and `isLatentError` from `obsidian-latent` contains none of `createFakeLatent`, `runConformance`, `failNext`, `conformance` (names from `src/testing/index.ts`).
 
-Temporary folders are removed in `after`. No network, no real time, paths with `node:path`. **Time**: tsc, two api-extractor runs, esbuild and an offline install, about 10 to 20 s once per `npm test`; measured and recorded by APPLY. If it is more than 30 s on CI, the design moves it to its own CI step (an UPDATE, not APPLY's choice).
+Run outside npm (no `npm_execpath`, for example `node --test tests/api-package.test.cjs`), the test fails at once with a message to run it through `npm test`; it never hangs. Temporary folders are removed in `after`. No network, no real time, paths with `node:path`. **Time**: tsc, two api-extractor runs, esbuild and an offline install, about 10 to 20 s once per `npm test`; measured and recorded by APPLY. If it is more than 30 s on CI, the design moves it to its own CI step (an UPDATE, not APPLY's choice).
 
 **`main.js` unchanged**: not in the test (it would need `main`'s build); task 7.1 builds `npm run build:release` on `main` and on the branch and compares `dist/main.js` byte for byte.
 
@@ -116,9 +116,9 @@ This constrains every future release-worthy change, so it is an ADR (Q9).
 - `openspec/config.yaml`: the tasks rule on release-worthy bumps lists the package's `package.json`.
 - The repo README says nothing on how to install the package; it stays.
 
-### Q9. ADR (Proposed)
+### Q9. ADR (accepted by Christoph on 2026-12-11)
 
-**Pick: [ADR 0014](../../../docs/adr/0014-the-api-package-follows-the-plugin-version-and-ships-as-a-packed-file.md), Proposed**: the package's version follows the plugin's, and consumers get it as a packed file, not from a registry, until L12. It constrains every release-worthy change (one more file to bump) and how consumers install it. ADR 0011 covers `apiVersion`, not the package's version, and stays as it is. Only the maintainer accepts it.
+**[ADR 0014](../../../docs/adr/0014-the-api-package-follows-the-plugin-version-and-ships-as-a-packed-file.md), accepted by Christoph on 2026-12-11** (cmsg_01JFeYtwwdns7gBVg3jASaW5NKu3k86XcLbixJxc58PGxd, his gate P go): the package's version follows the plugin's, and consumers get it as a packed file, not from a registry, until L12. It constrains every release-worthy change (one more file to bump) and how consumers install it. ADR 0011 covers `apiVersion`, not the package's version, and stays as it is.
 
 ### Q10. Logging (Proposed)
 
@@ -170,6 +170,7 @@ None. No setting, no stored data. A consumer that copied sources switches to the
 | A plugin that imports only the main entry | check 5 |
 | What the packed file holds | check 1 |
 | The API is the same as before | `npm run api:check` (no report diff), in every task group |
+| One command from the repository root | checked by hand in task 7.1 (`npm run api:pack`; CI runs `buildPackage`/`packPackage` through the test, not the script entry) |
 | The versions agree | check 1 (name and version); `check-versions.test.mjs` |
 | A bump that forgets the package | `check-versions.test.mjs` (package and lock entry left behind) |
 

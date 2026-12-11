@@ -12,7 +12,7 @@ A packed file (`obsidian-latent-<version>.tgz`), cut from Latent's `main` and co
 - **The package's `package.json`**: version `0.17.1` (it follows Latent's plugin version, Christoph's pick 2), `type: module`, `exports` for `.` and `./testing` with `types` first (L9b follow-up F1), `main` and `types` fallbacks, `files` (the build output, a README, the LICENSE), `sideEffects: false`, still `private` (blocks an accidental `npm publish`), no dependency and no peer dependency (design Q4). A short README in the package folder; the repo's LICENSE is copied in at build time.
 - **One script, `npm run api:pack`**: builds the package and packs it to `packages/obsidian-latent/packed/obsidian-latent-<version>.tgz` (git-ignored). Latent commits no `.tgz` (design Q5).
 - **An install check in `npm test`** (`tests/api-package.test.cjs`, on Windows, macOS and Linux in CI): packs into a temporary folder, installs the `.tgz` into an empty temporary project with no network, checks the packed file list, loads both entries with `import` and `require`, runs the conformance suite against the fake from the installed package, type-checks a file importing both entries against the installed declarations, and bundles a file importing only the main entry to prove it holds no test code (design Q6).
-- **The version rule** (pick 2): `.github/scripts/check-versions.mjs` also checks that the package's version, and its entry in `package-lock.json`, equal `manifest.json`'s version; every release-worthy ARCHIVE bumps it with the other files (design Q7, [ADR 0014](../../../docs/adr/0014-the-api-package-follows-the-plugin-version-and-ships-as-a-packed-file.md), Proposed).
+- **The version rule** (pick 2): `.github/scripts/check-versions.mjs` also checks that the package's version, and its entry in `package-lock.json`, equal `manifest.json`'s version; every release-worthy ARCHIVE bumps it with the other files (design Q7, [ADR 0014](../../../docs/adr/0014-the-api-package-follows-the-plugin-version-and-ships-as-a-packed-file.md), accepted by Christoph on 2026-12-11).
 - **Docs**: `docs/api.md` (install the `.tgz`, import both entries by name; replaces "import it by path from a checkout"), `docs/architecture.md`, `docs/ci-and-releases.md`, `AGENTS.md` (commands, status, the public-API pitfall, the version files), `openspec/config.yaml`'s task rule on version files.
 
 ## Capabilities
@@ -52,7 +52,7 @@ None open is fixed, partly fixed or found. It settles the L9b follow-up F1 (`./t
 
 ## Impact
 
-- New: `packages/obsidian-latent/build.mjs` (build and pack), `packages/obsidian-latent/README.md`, `tests/api-package.test.cjs`, `docs/adr/0014-…` (Proposed).
+- New: `packages/obsidian-latent/build.mjs` (build and pack), `packages/obsidian-latent/README.md`, `tests/api-package.test.cjs`, `docs/adr/0014-…` (Accepted).
 - Changed: `packages/obsidian-latent/package.json`, `api-extractor.json` and `api-extractor.testing.json` (declaration rollup on), root `package.json` (script `api:pack`), `package-lock.json` (the workspace's version), `.gitignore`, `eslint.config.mjs` (a block for the script, ignores for the output), `.github/scripts/check-versions.mjs` and its test, docs as above.
 - No dependency added (TypeScript, esbuild and api-extractor are dev dependencies already). No setting, no migration, no log point.
 - **Not release-worthy**: `main.js`, `styles.css`, `manifest.json` and the production dependencies do not change. No plugin version bump, no BRAT beta; the PR says "No release".
