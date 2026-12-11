@@ -68,7 +68,7 @@ function restrict(...kinds) {
 const coreMessage = 'src/core/ must not depend on outside systems, not even for types (ADR 0001). Define a port instead.';
 
 export default defineConfig([
-  globalIgnores(['dist/', 'main.js', 'node_modules/', 'tests/fixtures/', 'packages/obsidian-latent/dist-types/']),
+  globalIgnores(['dist/', 'main.js', 'node_modules/', 'tests/fixtures/', 'packages/obsidian-latent/dist-types/', 'packages/obsidian-latent/dist/', 'packages/obsidian-latent/packed/']),
   ...obsidianmd.configs.recommended,
   {
     languageOptions: {
@@ -220,9 +220,13 @@ export default defineConfig([
     languageOptions: { sourceType: 'commonjs', globals: globals.node },
   },
   {
+    files: ['packages/obsidian-latent/build.mjs'],
+    languageOptions: { sourceType: 'module', globals: globals.node },
+  },
+  {
     // The plugin's rule sets exempt tests and tools by name (`tests/`, `scripts/`, `esbuild.*`),
     // not build.js or the local rules: they run in Node, log, and have top-level functions.
-    files: ['build.js', 'eslint-rules/**/*.mjs'],
+    files: ['build.js', 'packages/obsidian-latent/build.mjs', 'eslint-rules/**/*.mjs'],
     rules: {
       'obsidianmd/no-nodejs-modules': 'off',
       'obsidianmd/rule-custom-message': 'off',
@@ -240,6 +244,17 @@ export default defineConfig([
     },
   },
   {
+    // The install check imports the entries of the package it just packed and installed, by a file URL
+    // it resolved itself; the package's build script is a Node script whose dependencies are the
+    // repo's dev dependencies (it sits in a workspace with its own package.json).
+    files: ['tests/api-package.test.cjs'],
+    rules: { 'no-unsanitized/method': 'off' },
+  },
+  {
+    files: ['packages/obsidian-latent/build.mjs'],
+    rules: { 'import/no-extraneous-dependencies': 'off' },
+  },
+  {
     // The plugin's config already treats .cjs as CommonJS; sourceType commonjs here would
     // make no-redeclare report a stub's `Plugin` class against the browser global.
     files: ['tests/**/*.cjs', 'tests-model/**/*.cjs'],
@@ -250,7 +265,7 @@ export default defineConfig([
     languageOptions: { sourceType: 'module', globals: globals.node },
   },
   {
-    files: ['build.js', 'tests/**/*.cjs', 'tests-model/**/*.cjs', 'eslint-rules/**/*.mjs', '.github/scripts/**/*.mjs'],
+    files: ['build.js', 'packages/obsidian-latent/build.mjs', 'tests/**/*.cjs', 'tests-model/**/*.cjs', 'eslint-rules/**/*.mjs', '.github/scripts/**/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { parserOptions: { projectService: false } },
   },
