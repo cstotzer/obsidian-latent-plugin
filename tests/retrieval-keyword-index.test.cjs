@@ -270,10 +270,19 @@ test('the weights count every result, not only the candidates', () => {
   close(cut.total, rank('airflow used').total);
 });
 
-test('a word no section holds is left out of the total and counted', () => {
+test('a word no section holds weighs as a word one section holds, and is counted', () => {
   const ranking = setup({ files: AIRFLOW }).rank('airflow xyzzy');
   assert.equal(ranking.absent, 1);
-  close(ranking.total, termWeight(5, 1));
+  close(ranking.total, termWeight(5, 1) + termWeight(5, 1));
+  close(weightOf(ranking, 'a.md'), termWeight(5, 1));
+});
+
+test('with no section the call may return, every word is absent and the total stays above 0', () => {
+  const ranking = setup({ files: AIRFLOW }).rank('airflow used', { allow: () => false });
+  assert.deepEqual(ranking.entries, []);
+  assert.equal(ranking.absent, 2);
+  assert.ok(ranking.total > 0);
+  close(ranking.total, 2 * termWeight(1, 1));
 });
 
 test('a long word with a typo weighs by the sections it reaches', () => {
@@ -284,9 +293,9 @@ test('a long word with a typo weighs by the sections it reaches', () => {
   assert.equal(ranking.absent, 0);
 });
 
-test('a short word reached only by a typo has neither weight nor document frequency', () => {
+test('a short word reached only by a typo counts for no section and weighs as an absent word', () => {
   const ranking = setup({ files: { 'a.md': 'Woche', 'b.md': 'risotto' } }).rank('koche risotto');
   assert.equal(ranking.absent, 1);
-  close(ranking.total, termWeight(2, 1));
+  close(ranking.total, termWeight(2, 1) + termWeight(2, 1));
   assert.equal(weightOf(ranking, 'a.md'), 0);
 });

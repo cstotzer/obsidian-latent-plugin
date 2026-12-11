@@ -26,9 +26,9 @@ export type HeldLines = { readonly held: false } | { readonly held: true; readon
 /** What one keyword search answers: the sections, and what the query's terms weigh (see relevance.ts). */
 export interface KeywordRanking {
   readonly entries: KeywordEntry[];
-  /** The summed weight of the terms some allowed section holds. */
+  /** The summed weight of all the terms, absent ones included. */
   readonly total: number;
-  /** The terms no allowed section holds; they are not in `total`. */
+  /** The terms no allowed section holds; each weighs as a term one section holds. */
   readonly absent: number;
 }
 
@@ -258,7 +258,12 @@ export class KeywordIndex implements KeywordSink {
     });
     let documents = 0;
     for (const [path, note] of this.notes) if (options.allow(path)) documents += note.ids.length;
-    const weights = new Map(terms.map((term) => [term, termWeight(documents, frequencies.get(term) ?? 0)]));
+    // A word no allowed section holds weighs as a word in one section; with no section at all, of one.
+    const weigh = (term: string): number => {
+      const frequency = frequencies.get(term);
+      return frequency === undefined ? termWeight(Math.max(documents, 1), 1) : termWeight(documents, frequency);
+    };
+    const weights = new Map(terms.map((term) => [term, weigh(term)]));
     return {
       entries: matches.slice(0, options.candidates).map(({ id, counted }) => ({
         section: this.sections.get(id) as RankedSection,
@@ -266,7 +271,7 @@ export class KeywordIndex implements KeywordSink {
         weight: counted.reduce((sum, term) => sum + (weights.get(term) ?? 0), 0),
       })),
       total: [...weights.values()].reduce((sum, weight) => sum + weight, 0),
-      absent: [...weights.values()].filter((weight) => weight === 0).length,
+      absent: terms.filter((term) => !frequencies.has(term)).length,
     };
   }
 }

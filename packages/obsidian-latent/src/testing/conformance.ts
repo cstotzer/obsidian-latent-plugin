@@ -329,7 +329,7 @@ const filters: Group = {
   name: 'filters',
   needs: [],
   async run({ v1, check }) {
-    const query = 'platform pipeline';
+    const query = 'platform';
     const paths = async (name: string, where: Filter): Promise<string[]> => {
       const { results } = await v1.search(query, { where, level: 'note', limit: 100 });
       check.ok(name, results.length > 0, 'no hit');

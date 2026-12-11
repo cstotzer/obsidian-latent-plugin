@@ -583,13 +583,15 @@ test('an excluded best note sets neither the drop nor the cut count', async () =
 });
 
 test('the debug line holds the counts, bands and the rounded best similarity, and nothing of the query', async () => {
-  const run = await cutoffSetup({ 'Ordner/a.md': 'Anneliese kostet sim868', 'b.md': 'filler Anneliese sim100', 'c.md': 'kostet Anneliese sim200' });
+  // The filler sections make the held words rare enough beside the one no section holds.
+  const files = { 'Ordner/a.md': 'Anneliese kostet sim868', 'b.md': 'filler Anneliese sim100', 'c.md': 'kostet Anneliese sim200', ...numbered('f', 20, 'filler') };
+  const run = await cutoffSetup(files);
   await run.search('Was kostet die Gehaltsverhandlung mit Anneliese?');
   const line = run.searchLog.find((entry) => entry.message === 'Search');
   const details = line.details[0];
   assert.deepEqual(
     [details.relevance, details.belowFloor, details.belowDrop, details.keywordUnderMatched, details.cut, details.topSimilarity],
-    ['normal', 2, 0, 1, 1, 0.87],
+    ['normal', 22, 0, 1, 21, 0.87],
   );
   assert.equal(details.stopWords, 3);
   assert.deepEqual(details.bands, { strong: 1, weak: 0, keyword: 1 });
@@ -673,10 +675,15 @@ test('one word returns its sections, rare or common', async () => {
   assert.equal((await pathsOf(run, 'used', { mode: 'keyword' })).length, 20);
 });
 
-test('a word no section contains is left out, and the log counts it', async () => {
-  const run = await cutoffSetup(AIRFLOW);
-  assert.deepEqual(await pathsOf(run, 'airflow xyzzy', { mode: 'keyword' }), AIRFLOW_NOTES);
-  assert.equal(searchLines(run)[0].absentTerms, 1);
+test('a word no section contains weighs as a word in one section: by keywords alone nothing passes', async () => {
+  const files = { ...numbered('a', 10, 'airflow'), ...numbered('o', 90, 'other') };
+  const run = await cutoffSetup(files);
+  assert.deepEqual(await pathsOf(run, 'airflow xyzzy', { mode: 'keyword' }), []);
+  run.model.change(false);
+  const response = await run.search('airflow xyzzy', { limit: 100 });
+  assert.equal(response.mode, 'keyword');
+  assert.deepEqual(response.results, []);
+  assert.deepEqual(searchLines(run).map((line) => line.absentTerms), [1, 1]);
 });
 
 test('two words of nearly equal rarity need either', async () => {
@@ -685,17 +692,33 @@ test('two words of nearly equal rarity need either', async () => {
   assert.equal((await pathsOf(run, 'spark streaming', { mode: 'keyword' })).length, 7);
 });
 
-test('a long word with a typo weighs by what it reaches, a short one not at all', async () => {
+test('a long word with a typo weighs by what it reaches', async () => {
   const files = { 'a.md': 'Lakehouse', ...numbered('u', 20, 'used') };
   const run = await cutoffSetup(files);
   assert.deepEqual(await pathsOf(run, 'Lakehuose used', { mode: 'keyword' }), ['a.md']);
-  const short = await cutoffSetup({ 'a.md': 'Woche risotto', 'b.md': 'risotto' });
-  assert.deepEqual(await pathsOf(short, 'koche risotto', { mode: 'keyword' }), ['a.md', 'b.md']);
+});
+
+test('a short word with a typo counts for no section and weighs as an absent word', async () => {
+  const files = { 'a.md': 'Woche risotto', 'b.md': 'risotto', 'c.md': 'Woche', ...numbered('o', 97, 'other') };
+  const run = await cutoffSetup(files);
+  assert.deepEqual(await pathsOf(run, 'koche risotto', { mode: 'keyword' }), ['a.md', 'b.md']);
+  assert.equal(searchLines(run)[0].absentTerms, 1);
 });
 
 test('at level note the common word alone does not pass either', async () => {
   const run = await cutoffSetup(AIRFLOW);
   assert.deepEqual(await pathsOf(run, QUESTION, { level: 'note', mode: 'keyword' }), AIRFLOW_NOTES);
+});
+
+test('a filter that leaves no section with one of the words: nothing passes by keywords alone, `all` returns the rest', async () => {
+  const kept = numbered('Notes/p', 10, 'platform');
+  const run = await cutoffSetup({ ...kept, 'Other/q.md': 'platform pipeline' });
+  const options = { limit: 100, mode: 'keyword', where: { folder: 'Notes' } };
+  const response = await run.search('platform pipeline', options);
+  assert.deepEqual(response.results, []);
+  assert.equal(response.cut, 10);
+  const all = await run.search('platform pipeline', { ...options, relevance: 'all' });
+  assert.deepEqual(all.results.map((hit) => hit.locator.path).sort(), Object.keys(kept));
 });
 
 test('`all` keeps the sections with only the common word', async () => {

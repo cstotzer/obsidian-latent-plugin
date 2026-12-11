@@ -69,7 +69,7 @@ export interface CutInput {
   readonly meaning: readonly MeaningEntry[] | null;
   /** The keyword ranking's candidates, best first; null when it did not run: then no weak band passes. */
   readonly keyword: readonly KeywordEntry[] | null;
-  /** The summed weight of the query's terms that some section of the call holds. */
+  /** The summed weight of all the query's terms. */
   readonly total: number;
   /** Null for a related call on a note or section, which has no floor. */
   readonly floor: number | null;
