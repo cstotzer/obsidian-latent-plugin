@@ -6,7 +6,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: A keyword hit matches at least half of the query's weight
-A section ranked by keywords SHALL pass the cutoff only when the counted query words it matches carry more than zero and at least close to half of the query's total weight, so that two words of nearly equal rarity are treated alike. A word SHALL weigh more the fewer of the sections the search may return contain it (as BM25 weighs a word); a word none of them contains SHALL be left out of the total. The rule SHALL be the same at every level and on every device.
+A section ranked by keywords SHALL pass the cutoff only when the counted query words it matches carry more than zero and at least close to half of the query's total weight, so that two words of nearly equal rarity are treated alike. A word SHALL weigh more the fewer of the sections the search may return contain it (as BM25 weighs a word); a word none of them contains SHALL weigh as a word one of them contains. The rule SHALL be the same at every level and on every device.
 
 #### Scenario: A rare word alone passes
 - **GIVEN** an index of 100 sections, 3 of which contain `airflow` and 40 of which contain `used`, and a section that contains `airflow` and not `used`
@@ -43,10 +43,10 @@ A section ranked by keywords SHALL pass the cutoff only when the counted query w
 - **WHEN** a keyword search for `kafka partition rebalancing` runs
 - **THEN** that section is not a hit
 
-#### Scenario: A word no section contains is left out
-- **GIVEN** a section that contains `airflow`, and no section that contains `xyzzy`
-- **WHEN** a keyword search for `airflow xyzzy` runs
-- **THEN** that section is a hit
+#### Scenario: A word no section contains still weighs
+- **GIVEN** an index of 100 sections, 10 of which contain `airflow`, and no section that contains `xyzzy`
+- **WHEN** a keyword search for `airflow xyzzy` runs by keywords alone
+- **THEN** no section that contains `airflow` is a hit
 
 #### Scenario: Two words, one matched with a typo
 - **GIVEN** an index where `Lakehouse` and `architecture` are each contained in the same number of sections, and a section that contains `Lakehouse` and not `architecture`
@@ -77,7 +77,7 @@ When a search runs by keywords alone (mode `keyword`, or the default mode withou
 - **THEN** it answers by keywords, and no hit is a section that contains `used` and not `airflow`
 
 ### Requirement: The cutoff is logged with counts only
-The debug lines of each search and each related call (source `retrieval`) SHALL carry the cutoff as counts: the level, the counts below the floor, below the drop and cut, the hits per band and the best similarity to two decimals. The search's line SHALL also count keyword hits under the weighted mark, counted words left out of the total and stop words removed. No log line SHALL hold the query, a term, a stop word, a weight, a path, a heading or one hit's score or similarity.
+The debug lines of each search and each related call (source `retrieval`) SHALL carry the cutoff as counts: the level, the counts below the floor, below the drop and cut, the hits per band and the best similarity to two decimals. The search's line SHALL also count keyword hits under the weighted mark, counted words no section contains and stop words removed. No log line SHALL hold the query, a term, a stop word, a weight, a path, a heading or one hit's score or similarity.
 
 #### Scenario: An off-topic search at level debug
 - **GIVEN** the log level is debug and "Result cutoff" at `Normal`
@@ -102,14 +102,14 @@ The debug lines of each search and each related call (source `retrieval`) SHALL 
 ## ADDED Requirements
 
 ### Requirement: A query word counts toward the weight as the keyword match reaches it
-A counted word SHALL count as matched, for a section and in its own weight, when it matches exactly or as the last word's prefix, and, if it has at least 7 letters, also one edit away or with two neighbouring letters swapped; its weight SHALL then come from the sections it reaches that way, and a word counted twice in the query SHALL weigh once. A shorter word matched only by an edit or a swap is still found but SHALL count neither for the section nor in the total weight.
+A counted word SHALL count as matched, for a section and in its own weight, when it matches exactly or as the last word's prefix, and, if it has at least 7 letters, also one edit away or with two neighbouring letters swapped; its weight SHALL then come from the sections it reaches that way, and a word counted twice in the query SHALL weigh once. A shorter word matched only by an edit or a swap is still found, SHALL NOT count for the section, and SHALL weigh as a word no section contains.
 
 #### Scenario: A long word with a typo weighs by what it reaches
 - **GIVEN** an index of 100 sections, 3 of which contain `Lakehouse` and 40 of which contain `used`
 - **WHEN** a keyword search for `Lakehuose used` runs
 - **THEN** every section that contains `Lakehouse` is a hit, and no section that contains only `used` is a hit
 
-#### Scenario: A short word with a typo weighs nothing
-- **GIVEN** a section that contains `Woche` and `risotto`, and another that contains `risotto` and not `Woche`
+#### Scenario: A short word with a typo counts for no section
+- **GIVEN** an index of 100 sections, a section that contains `Woche` and `risotto`, another that contains `risotto` and not `Woche`, and no other section that contains `risotto`
 - **WHEN** a keyword search for `koche risotto` runs
-- **THEN** both sections are hits, as for a search for `risotto`
+- **THEN** both sections are hits by `risotto`, and a section that contains `Woche` and not `risotto` is not a hit
