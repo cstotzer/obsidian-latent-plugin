@@ -59,3 +59,7 @@ copy-to-obsidian.sh
 
 # Declarations built for the API report
 dist-types/
+
+# The API package's build, its packed file and its copy of the licence (api-package)
+packages/obsidian-latent/packed/
+packages/obsidian-latent/LICENSE

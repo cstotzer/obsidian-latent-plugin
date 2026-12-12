@@ -5,7 +5,9 @@
 //     The repo's versions agree: package.json and manifest.json carry the same version,
 //     it is a stable version (main never carries a pre-release: BRAT pre-releases put
 //     their version only into the built manifest), and versions.json maps it to
-//     manifest.json's minAppVersion. Before the scaffold exists (no manifest.json and
+//     manifest.json's minAppVersion. The API package follows the plugin's version:
+//     packages/obsidian-latent/package.json, and its workspace entry in package-lock.json
+//     when there is one, carry the same version as manifest.json (ADR 0014). Before the scaffold exists (no manifest.json and
 //     no package.json) there is nothing to check and it passes.
 //
 //   node .github/scripts/check-versions.mjs --release <version> [--root <dir>]
@@ -77,6 +79,23 @@ export function checkRepo(root) {
     } else if (versions[version] !== manifest.minAppVersion) {
       errors.push(
         `versions.json maps "${version}" to "${versions[version]}", manifest.json's minAppVersion is "${manifest.minAppVersion}"`,
+      );
+    }
+  }
+
+  // The API package follows the plugin's version (ADR 0014): its package.json and its lock entry.
+  const apiPackage = readJson(root, 'packages/obsidian-latent/package.json', errors);
+  if (apiPackage && apiPackage.version !== version) {
+    errors.push(
+      `packages/obsidian-latent/package.json version "${apiPackage.version}" differs from manifest.json version "${version}"`,
+    );
+  }
+  if (apiPackage) {
+    const lock = readJson(root, 'package-lock.json', errors);
+    const entry = lock?.packages?.['packages/obsidian-latent'];
+    if (entry && entry.version !== version) {
+      errors.push(
+        `package-lock.json entry packages/obsidian-latent version "${entry.version}" differs from manifest.json version "${version}"`,
       );
     }
   }

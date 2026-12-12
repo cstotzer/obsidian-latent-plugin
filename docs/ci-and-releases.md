@@ -8,7 +8,7 @@ Runs on every pull request, on pushes to `main`, by hand, and from the release w
 
 | Job | Runs | What |
 |---|---|---|
-| `repo` | always | Tests and runs `.github/scripts/check-versions.mjs`: `package.json` and `manifest.json` carry the same **stable** version, and `versions.json` maps it to `manifest.json`'s `minAppVersion` |
+| `repo` | always | Tests and runs `.github/scripts/check-versions.mjs`: `package.json` and `manifest.json` carry the same **stable** version, `packages/obsidian-latent/package.json` (and its entry in `package-lock.json`) carries it too, and `versions.json` maps it to `manifest.json`'s `minAppVersion` |
 | `check` | since the scaffold (`package.json` exists) | `npm ci`, `npm run lint`, `npm run typecheck`, `npm run api:check`, `npm run build:release`, and that `dist/main.js` exists |
 | `test (ubuntu/windows/macos)` | since the scaffold | `npm ci`, `npm test` on all three desktop systems, none optional |
 | `dependency review` | pull requests | Fails a PR that adds a dependency with a known vulnerability |
@@ -34,10 +34,10 @@ Both channels call CI first and attest the release assets (`main.js`, `manifest.
 | Channel | How | What lands on `main` |
 |---|---|---|
 | **Pre-release for BRAT** (`0.2.0-beta.1`) | Actions → Release → Run workflow on `main` **or any branch** (a feature branch to test before it merges), version as input. Must be newer than `manifest.json`'s version on that branch. Tagged and **published** as a pre-release | Nothing: the version goes only into the built `manifest.json`. BRAT reads the manifest from the release assets, and Obsidian's updater never sees a pre-release |
-| **Stable** (`0.2.0`) | The change's own PR carries the bump: its ARCHIVE sets `package.json`, `package-lock.json`, `manifest.json` and `versions.json` in the last commit before the PR (a separate `chore/release-*` PR is only for a release without a change). Merging it tags the commit and creates a **draft** release; the maintainer edits the notes and publishes | The new version |
+| **Stable** (`0.2.0`) | The change's own PR carries the bump: its ARCHIVE sets `package.json`, `package-lock.json`, `manifest.json`, `versions.json` and `packages/obsidian-latent/package.json` in the last commit before the PR (a separate `chore/release-*` PR is only for a release without a change). Merging it tags the commit and creates a **draft** release; the maintainer edits the notes and publishes | The new version |
 | **Hotfix** (`0.2.1`) | Branch `hotfix/0.2.1` from the tag, bump there, run the workflow by hand on that branch with `0.2.1`, then merge the branch back to `main` | The hotfix version, after the merge back |
 
-**Release-worthy changes.** Only a change to what ships is a release: anything that changes the built `main.js`, `styles.css` or `manifest.json` (source code, the build and its patches, styles) and every update of a production dependency (`dependencies` in `package.json`, bundled into `main.js`). A change that touches only tests, CI and workflows, docs, specs and ADRs, development dependencies or tooling is not: it gets no version bump and no beta, its PR says "No release", and it ships with the next release-worthy change. An OpenSpec change of that kind skips the beta at gate V (the branch build in the dev vault is the test; no phone check) and the bump at ARCHIVE. A Dependabot PR for a production dependency is release-worthy but cannot carry a bump: the next change's bump releases it, or a `chore/release-x.y.z` PR right after it when it should ship on its own.
+**Release-worthy changes.** Only a change to what ships is a release: anything that changes the built `main.js`, `styles.css` or `manifest.json` (source code, the build and its patches, styles) and every update of a production dependency (`dependencies` in `package.json`, bundled into `main.js`). The API package's own files (its build, README, `package.json`) do not ship in `main.js`: a change to them alone is not release-worthy, but every release-worthy bump sets the package's version too (ADR 0014). A change that touches only tests, CI and workflows, docs, specs and ADRs, development dependencies or tooling is not: it gets no version bump and no beta, its PR says "No release", and it ships with the next release-worthy change. An OpenSpec change of that kind skips the beta at gate V (the branch build in the dev vault is the test; no phone check) and the bump at ARCHIVE. A Dependabot PR for a production dependency is release-worthy but cannot carry a bump: the next change's bump releases it, or a `chore/release-x.y.z` PR right after it when it should ship on its own.
 
 ### Beta from a branch (what Claude runs when a BRAT test is needed)
 
@@ -60,7 +60,7 @@ A beta is cut from the branch that holds the change, by hand; nothing triggers i
 
 Pre-releases are refused from a tag ref; stable versions are unchanged (merging the bump PR into `main`, or by hand from `hotfix/*`). The workflow runs CI on the branch's commit before it builds, so a red branch gets no beta.
 
-The plugin version and the API version are independent. The `obsidian-latent` npm package is not published by these workflows yet (L12).
+The plugin version and the API version are independent. The `obsidian-latent` package is packed by `npm run api:pack` and not published by these workflows (L12); its `version` follows the plugin's and `check-versions` checks it (ADR 0014).
 
 ## Repository settings (maintainer, once the GitHub remote exists)
 
